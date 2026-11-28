@@ -116,6 +116,31 @@ builds no tests, installs nothing and leaves the importing project's settings al
 written with `import std;`, the importing project must open CMake's gate for it, by setting
 `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` before its own `project()` call.
 
+## Reading the log
+
+`CPPMCACHE_LOG=<file>` makes every call append one tab-separated line to that file: the outcome
+(`hit`, `remote hit`, `miss`, `not stored`, `passthrough`, `failed` or `error`), the object file,
+the reason or the digest of the action, then where the time went, in milliseconds:
+
+```text
+miss	CMakeFiles/app.dir/main.cpp.o	3f2a…	total=4890.2 key=1.3 match=0.4 prepare=0.2 compile=4861.0 inputs=18.9 shadows=2.1 store=6.3
+```
+
+| Phase     | What it covers                                                                  |
+|-----------|---------------------------------------------------------------------------------|
+| `key`     | reading the command, hashing the source and identifying the compiler            |
+| `match`   | checking one recorded entry against the files on disk; one per entry tried      |
+| `fetch`   | reading the result of a matching entry, from the remote cache if need be        |
+| `restore` | writing the object and the BMIs of a hit                                        |
+| `prepare` | what happens between the lookup and the start of the compiler                   |
+| `compile` | the compiler itself                                                             |
+| `inputs`  | hashing the headers and BMIs the compiler read                                  |
+| `shadows` | looking for headers that could shadow them, and asking the compiler its search path the first time |
+| `store`   | hashing and storing the outputs, the action and the manifest                    |
+| `upload`  | publishing the result to the remote cache                                       |
+
+The time of cppmcache itself is `total` minus `compile`.
+
 ## Building it
 
 cppmcache is itself written with C++23 modules and `import std;`, so it needs a recent toolchain:
