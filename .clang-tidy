@@ -1,0 +1,29 @@
+---
+# Checks run in the Clang CI job (CONTRIBUTING.md, "Coding style"). clang-tidy reads the
+# compilation database of a Clang build, after the build, because it loads the BMIs of the modules
+# each unit imports.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  readability-identifier-naming
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/src/cppmcache/.*'
+CheckOptions:
+  # Classes and structs: UpperCamelCase.
+  - { key: readability-identifier-naming.ClassCase,               value: CamelCase }
+  - { key: readability-identifier-naming.StructCase,              value: CamelCase }
+  - { key: readability-identifier-naming.EnumCase,                value: CamelCase }
+  # Functions, methods, variables, constants and parameters: lowerCamelCase, no k prefix.
+  - { key: readability-identifier-naming.FunctionCase,            value: camelBack }
+  - { key: readability-identifier-naming.MethodCase,              value: camelBack }
+  - { key: readability-identifier-naming.VariableCase,            value: camelBack }
+  - { key: readability-identifier-naming.ParameterCase,           value: camelBack }
+  - { key: readability-identifier-naming.ConstantCase,            value: camelBack }
+  - { key: readability-identifier-naming.EnumConstantCase,        value: camelBack }
+  # Private data members: lowerCamelCase with a trailing underscore.
+  - { key: readability-identifier-naming.PrivateMemberCase,       value: camelBack }
+  - { key: readability-identifier-naming.PrivateMemberSuffix,     value: '_' }
+  - { key: readability-identifier-naming.PublicMemberCase,        value: camelBack }
+  # Namespaces: lowercase.
+  - { key: readability-identifier-naming.NamespaceCase,           value: lower_case }

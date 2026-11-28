@@ -112,7 +112,7 @@ private:
             return std::nullopt;
         }
         HttpResponseReader reader{method == "HEAD"};
-        std::vector<char>  buffer(64 * 1024);
+        std::vector<char>  buffer(std::size_t{64} * 1024);
         while (!reader.complete() && !reader.failed()) {
             const long long received = transport::receiveSome(connection_, buffer.data(), buffer.size(), timeout_, detail.data(), detail.size());
             if (received < 0) {

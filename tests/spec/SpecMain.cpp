@@ -7,6 +7,7 @@
 import std;
 import speclab;
 
-int main(int argc, char** argv) {
+// An exception escaping SpecLab is a crash, which CTest reports as a failure: that is wanted.
+int main(int argc, char** argv) {  // NOLINT(bugprone-exception-escape)
     return speclab::runMain(argc, argv, "cppmcache");
 }

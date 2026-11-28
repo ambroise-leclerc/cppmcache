@@ -104,6 +104,19 @@ The code is C++23, written as named modules with `import std;`.
 - **Namespaces and module names:** lowercase (`cppmcache`, `cppmcache.store`).
 - **Macros:** `ALL_CAPS_WITH_UNDERSCORES`. But do not use macros.
 
+### Static analysis
+
+`.clang-tidy` holds the naming rules above and the `bugprone-*` checks. CI runs it in the Clang 21
+job, after the build: clang-tidy has to load the BMIs of the modules each unit imports, which it
+finds through the module options CMake records in the compilation database of a Clang build.
+
+```sh
+cmake --build build-clang
+git ls-files 'src/*.cppm' 'src/*.cpp' 'tests/spec/*.cpp' | xargs -n 1 clang-tidy-21 -p build-clang --quiet
+```
+
+A `NOLINT` comment names the check it silences and says why.
+
 ### Formatting
 
 `.clang-format` is authoritative and CI checks it with clang-format 21:

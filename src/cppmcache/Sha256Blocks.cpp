@@ -87,7 +87,7 @@ CPPMCACHE_SHA_TARGET void compress(unsigned int* state, const unsigned char* dat
         const __m128i abefSaved = abef;
         const __m128i cdghSaved = cdgh;
         __m128i       words[4];  // the last sixteen words of the schedule, four per vector
-        for (int step = 0; step < 16; ++step) {
+        for (unsigned long long step = 0; step < 16; ++step) {
             __m128i& current = words[step % 4];
             if (step < 4) {
                 current = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(data + 16 * step)), byteSwap);
@@ -127,7 +127,7 @@ void compress(unsigned int* state, const unsigned char* data, unsigned long long
         const uint32x4_t abcdSaved = abcd;
         const uint32x4_t efghSaved = efgh;
         uint32x4_t       words[4];  // the last sixteen words of the schedule, four per vector
-        for (int step = 0; step < 16; ++step) {
+        for (unsigned long long step = 0; step < 16; ++step) {
             uint32x4_t& current = words[step % 4];
             if (step < 4) {
                 current = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 16 * step)));
