@@ -64,6 +64,7 @@ add_library(cppmcache_core STATIC)
 target_sources(cppmcache_core PUBLIC FILE_SET CXX_MODULES BASE_DIRS src FILES
     src/cppmcache/Hash.cppm
     src/cppmcache/Bmi.cppm
+    src/cppmcache/Files.cppm
     src/cppmcache/Proto.cppm
     src/cppmcache/Json.cppm
     src/cppmcache/Reapi.cppm

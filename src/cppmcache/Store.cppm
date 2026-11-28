@@ -16,6 +16,7 @@ export module cppmcache.store;
 
 import std;
 import cppmcache.bmi;
+import cppmcache.files;
 import cppmcache.hash;
 
 namespace fs = std::filesystem;
@@ -523,14 +524,15 @@ public:
         }
     }
 
-    // Copies a blob from the CAS to `destination`, replacing the file atomically.
+    // Copies a blob from the CAS to `destination`, replacing the file atomically. Where the file
+    // system can, the copy is a clone, which shares the blob's data instead of copying it.
     bool casRestore(const Digest& digest, const fs::path& destination) const {
         std::error_code error;
         if (destination.has_parent_path()) {
             fs::create_directories(destination.parent_path(), error);
         }
         const fs::path temporary = siblingTemporary(destination);
-        if (!fs::copy_file(casPath(digest), temporary, fs::copy_options::overwrite_existing, error)) {
+        if (!cloneFile(casPath(digest), temporary) && !fs::copy_file(casPath(digest), temporary, fs::copy_options::overwrite_existing, error)) {
             fs::remove(temporary, error);
             return false;
         }
@@ -636,12 +638,12 @@ public:
 
     // --- Counters and log --------------------------------------------------------------------
 
-    // A counter is the size of a file opened in append mode: incrementing requires no lock.
+    // A counter is the size of a file that each event appends one byte to: incrementing requires
+    // no lock, as long as the append is atomic.
     void count(std::string_view counter) {
         std::error_code error;
         fs::create_directories(root_ / "stats", error);
-        std::ofstream output{root_ / "stats" / counter, std::ios::binary | std::ios::app};
-        output.put('.');
+        appendText(root_ / "stats" / counter, ".");
     }
 
     std::uintmax_t counter(std::string_view name) const {

@@ -411,4 +411,26 @@ const speclab::Register binaryProbes{"Storage: binary content is not scanned for
                                              .Execute();
                                      }};
 
+// Counters are incremented by many compilations at once: no increment may be lost. Threads stand
+// for processes here; on Windows, a stream in append mode lost increments between both.
+const speclab::Register concurrentCounts{"Storage: concurrent increments of a counter all count", "unit,store", [] {
+                                             return speclab::Test<Sandbox>("STORE-013")
+                                                 .When("eight threads each count two hundred hits",
+                                                       [](Sandbox& sandbox) {
+                                                           std::vector<std::jthread> threads;
+                                                           for (int thread = 0; thread < 8; ++thread) {
+                                                               threads.emplace_back([&] {
+                                                                   for (int event = 0; event < 200; ++event) {
+                                                                       sandbox.store.count("hit");
+                                                                   }
+                                                               });
+                                                           }
+                                                       })
+                                                 .Then("the counter is 1600",
+                                                       [](Sandbox& sandbox) {
+                                                           Assertions::assertEqual(std::uintmax_t{1600}, sandbox.store.counter("hit"));
+                                                       })
+                                                 .Execute();
+                                         }};
+
 }  // namespace

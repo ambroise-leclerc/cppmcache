@@ -9,6 +9,7 @@ export module cppmcache.cache;
 import std;
 import cppmcache.args;
 import cppmcache.driver;
+import cppmcache.files;
 import cppmcache.hash;
 import cppmcache.process;
 import cppmcache.proto;
@@ -218,9 +219,9 @@ struct Context {
         if (config.log.empty()) {
             return;
         }
-        const double  total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-        std::ofstream output{config.log, std::ios::app};
-        output << std::format("{}\t{}\t{}\ttotal={:.1f}{}\n", outcome, invocation.object, detail, total, timings);
+        const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        // In one write, so that the lines of concurrent compilations do not overwrite each other.
+        appendText(config.log, std::format("{}\t{}\t{}\ttotal={:.1f}{}\n", outcome, invocation.object, detail, total, timings));
     }
 
     // Name of an input file in the tree of an Action. A file under the relocation base is named by
