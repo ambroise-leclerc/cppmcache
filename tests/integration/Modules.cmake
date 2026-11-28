@@ -5,7 +5,10 @@
 # by a real compiler. Checks hits, misses, early cutoff and that the outputs are identical.
 #
 #   cmake -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DFAMILY=gcc|clang|msvc -DVARIANT=plain|cmake
-#         -DWORK_DIR=<directory> -P Modules.cmake
+#         -DWORK_DIR=<directory> [-DRELEASED_BINARY=ON] -P Modules.cmake
+#
+# RELEASED_BINARY leaves out the steps added since the latest release, for the jobs that test the
+# released binary installed by the action.
 #
 # The "cmake" variant reproduces the form of the commands CMake writes for scanned units:
 # -fmodules-ts and -fdeps-format options for GCC, module options in a response file for Clang and
@@ -125,7 +128,8 @@ foreach(attempt 1 2)
 endforeach()
 
 # CMake compiles the modules of an imported target, `std` with GCC among them, into a BMI alone.
-if(FAMILY STREQUAL "gcc")
+# RELEASED_BINARY: the test runs against the latest release, which predates this step.
+if(FAMILY STREQUAL "gcc" AND NOT RELEASED_BINARY)
     message(STATUS "9. a BMI-only compilation (-fmodule-only) is cached, and restores no object")
     compile_arguments(api.cppm bmionly/api.gcm bmionly arguments)
     foreach(expected miss hit)
