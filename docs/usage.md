@@ -130,6 +130,7 @@ miss	CMakeFiles/app.dir/main.cpp.o	3f2a…	total=4890.2 key=1.3 match=0.4 prepar
 |-----------|---------------------------------------------------------------------------------|
 | `key`     | reading the command, hashing the source and identifying the compiler            |
 | `match`   | checking one recorded entry against the files on disk; one per entry tried      |
+| `remote`  | asking the remote cache for the manifest, when no local entry matched           |
 | `fetch`   | reading the result of a matching entry, from the remote cache if need be        |
 | `restore` | writing the object and the BMIs of a hit                                        |
 | `prepare` | what happens between the lookup and the start of the compiler                   |

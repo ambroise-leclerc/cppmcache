@@ -34,7 +34,8 @@ export namespace cppmcache {
 // source's data until either file is written, so that nothing is copied now. A hard link would
 // cost as little, but a compiler that later rewrote the output in place would then rewrite the
 // cached blob too. Returns false where the file system cannot clone (ext4, tmpfs, NTFS, or two
-// different file systems); the caller then copies.
+// different file systems); the caller then copies. Like a copy, a clone may keep the source's
+// modification time (clonefile does): the caller sets the time it wants, as Store::casRestore does.
 bool cloneFile(const fs::path& source, const fs::path& destination) {
 #if defined(__linux__)
     const int input = ::open(source.c_str(), O_RDONLY | O_CLOEXEC);

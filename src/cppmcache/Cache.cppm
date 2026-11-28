@@ -720,7 +720,9 @@ std::optional<int> lookup(Context& context) {
     }
     // Entries another machine recorded: they are merged into the local manifest, then tried.
     std::vector<ManifestEntry> fresh;
-    if (const auto remote = remoteManifest(context)) {
+    const auto                 remote = remoteManifest(context);
+    context.phase("remote");
+    if (remote) {
         for (auto& entry : decodeManifest(*remote)) {
             if (!std::ranges::contains(entries, entry)) {
                 fresh.push_back(std::move(entry));
