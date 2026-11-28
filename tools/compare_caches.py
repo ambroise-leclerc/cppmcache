@@ -114,6 +114,34 @@ def tool_version(tool: str) -> str:
     return words[-1] if words else "unknown"
 
 
+def read_profile(log: Path) -> dict | None:
+    """Sums the phases that cppmcache wrote to CPPMCACHE_LOG, in seconds, over all its calls.
+
+    "own" is the time of cppmcache itself: the total of each call minus its compile phase."""
+    if not log.is_file():
+        return None
+    phases: dict[str, float] = {}
+    calls = 0
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        fields = line.split("\t")
+        # "error" and "remote error" lines are diagnostics written before the outcome of the same
+        # call, whose line carries the times of the whole call.
+        if len(fields) < 4 or not fields[3].startswith("total=") or fields[0] in ("error", "remote error"):
+            continue
+        calls += 1
+        call: dict[str, float] = {}
+        for item in fields[3].split():
+            name, _, value = item.partition("=")
+            try:
+                call[name] = call.get(name, 0.0) + float(value) / 1000
+            except ValueError:
+                continue
+        call["own"] = call.get("total", 0.0) - call.get("compile", 0.0)
+        for name, seconds in call.items():
+            phases[name] = phases.get(name, 0.0) + seconds
+    return {"calls": calls, "phases": {name: round(seconds, 3) for name, seconds in sorted(phases.items())}}
+
+
 def count_bmis(build: Path) -> int:
     """Number of binary module interfaces in a build folder."""
     return sum(1 for path in build.rglob("*") if path.suffix in BMI_EXTENSIONS and path.is_file())
@@ -211,9 +239,17 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         command = ["cmake", "--build", str(build)]
         if args.jobs:
             command += ["--parallel", str(args.jobs)]
+        profile_log = work / "cppmcache-profile.log"
+        env = launcher.env
+        if args.profile and launcher.name == "cppmcache":
+            profile_log.unlink(missing_ok=True)
+            env = dict(launcher.env, CPPMCACHE_LOG=str(profile_log))
         started = time.monotonic()
-        run(command, env=launcher.env, log=log)
-        return {"seconds": round(time.monotonic() - started, 2), "stats": launcher.stats(), "bmis": count_bmis(build)}
+        run(command, env=env, log=log)
+        result = {"seconds": round(time.monotonic() - started, 2), "stats": launcher.stats(), "bmis": count_bmis(build)}
+        if env is not launcher.env:
+            result["profile"] = read_profile(profile_log)
+        return result
 
     # A launcher that breaks the build is a result, not an accident: the scenarios it could not
     # complete are reported as failed, with the end of the log of the first one, and the
@@ -300,6 +336,11 @@ def summarise(runs: list[dict]) -> dict:
     summary["stats"] = stats[0] if all(item == stats[0] for item in stats) else None
     summary["stats_vary"] = summary["stats"] is None and stats[0] is not None
     summary["bmis"] = completed[0]["bmis"]
+    profiles = [run["profile"] for run in completed if run.get("profile")]
+    if profiles:
+        # The round of median time stands for the others.
+        median_run = sorted(completed, key=lambda run: run["seconds"])[len(completed) // 2]
+        summary["profile"] = median_run.get("profile") or profiles[0]
     return summary
 
 
@@ -388,7 +429,34 @@ def markdown(report: dict) -> str:
     ]
     for note in bmi_notes(report):
         lines += [note, ""]
+    lines += profile_lines(report)
     return "\n".join(lines)
+
+
+def profile_lines(report: dict) -> list[str]:
+    """Where cppmcache's own time went, scenario by scenario, when it was profiled."""
+    results = report["results"].get("cppmcache", {})
+    rows = []
+    for key, title in SCENARIOS:
+        profile = results.get(key, {}).get("profile")
+        if not profile or not profile["calls"]:
+            continue
+        phases = profile["phases"]
+        detail = ", ".join(f"{name} {seconds:.2f}" for name, seconds in phases.items()
+                           if name not in ("own", "total", "compile") and seconds >= 0.005)
+        rows.append(f"| {title.format(edit=report['edit'])} | {profile['calls']} | {phases.get('own', 0):.2f} s | "
+                    f"{1000 * phases.get('own', 0) / profile['calls']:.1f} ms | {detail or '–'} |")
+    if not rows:
+        return []
+    return [
+        "Time of cppmcache itself, from `CPPMCACHE_LOG`, in the round of median time: the time of each call "
+        "minus that of the compiler, summed over the calls, and the phases it went to, in seconds.",
+        "",
+        "| Scenario | Calls | Own time | Per call | Phases |",
+        "|---|---:|---:|---:|---|",
+        *rows,
+        "",
+    ]
 
 
 def main() -> int:
@@ -407,6 +475,8 @@ def main() -> int:
     parser.add_argument("--skip", action="append", default=[], choices=["none", "ccache"], help="launcher not to measure")
     parser.add_argument("--skip-scenario", action="append", default=[], choices=[key for key, _ in SCENARIOS],
                         help="scenario not to measure, repeatable; cold and warm always run, the others need them")
+    parser.add_argument("--profile", action="store_true",
+                        help="run cppmcache with CPPMCACHE_LOG and report where its own time went")
     parser.add_argument("--check-cold", action="store_true",
                         help="fail if cppmcache's clean build with an empty cache is slower than ccache's beyond the spread")
     parser.add_argument("--output-json", type=Path)
