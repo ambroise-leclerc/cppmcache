@@ -30,6 +30,14 @@ branch switch. These rows are generated from the reports of a CI run by
 `tools/publish_measurements.py`; CI republishes them in the summary of every run.
 
 <!-- measurements:gain:begin -->
+| Project and compiler | No cache | ccache | cppmcache | Gain |
+|---|---:|---:|---:|---:|
+| cppmcache itself, GCC 16.1 | 49.9 s | 49.0 s (1 unit of 40 cached) | **5.8 s** | 9× |
+| cppmcache itself, Clang 21 on Linux | 27.0 s | 21.4 s (11 units of 40 cached) | **5.5 s** | 5× |
+| cppmcache itself, Clang 21 on macOS | 30.5 s | 32.1 s (counts vary between rounds) | **7.6 s** | 4× |
+| cppmcache itself, MSVC 19.52 | 46.8 s | 1.3 s (40 units of 40 cached), then the build fails after an edit | **3.3 s** | 14× |
+
+Medians of 3 rounds from CI run [46192430739](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46192430739) of commit `d0a37ab`, 2026-11-28, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
 <!-- measurements:gain:end -->
 
 On [MduX](https://github.com/ambroise-leclerc/MduX), with GCC 16.1, 343 units and 24 cores, the same

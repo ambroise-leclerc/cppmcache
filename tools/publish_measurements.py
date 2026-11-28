@@ -19,7 +19,8 @@ docs/measurements.md with the full tables. From reports measured elsewhere:
     tools/publish_measurements.py --block local --where "a 24-core Ryzen 9 7900X, Ubuntu 26.04" \\
         --measurements docs/measurements.md gcc.json clang.json
 
-replaces the block "local" with the full tables, and says on which machine they were measured.
+replaces the block "local", which must have been added to the file, with the full tables, and says
+on which machine they were measured.
 """
 
 from __future__ import annotations
@@ -75,7 +76,9 @@ def ccache_cell(results: dict) -> str:
     stats = warm.get("stats")
     if stats:
         total = stats["hits"] + stats["misses"] + stats["uncached"]
-        text += f" ({stats['hits']} units of {total} cached)"
+        text += f" ({stats['hits']} {'unit' if stats['hits'] == 1 else 'units'} of {total} cached)"
+    elif warm.get("stats_vary"):
+        text += " (counts vary between rounds)"
     if any(results.get(key, {}).get("failed") for key in ("edit", "revert")):
         text += ", then the build fails after an edit"
     return text
