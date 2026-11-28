@@ -270,13 +270,13 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
             std::size_t end = i + 1;
             while (end < content.size()) {
                 const char d = content[end];
-                if (identifierChar(d) || d == '.') {
+                // A sign belongs to the number after an exponent: `1e+5`, `0x1p-3`.
+                const bool exponentSign = (d == '+' || d == '-')
+                                          && (content[end - 1] == 'e' || content[end - 1] == 'E' || content[end - 1] == 'p' || content[end - 1] == 'P');
+                if (identifierChar(d) || d == '.' || exponentSign) {
                     ++end;
                 } else if (d == '\'' && end + 1 < content.size() && identifierChar(content[end + 1])) {
                     end += 2;
-                } else if ((d == '+' || d == '-')
-                           && (content[end - 1] == 'e' || content[end - 1] == 'E' || content[end - 1] == 'p' || content[end - 1] == 'P')) {
-                    ++end;
                 } else {
                     break;
                 }

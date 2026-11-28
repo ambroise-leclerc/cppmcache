@@ -2,10 +2,14 @@
 # Checks run in the Clang CI job (CONTRIBUTING.md, "Coding style"). clang-tidy reads the
 # compilation database of a Clang build, after the build, because it loads the BMIs of the modules
 # each unit imports.
+#
+# bugprone-unchecked-optional-access is off: clang-tidy 21.1.8 crashes in its dataflow analysis of
+# a function imported from a module (runCompiler, seen from Main.cpp).
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
+  -bugprone-unchecked-optional-access,
   readability-identifier-naming
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/src/cppmcache/.*'
