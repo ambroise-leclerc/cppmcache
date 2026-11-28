@@ -1,7 +1,47 @@
 # Measurements
 
-Every table says where and how it was measured. Each cell is a single run, so differences of a few
-per cent are noise: read the hit counts first.
+Every table says where and how it was measured.
+
+## Method
+
+`tools/compare_caches.py` copies a CMake project twice, as two checkouts, and builds it with no
+launcher, with ccache and with cppmcache. It runs the scenarios in rounds: in each round every
+launcher runs all of them, one launcher after the other, so that a slow spell of the machine falls
+on all of them rather than on one. A cell gives the median of the rounds and, in brackets, the
+lowest and highest time. A difference that stays within those ranges is not significant.
+
+| Scenario | What it stands for |
+|---|---|
+| Clean build, empty cache | the first build of anything |
+| Clean build, populated cache | a fresh CI job, or a new build directory |
+| Incremental build after a trailing comment | an edit that changes no BMI with GCC |
+| Incremental build after reverting that edit | switching back to a branch already built |
+| Clean build of a second checkout | another working copy of the same commit; `CCACHE_BASEDIR` and `CPPMCACHE_BASEDIR` are set |
+| Clean build, empty local and remote caches | the first build with a remote cache: every result is uploaded |
+| Clean build, empty local cache, populated remote cache | a CI runner that only has the remote cache |
+
+The remote scenarios use the test server in `tests/integration/CacheServer.py`, which speaks
+Bazel's HTTP caching protocol; ccache is not measured against it.
+
+The tables below are not edited by hand: `tools/publish_measurements.py` writes them from the JSON
+reports of `tools/compare_caches.py`, together with the README's table.
+
+```sh
+# From the artefacts of a CI run:
+tools/publish_measurements.py --run <run id> --readme README.md --measurements docs/measurements.md
+# From reports measured on a machine of your own, which you name:
+tools/publish_measurements.py --block local --where "<machine>" --measurements docs/measurements.md gcc.json
+```
+
+## From CI
+
+<!-- measurements:ci:begin -->
+<!-- measurements:ci:end -->
+
+## On a workstation
+
+<!-- measurements:local:begin -->
+<!-- measurements:local:end -->
 
 ## MduX
 
@@ -9,7 +49,7 @@ per cent are noise: read the hit counts first.
 build: 343 translation units, 113 of them module interfaces. cppmcache is plugged in with
 `-DENABLE_CACHE=OFF -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache`. ccache is absent from the table
 because MduX's own launcher script keeps it away from module compilations, which here means all of
-them.
+them. Each cell is a single run.
 
 | Scenario                                                       | No cache | cppmcache            |
 |----------------------------------------------------------------|---------:|----------------------|
@@ -21,75 +61,18 @@ them.
 
 All 950 MduX tests pass on the build served entirely from the cache.
 
-## cppmcache building itself, against ccache
+## Reading the tables
 
-`tools/compare_caches.py` builds a project with no launcher, with ccache and with cppmcache, and
-reports times and cache statistics. CI runs it on this repository for both compilers and publishes
-the table in the job summary. On the same 24-core machine, with ccache 4.12.3:
+- **ccache and modules.** With GCC, ccache passes every unit that imports or provides a module
+  straight to the compiler. With Clang it caches the units it can preprocess, and its hits after an
+  interface edit are for units re-run because a BMI they import changed: its key does not include
+  imported BMIs, so those objects come from the previous build.
+- **ccache with MSVC.** ccache does cache module units with MSVC, and the build then fails as soon
+  as an interface is edited. See [below](#why-ccache-breaks-the-msvc-build).
+- **Where cppmcache gains nothing:** the first build of anything (a miss costs a full compilation),
+  and, with Clang and MSVC, the units downstream of an interface whose source changed in any way,
+  because their BMI changes with it. With GCC, shifting the lines of an interface changes its BMI.
 
-| GCC 16.1                                    | No cache | ccache                 | cppmcache          |
-|---------------------------------------------|---------:|------------------------|--------------------|
-| Clean build, empty cache                    |   30.9 s | 33.7 s (30 not cached) | 35.9 s (30 misses) |
-| Clean build, populated cache                |   31.4 s | 33.3 s (30 not cached) | 6.9 s (30 hits)    |
-| Trailing comment added to `Hash.cppm`       |   23.8 s | 23.1 s (11 not cached) | 3.9 s (10 hits, 1 miss) |
-| Edit reverted                               |   25.0 s | 22.7 s (11 not cached) | 0.4 s (11 hits)    |
+## Why ccache breaks the MSVC build
 
-| Clang 21, libc++                            | No cache | ccache                         | cppmcache          |
-|---------------------------------------------|---------:|--------------------------------|--------------------|
-| Clean build, empty cache                    |   19.8 s | 20.3 s (6 misses, 26 not cached) | 18.0 s (32 misses) |
-| Clean build, populated cache                |   20.3 s | 17.3 s (6 hits, 26 not cached)   | 2.1 s (32 hits)    |
-| Trailing comment added to `Hash.cppm`       |   14.4 s | 11.3 s (5 hits, 6 not cached)    | 12.7 s (11 misses) |
-| Edit reverted                               |   14.0 s | 10.3 s (5 hits, 6 not cached)    | 0.3 s (11 hits)    |
-
-| MSVC 19.52, GitHub runner, ccache 4.14.3    | No cache | ccache                 | cppmcache          |
-|---------------------------------------------|---------:|------------------------|--------------------|
-| Clean build, empty cache                    |   55.3 s | 56.7 s (34 misses)     | 58.3 s (34 misses) |
-| Clean build, populated cache                |   55.1 s | 1.7 s (34 hits)        | 4.2 s (34 hits)    |
-| Trailing comment added to `Hash.cppm`       |   24.8 s | build failed           | 23.3 s (4 hits, 8 misses) |
-| Edit reverted                               |   24.8 s | build failed           | 0.6 s (12 hits)    |
-
-The MSVC table comes from CI, on a shared four-core runner, so its times are not comparable with
-the two tables above. With MSVC, ccache does cache module units, and the build then fails as soon
-as an interface is edited: units served from the cache no longer match the modules they import.
-
-Each cell is a single run. Two things are worth reading in the Clang table. ccache's five hits in
-the third row are for units that were re-run because a BMI they import had changed: its key does
-not include imported BMIs, so those objects come from the previous build. And cppmcache gets no
-early cutoff there, because a Clang BMI changes whenever the text of its source does.
-
-## The four platforms, from one CI run
-
-Commit `82eeca7` on `main`, GitHub's shared runners, 39 translation units. This is the run the
-README quotes. "Not cached" counts compilations the tool passed straight to the compiler.
-
-| GCC 16.1, ccache 4.11.2                     | No cache | ccache                         | cppmcache          |
-|---------------------------------------------|---------:|--------------------------------|--------------------|
-| Clean build, empty cache                    |   46.6 s | 47.2 s (1 miss, 38 not cached) | 46.9 s (39 misses) |
-| Clean build, populated cache                |   46.8 s | 45.9 s (1 hit, 38 not cached)  | 2.8 s (39 hits)    |
-| Trailing comment added to `Hash.cppm`       |   25.4 s | 25.4 s (14 not cached)         | 2.8 s (13 hits, 1 miss) |
-| Edit reverted                               |   25.2 s | 25.5 s (14 not cached)         | 0.2 s (14 hits)    |
-
-| Clang 21 on Linux, ccache 4.9.1             | No cache | ccache                           | cppmcache          |
-|---------------------------------------------|---------:|----------------------------------|--------------------|
-| Clean build, empty cache                    |   21.3 s | 22.0 s (10 misses, 29 not cached) | 22.2 s (39 misses) |
-| Clean build, populated cache                |   21.4 s | 17.8 s (10 hits, 29 not cached)  | 2.9 s (39 hits)    |
-| Trailing comment added to `Hash.cppm`       |   11.8 s | 9.2 s (7 hits, 7 not cached)     | 12.0 s (14 misses) |
-| Edit reverted                               |   11.5 s | 9.1 s (7 hits, 7 not cached)     | 0.2 s (14 hits)    |
-
-| Clang 21 on macOS, ccache 4.14.3            | No cache | ccache                                  | cppmcache          |
-|---------------------------------------------|---------:|-----------------------------------------|--------------------|
-| Clean build, empty cache                    |   19.1 s | 19.7 s (10 misses, 29 not cached)       | 20.5 s (39 misses) |
-| Clean build, populated cache                |   19.3 s | 18.8 s (2 hits, 8 misses, 29 not cached) | 3.9 s (39 hits)    |
-| Trailing comment added to `Hash.cppm`       |    9.6 s | 9.4 s (7 misses, 7 not cached)          | 9.6 s (14 misses)  |
-| Edit reverted                               |    9.2 s | 9.1 s (2 hits, 5 misses, 7 not cached)  | 0.4 s (14 hits)    |
-
-| MSVC 19.52, ccache 4.14.3                   | No cache | ccache             | cppmcache               |
-|---------------------------------------------|---------:|--------------------|-------------------------|
-| Clean build, empty cache                    |   51.2 s | 52.6 s (39 misses) | 63.6 s (39 misses)      |
-| Clean build, populated cache                |   50.8 s | 1.6 s (39 hits)    | 3.4 s (39 hits)         |
-| Trailing comment added to `Hash.cppm`       |   21.7 s | build failed       | 16.0 s (5 hits, 9 misses) |
-| Edit reverted                               |   21.6 s | build failed       | 0.5 s (14 hits)         |
-
-Where cppmcache gains nothing: the first build of anything (a miss costs a full compilation, and in
-the MSVC run above the cold build with cppmcache was the slowest of the three), and, with Clang and
-MSVC, the units downstream of an interface whose source changed in any way.
+<!-- Filled in from the BMI counts of a CI run. -->

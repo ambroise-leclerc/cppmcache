@@ -26,23 +26,20 @@ imports a module, may serve an object built against an older BMI.
 ## What you gain
 
 Rebuilding from an empty build directory with a populated cache — a fresh CI job, a new checkout, a
-branch switch:
+branch switch. These rows are generated from the reports of a CI run by
+`tools/publish_measurements.py`; CI republishes them in the summary of every run.
 
-| Project and compiler                         | No cache |                              ccache | cppmcache |    Gain |
-|----------------------------------------------|---------:|------------------------------------:|----------:|--------:|
-| [MduX](https://github.com/ambroise-leclerc/MduX), GCC 16.1, 343 units, 24 cores | 75.5 s | kept off every module unit | **15.2 s** | 5× |
-| cppmcache itself, GCC 16.1                   |   46.8 s |            45.9 s (1 unit of 39 cached) | **2.8 s** | 17× |
-| cppmcache itself, Clang 21 on Linux          |   21.4 s |          17.8 s (10 units of 39 cached) | **2.9 s** |  7× |
-| cppmcache itself, Clang 21 on macOS          |   19.3 s |           18.8 s (2 units of 39 cached) | **3.9 s** |  5× |
-| cppmcache itself, MSVC 19.52                 |   50.8 s | 1.6 s, then the build fails after an edit | **3.4 s** | 15× |
+<!-- measurements:gain:begin -->
+<!-- measurements:gain:end -->
 
-After a comment is edited in a core module interface of MduX, 122 units are re-run by the build
-system: **34.4 s without a cache, 1.8 s with cppmcache** (121 hits), because the BMI did not change.
+On [MduX](https://github.com/ambroise-leclerc/MduX), with GCC 16.1, 343 units and 24 cores, the same
+rebuild took **15.2 s with cppmcache** (343 hits) against 75.5 s without a cache, and after a comment
+is edited in a core module interface, 122 units re-run by the build system took **1.8 s instead of
+34.4 s** (121 hits), because the BMI did not change. Those are single local runs. All 950 tests of
+MduX pass on a build served entirely from the cache.
 
-All 950 tests of MduX pass on a build served entirely from the cache. The four "cppmcache itself"
-rows come from one CI run on GitHub's shared runners, one measurement per cell; CI republishes
-them in the summary of every run. Method, full tables and the cases where cppmcache gains nothing
-are in [docs/measurements.md](docs/measurements.md).
+Method, full tables and the cases where cppmcache gains nothing are in
+[docs/measurements.md](docs/measurements.md).
 
 ## Quick start
 
