@@ -136,6 +136,8 @@ The full description is in [docs/design.md](docs/design.md).
 - It is a prototype: the size of the local cache is not bounded, and the format may change.
 - Early cutoff needs the compiler to produce an identical BMI. With GCC, shifting the lines of an
   interface changes it; with Clang and MSVC, any edit to the interface source does.
+- With GCC, CMake does not pass the `std` module through the launcher, so a fresh build directory
+  compiles it again; [a workaround](docs/usage.md#caching-the-std-module-with-gcc) caches it.
 - Not cached: coverage and profiling builds, header units, precompiled headers, MSVC's `/Zi`
   (`/Z7` is), Clang's two-phase `--precompile`, and linking.
 
