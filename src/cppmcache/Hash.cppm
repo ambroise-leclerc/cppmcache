@@ -4,6 +4,10 @@
  * @file Hash.cppm
  * @brief SHA-256 and content digests (hexadecimal hash and size), in the REAPI sense.
  */
+module;
+
+#include "Sha256Blocks.hpp"
+
 export module cppmcache.hash;
 
 import std;
@@ -22,6 +26,16 @@ bool operator==(const Digest& left, const Digest& right) {
 
 class Sha256 {
 public:
+    Sha256() = default;
+
+    // An instance that never uses the processor's SHA instructions: the reference the tests compare
+    // the accelerated one with.
+    static Sha256 portable() {
+        Sha256 hasher;
+        hasher.accelerated_ = false;
+        return hasher;
+    }
+
     Sha256& update(std::string_view data) {
         const auto* bytes  = reinterpret_cast<const unsigned char*>(data.data());
         std::size_t length = data.size();
@@ -35,13 +49,13 @@ public:
             if (buffered_ < buffer_.size()) {
                 return *this;
             }
-            compress(buffer_.data());
+            compress(buffer_.data(), 1);
             buffered_ = 0;
         }
-        while (length >= buffer_.size()) {
-            compress(bytes);
-            bytes  += buffer_.size();
-            length -= buffer_.size();
+        if (const std::size_t blocks = length / buffer_.size(); blocks > 0) {
+            compress(bytes, blocks);
+            bytes  += blocks * buffer_.size();
+            length -= blocks * buffer_.size();
         }
         if (length > 0) {
             std::memcpy(buffer_.data(), bytes, length);
@@ -56,14 +70,14 @@ public:
         buffer_[buffered_++]          = 0x80;
         if (buffered_ > 56) {
             std::memset(buffer_.data() + buffered_, 0, buffer_.size() - buffered_);
-            compress(buffer_.data());
+            compress(buffer_.data(), 1);
             buffered_ = 0;
         }
         std::memset(buffer_.data() + buffered_, 0, 56 - buffered_);
         for (int i = 0; i < 8; ++i) {
             buffer_[56 + i] = static_cast<unsigned char>(bitLength >> (56 - 8 * i));
         }
-        compress(buffer_.data());
+        compress(buffer_.data(), 1);
 
         static constexpr char digits[] = "0123456789abcdef";
         std::string           hex;
@@ -85,7 +99,19 @@ private:
         0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
         0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 
-    void compress(const unsigned char* block) {
+    static_assert(sizeof(unsigned int) == sizeof(std::uint32_t), "the accelerated compression takes 32-bit words");
+
+    void compress(const unsigned char* blocks, std::size_t count) {
+        if (accelerated_) {
+            sha256::compressBlocks(state_.data(), blocks, count);
+            return;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            compressPortable(blocks + i * buffer_.size());
+        }
+    }
+
+    void compressPortable(const unsigned char* block) {
         std::array<std::uint32_t, 64> w;
         for (int i = 0; i < 16; ++i) {
             w[i] = (std::uint32_t{block[4 * i]} << 24) | (std::uint32_t{block[4 * i + 1]} << 16) | (std::uint32_t{block[4 * i + 2]} << 8)
@@ -126,8 +152,9 @@ private:
 
     std::array<std::uint32_t, 8>  state_{0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     std::array<unsigned char, 64> buffer_{};
-    std::size_t                   buffered_ = 0;
-    std::uint64_t                 total_    = 0;
+    std::size_t                   buffered_    = 0;
+    std::uint64_t                 total_       = 0;
+    bool                          accelerated_ = sha256::accelerated();
 };
 
 Digest digestOf(std::string_view data) {

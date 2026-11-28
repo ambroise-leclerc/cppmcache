@@ -30,6 +30,24 @@ from the module mapping (`-fmodule-mapper=` for GCC, `-fmodule-file=name=path` f
 they come from the JSON report of `/sourceDependencies`, which cppmcache adds to the command, and
 from the `/reference name=path` options. There is no preprocessor pass.
 
+## Hashing files
+
+Checking an entry means hashing every header and BMI it names, and a BMI can be large: the one of
+GCC's `std` module is 31 MB. Two things keep that cheap.
+
+- **SHA-256 with the processor's instructions.** The SHA extensions of x86-64 and the SHA2
+  instructions of ARMv8 hash about six times faster than portable code (1.6 GB/s against
+  280 MB/s on a Ryzen 9 3900X). They are used when the processor has them; the portable code
+  remains, and the tests compare the two.
+- **Memoised digests.** The digest of a file is memoised under its path, size and modification
+  time, and only once no rewrite could keep both: the content must have been read between two
+  identical stamps of a file that had settled before the read. A file settles 50 ms after its
+  modification if the time falls off the 10 ms grid, as only file systems with fine timestamps
+  record it (their clock ticks every 16 ms at worst), and after two seconds otherwise, for exFAT,
+  HFS+ and FAT. The BMIs a compilation
+  produces are memoised as soon as cppmcache, which reads them to store them, finds them settled;
+  a large one usually has by then, and the smaller ones cost little to hash again.
+
 ## Header shadowing
 
 Learning the inputs from what the compiler read has a blind spot. If a header is created later,

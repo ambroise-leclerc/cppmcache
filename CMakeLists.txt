@@ -95,8 +95,10 @@ if(CPPMCACHE_REMOTE)
 else()
     set(cppmcache_transport src/cppmcache/RemoteTransportDisabled.cpp)
 endif()
-target_sources(cppmcache_core PRIVATE ${cppmcache_transport})
-set_source_files_properties(${cppmcache_transport} PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+# SHA-256 with the processor's instructions needs the compiler's intrinsics headers, which include
+# the standard library: classic translation unit too, for the same reason.
+target_sources(cppmcache_core PRIVATE ${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp)
+set_source_files_properties(${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 if(CPPMCACHE_REMOTE)
     target_link_libraries(cppmcache_core PRIVATE stdnet::stdnet)
 endif()

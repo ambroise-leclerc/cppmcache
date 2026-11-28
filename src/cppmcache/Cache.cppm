@@ -843,9 +843,9 @@ int compileAndStore(Context& context) {
         }
     }
 
-    const auto        started        = fs::file_time_type::clock::now();
+    const auto started = fs::file_time_type::clock::now();
     context.phase("prepare");
-    const int         exitCode       = executeCaptured(commandLine, capturedOutput, capturedError);
+    const int exitCode = executeCaptured(commandLine, capturedOutput, capturedError);
     context.phase("compile");
     const std::string standardOutput = readFile(capturedOutput).value_or("");
     const std::string standardError  = readFile(capturedError).value_or("");
@@ -1049,11 +1049,19 @@ int compileAndStore(Context& context) {
     result.stderrRaw     = standardError;
     const auto addOutput = [&](std::string logical) {
         const auto path    = context.outputPath(logical);
+        const auto stamp   = path ? store.fileStamp(*path) : std::nullopt;
         const auto content = path ? readFile(*path) : std::nullopt;
         if (!content) {
             return false;
         }
-        result.outputFiles.push_back({std::move(logical), store.casPut(*content)});
+        const Digest digest = digestOf(*content);
+        store.casPut(*content, digest);
+        // Every importer will ask for the digest of a BMI: it is memoised now, from the content
+        // just read, rather than computed again by each of them.
+        if (logical != "obj" && stamp) {
+            store.rememberFile(*stamp, *content, infoOf(*content, digest));
+        }
+        result.outputFiles.push_back({std::move(logical), digest});
         return true;
     };
     if (!addOutput("obj")) {

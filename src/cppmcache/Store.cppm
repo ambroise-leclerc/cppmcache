@@ -442,6 +442,48 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
     return probes;
 }
 
+// What fileInfo() reports for a file with this content. `raw`, if given, is the digest of the
+// content, already computed by the caller.
+FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std::nullopt) {
+    FileInfo info;
+    if (const auto interface = gccInterfaceDigest(content)) {
+        info.digest = *interface;
+    } else {
+        info.digest = raw ? *raw : digestOf(content);
+    }
+    // The names are split in two so that this file does not itself trigger the detection.
+    info.timeMacros = content.contains("__DA"
+                                       "TE__")
+                      || content.contains("__TI"
+                                          "ME__")
+                      || content.contains("__TIME"
+                                          "STAMP__");
+    auto probes        = scanHeaderProbes(content);
+    info.probedHeaders = std::move(probes.names);
+    info.computedProbe = probes.computed;
+    info.quotedProbes  = std::move(probes.quoted);
+    info.pasteJoin     = probes.joins;
+    info.binary        = content.contains('\0');
+    info.pastePieces   = std::move(probes.pieces);
+    return info;
+}
+
+// How long after its last modification a file's digest may be memoised. Within that delay, a
+// rewrite of the same size could keep the same modification time, for want of timestamp
+// resolution; after it, any rewrite gets a later time.
+//
+// The resolution is inferred from the time itself. One that falls off the 10 ms grid comes from a
+// file system that records fine times (ext4, XFS, Btrfs, APFS, NTFS), whose clock ticks every
+// 16 ms at worst: 10 ms for a Linux kernel at 100 Hz, 15.6 ms for Windows. A time on that grid may
+// come from exFAT (10 ms), HFS+ or ext3 (1 s) or FAT (2 s), and gets the delay of the coarsest;
+// a file system with fine times lands on it once in a hundred million files.
+std::chrono::nanoseconds settleDelay(std::int64_t stampNanoseconds) {
+    if (stampNanoseconds % 10'000'000 != 0) {
+        return std::chrono::milliseconds{50};
+    }
+    return std::chrono::seconds{2};
+}
+
 class Store {
 public:
     explicit Store(fs::path root) : root_(std::move(root)) {}
@@ -463,10 +505,15 @@ public:
 
     Digest casPut(std::string_view content) {
         const Digest digest = digestOf(content);
+        casPut(content, digest);
+        return digest;
+    }
+
+    // Stores a blob whose digest the caller has already computed.
+    void casPut(std::string_view content, const Digest& digest) {
         if (!casHas(digest)) {
             writeAtomic(casPath(digest), content);
         }
-        return digest;
     }
 
     // Copies a blob from the CAS to `destination`, replacing the file atomically.
@@ -517,112 +564,67 @@ public:
 
     // --- File digests ------------------------------------------------------------------------
 
-    // Digest of a file's content. The result is memoised by (path, size, modification time) once
-    // the file is more than two seconds old: below that, a rewrite could go unnoticed for lack of
-    // sufficient timestamp resolution.
-    std::optional<FileInfo> fileInfo(const fs::path& path) {
+    // What identifies a version of a file for its memo, and where that memo is.
+    struct FileStamp {
+        fs::path       absolute;
+        std::uintmax_t size    = 0;
+        bool           settled = false;  // older than its settle delay
+        fs::path       memo;
+    };
+
+    std::optional<FileStamp> fileStamp(const fs::path& path) const {
         std::error_code error;
-        const fs::path  absolute = fs::absolute(path, error).lexically_normal();
-        const auto      size     = fs::file_size(absolute, error);
+        FileStamp       stamp;
+        stamp.absolute = fs::absolute(path, error).lexically_normal();
+        stamp.size     = fs::file_size(stamp.absolute, error);
         if (error) {
             return std::nullopt;
         }
-        const auto modified = fs::last_write_time(absolute, error);
+        const auto modified = fs::last_write_time(stamp.absolute, error);
         if (error) {
             return std::nullopt;
         }
         // Converted to nanoseconds: the clock's native type is a 128-bit integer with libc++.
-        const auto stamp   = std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count();
-        const bool settled = fs::file_time_type::clock::now() - modified > std::chrono::seconds{2};
+        const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count();
+        stamp.settled          = fs::file_time_type::clock::now() - modified > settleDelay(nanoseconds);
+        const std::string key =
+            KeyHasher{}.field("9").field(stamp.absolute.generic_string()).field(std::to_string(stamp.size)).field(std::to_string(nanoseconds)).finishHex();
+        stamp.memo = shard("stat", key);
+        return stamp;
+    }
 
-        // "9": records made by an earlier scan of the header probes are not read.
-        const std::string statKey =
-            KeyHasher{}.field("9").field(absolute.generic_string()).field(std::to_string(size)).field(std::to_string(stamp)).finishHex();
-        const fs::path statPath = shard("stat", statKey);
-        if (settled) {
-            // Record: 64 hexadecimal digits, a space, the time-macro flag, a space, the digest's size,
-            // a space, then the computed-probe, paste-join and binary flags; then one line per probed header
-            // name, prefixed with "n ", one per name tested in quotes, prefixed with "q ",
-            // and one per paste piece, prefixed with "p ".
-            if (const auto cached = readFile(statPath); cached && cached->size() > 67 && (*cached)[64] == ' ' && (*cached)[66] == ' ') {
-                const std::string_view record     = *cached;
-                const std::size_t      firstEnd   = std::min(record.find('\n'), record.size());
-                const std::string_view first      = record.substr(0, firstEnd);
-                std::int64_t           digestSize = 0;
-                const std::string_view digits     = first.substr(67);
-                const auto [sizeEnd, sizeError]   = std::from_chars(digits.data(), digits.data() + digits.size(), digestSize);
-                const std::string_view rest       = digits.substr(static_cast<std::size_t>(sizeEnd - digits.data()));
-                if (sizeError == std::errc{} && rest.size() == 4 && rest[0] == ' ' && std::ranges::all_of(rest.substr(1), [](char flag) {
-                        return flag == '0' || flag == '1';
-                    })) {
-                    FileInfo info;
-                    info.digest        = Digest{cached->substr(0, 64), digestSize};
-                    info.timeMacros    = (*cached)[65] == '1';
-                    info.computedProbe = rest[1] == '1';
-                    info.pasteJoin     = rest[2] == '1';
-                    info.binary        = rest[3] == '1';
-                    if (firstEnd < record.size()) {
-                        for (const auto line : std::views::split(record.substr(firstEnd + 1), '\n')) {
-                            const std::string_view text{line.begin(), line.end()};
-                            if (text.starts_with("n ")) {
-                                info.probedHeaders.emplace_back(text.substr(2));
-                            } else if (text.starts_with("q ")) {
-                                info.quotedProbes.emplace_back(text.substr(2));
-                            } else if (text.starts_with("p ")) {
-                                info.pastePieces.emplace_back(text.substr(2));
-                            }
-                        }
-                    }
-                    return info;
-                }
-            }
+    // Digest of a file's content, memoised by (path, size, modification time).
+    //
+    // A memo is only written for content read between two identical stamps of a file that was older
+    // than its settle delay before the read began: no rewrite of that file can keep its size and
+    // modification time any more. A memo is therefore valid as soon as it exists.
+    std::optional<FileInfo> fileInfo(const fs::path& path) {
+        const auto before = fileStamp(path);
+        if (!before) {
+            return std::nullopt;
+        }
+        if (auto cached = readMemo(before->memo)) {
+            return cached;
         }
 
-        const auto content = readFile(absolute);
+        const auto content = readFile(before->absolute);
         if (!content) {
             return std::nullopt;
         }
-        FileInfo info;
-        if (const auto interface = gccInterfaceDigest(*content)) {
-            info.digest = *interface;
-        } else {
-            info.digest = digestOf(*content);
-        }
-        // The names are split in two so that this file does not itself trigger the detection.
-        info.timeMacros = content->contains("__DA"
-                                            "TE__")
-                          || content->contains("__TI"
-                                               "ME__")
-                          || content->contains("__TIME"
-                                               "STAMP__");
-        auto probes        = scanHeaderProbes(*content);
-        info.probedHeaders = std::move(probes.names);
-        info.computedProbe = probes.computed;
-        info.quotedProbes  = std::move(probes.quoted);
-        info.pasteJoin     = probes.joins;
-        info.binary        = content->contains('\0');
-        info.pastePieces   = std::move(probes.pieces);
-        // Not memoised if the file changed size while it was being read.
-        if (settled && content->size() == size) {
-            std::string record = std::format("{} {} {} {}{}{}",
-                                             info.digest.hash,
-                                             info.timeMacros ? '1' : '0',
-                                             info.digest.size,
-                                             info.computedProbe ? '1' : '0',
-                                             info.pasteJoin ? '1' : '0',
-                                             info.binary ? '1' : '0');
-            for (const auto& name : info.probedHeaders) {
-                record += "\nn " + name;
-            }
-            for (const auto& name : info.quotedProbes) {
-                record += "\nq " + name;
-            }
-            for (const auto& name : info.pastePieces) {
-                record += "\np " + name;
-            }
-            writeAtomic(statPath, record);
-        }
+        const FileInfo info = infoOf(*content);
+        rememberFile(*before, *content, info);
         return info;
+    }
+
+    // Memoises the digest of content read from a file, given the file's stamp taken before reading
+    // it. Nothing is memoised if the file had not settled then, or has changed since. Used for the
+    // BMIs a compilation produces, which cppmcache reads anyway to store them: their importers then
+    // find the digest instead of hashing them again.
+    void rememberFile(const FileStamp& before, std::string_view content, const FileInfo& info) {
+        const auto after = fileStamp(before.absolute);
+        if (before.settled && after && after->memo == before.memo && content.size() == after->size) {
+            writeMemo(after->memo, info);
+        }
     }
 
     // --- Counters and log --------------------------------------------------------------------
@@ -674,6 +676,68 @@ public:
     }
 
 private:
+    // Record: 64 hexadecimal digits, a space, the time-macro flag, a space, the digest's size, a
+    // space, then the computed-probe, paste-join and binary flags; then one line per probed header
+    // name, prefixed with "n ", one per name tested in quotes, prefixed with "q ", and one per paste
+    // piece, prefixed with "p ".
+    static void writeMemo(const fs::path& memo, const FileInfo& info) {
+        std::string record = std::format("{} {} {} {}{}{}",
+                                         info.digest.hash,
+                                         info.timeMacros ? '1' : '0',
+                                         info.digest.size,
+                                         info.computedProbe ? '1' : '0',
+                                         info.pasteJoin ? '1' : '0',
+                                         info.binary ? '1' : '0');
+        for (const auto& name : info.probedHeaders) {
+            record += "\nn " + name;
+        }
+        for (const auto& name : info.quotedProbes) {
+            record += "\nq " + name;
+        }
+        for (const auto& name : info.pastePieces) {
+            record += "\np " + name;
+        }
+        writeAtomic(memo, record);
+    }
+
+    static std::optional<FileInfo> readMemo(const fs::path& memo) {
+        const auto cached = readFile(memo);
+        if (!cached || cached->size() <= 67 || (*cached)[64] != ' ' || (*cached)[66] != ' ') {
+            return std::nullopt;
+        }
+        const std::string_view record     = *cached;
+        const std::size_t      firstEnd   = std::min(record.find('\n'), record.size());
+        const std::string_view first      = record.substr(0, firstEnd);
+        std::int64_t           digestSize = 0;
+        const std::string_view digits     = first.substr(67);
+        const auto [sizeEnd, sizeError]   = std::from_chars(digits.data(), digits.data() + digits.size(), digestSize);
+        const std::string_view rest       = digits.substr(static_cast<std::size_t>(sizeEnd - digits.data()));
+        if (sizeError != std::errc{} || rest.size() != 4 || rest[0] != ' ' || !std::ranges::all_of(rest.substr(1), [](char flag) {
+                return flag == '0' || flag == '1';
+            })) {
+            return std::nullopt;
+        }
+        FileInfo info;
+        info.digest        = Digest{cached->substr(0, 64), digestSize};
+        info.timeMacros    = record[65] == '1';
+        info.computedProbe = rest[1] == '1';
+        info.pasteJoin     = rest[2] == '1';
+        info.binary        = rest[3] == '1';
+        if (firstEnd < record.size()) {
+            for (const auto line : std::views::split(record.substr(firstEnd + 1), '\n')) {
+                const std::string_view text{line.begin(), line.end()};
+                if (text.starts_with("n ")) {
+                    info.probedHeaders.emplace_back(text.substr(2));
+                } else if (text.starts_with("q ")) {
+                    info.quotedProbes.emplace_back(text.substr(2));
+                } else if (text.starts_with("p ")) {
+                    info.pastePieces.emplace_back(text.substr(2));
+                }
+            }
+        }
+        return info;
+    }
+
     fs::path shard(std::string_view kind, std::string_view hash) const {
         return root_ / kind / hash.substr(0, 2) / hash;
     }

@@ -332,4 +332,55 @@ const speclab::Register probesMemo{"Storage: the memoised digest keeps the probe
                                            .Execute();
                                    }};
 
+// The digest of a file is memoised by (path, size, modification time), and only for content read
+// between two identical stamps of a file that has settled. Before that, a rewrite of the same size
+// could keep the same time, and must still be seen.
+const speclab::Register fileMemos{"Storage: a digest is memoised only for a settled, unchanged file", "unit,store", [] {
+                                      return speclab::Test<Sandbox>("STORE-011")
+                                          .Then("a fresh file is hashed again, a settled one is memoised, and a changed one is not",
+                                                [](Sandbox& sandbox) {
+                                                    fs::create_directories(sandbox.root);
+                                                    const fs::path file = sandbox.root / "file.bmi";
+                                                    std::ofstream{file, std::ios::binary} << "first";
+                                                    // In the future: the file cannot have settled, however slow the machine.
+                                                    const auto future = fs::file_time_type::clock::now() + std::chrono::seconds{30};
+                                                    fs::last_write_time(file, future);
+                                                    Checks checks;
+                                                    checks.expect(sandbox.store.fileInfo(file).value().digest == digestOf("first"), "first content");
+                                                    std::ofstream{file, std::ios::binary | std::ios::trunc} << "other";
+                                                    fs::last_write_time(file, future);
+                                                    checks.expect(sandbox.store.fileInfo(file).value().digest == digestOf("other"),
+                                                                  "a fresh file is not memoised: a same-size rewrite with the same time is seen");
+
+                                                    // A remembered digest is what fileInfo then reports, which shows the memo is
+                                                    // used rather than the file read again. The time has a fraction of a second, as
+                                                    // on file systems that record one.
+                                                    FileInfo remembered;
+                                                    remembered.digest = digestOf("remembered");
+                                                    const auto past   = fs::file_time_type::clock::now() - std::chrono::seconds{10}
+                                                                      + std::chrono::microseconds{123};
+                                                    fs::last_write_time(file, past);
+                                                    auto stamp = sandbox.store.fileStamp(file);
+                                                    fs::last_write_time(file, past + std::chrono::milliseconds{1});
+                                                    sandbox.store.rememberFile(stamp.value(), "other", remembered);
+                                                    fs::last_write_time(file, past);
+                                                    checks.expect(sandbox.store.fileInfo(file).value().digest == digestOf("other"),
+                                                                  "nothing is remembered for a file that changed after its stamp was taken");
+                                                    fs::last_write_time(file, past + std::chrono::milliseconds{3});
+                                                    stamp = sandbox.store.fileStamp(file);
+                                                    FileInfo wrong;
+                                                    wrong.digest = digestOf("wrong");
+                                                    sandbox.store.rememberFile(stamp.value(), "different size", wrong);
+                                                    checks.expect(sandbox.store.fileInfo(file).value().digest == digestOf("other"),
+                                                                  "content of another size than the file is not remembered");
+                                                    fs::last_write_time(file, past + std::chrono::milliseconds{2});
+                                                    stamp = sandbox.store.fileStamp(file);
+                                                    sandbox.store.rememberFile(stamp.value(), "other", remembered);
+                                                    checks.expect(sandbox.store.fileInfo(file).value().digest == remembered.digest,
+                                                                  "a settled, unchanged file is remembered");
+                                                    checks.raise();
+                                                })
+                                          .Execute();
+                                  }};
+
 }  // namespace

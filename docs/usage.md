@@ -192,6 +192,11 @@ cmake --install build --prefix ~/.local
   not cached either.
 - The BMI of `std` is built by a CMake target that does not use the launcher, so it is rebuilt in
   every fresh build directory.
+- The digest of a file is memoised once the file is 50 ms old by the local clock (two seconds on
+  file systems with coarse times; see [design.md](design.md#hashing-files)). On a network
+  file system whose server clock runs behind the client's by more than that, a file rewritten
+  with the same size within the delay could keep a stale digest. Keep the clocks synchronised, as
+  NTP does; ccache's direct mode makes the same assumption.
 - No eviction: the size of the local cache is not bounded.
 - The remote cache has no TLS, no authentication and no compression, and it speaks HTTP, not the
   gRPC interface of the Remote Execution API. Uploads are synchronous: a miss waits for them.
