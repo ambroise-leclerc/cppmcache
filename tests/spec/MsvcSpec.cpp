@@ -138,7 +138,10 @@ const speclab::Register msvcUncacheable{"MSVC driver: commands passed through un
                                                           checks.expect(bypassed({"/c", "a.cpp", "/Zi"}), "debug information in a shared PDB");
                                                           checks.expect(!bypassed({"/c", "a.cpp", "/Z7"}),
                                                                         "debug information embedded in the object is cacheable");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Yupch.h"}), "precompiled header");
+                                                          checks.expect(bypassed({"/c", "a.cpp", "/Yupch.h"}), "precompiled header without /Fp");
+                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Yupch.h", "/Fpx.pch"}), "precompiled header used");
+                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Ycpch.h", "/Fp:x.pch"}), "precompiled header made");
+                                                          checks.expect(bypassed({"/c", "a.cpp", "/Ycpch.h", "/Yupch.h", "/Fpx.pch"}), "both");
                                                           checks.expect(bypassed({"/c", "a.cpp", "/Zc:trigraphs"}), "trigraphs requested");
                                                           checks.expect(!bypassed({"/c", "a.cpp", "/Zc:trigraphs-"}), "trigraphs turned off");
                                                           checks.expect(bypassed({"/E", "a.cpp"}), "preprocessing only");
@@ -174,7 +177,7 @@ const speclab::Register msvcDebugReason{"MSVC driver: /Zi is counted under one r
                                                           Checks checks;
                                                           checks.expect(reason({"/c", "a.cpp", "/Zi"}) == "unsupported option /Zi", "slash");
                                                           checks.expect(reason({"-c", "a.cpp", "-Zi"}) == "unsupported option /Zi", "dash");
-                                                          checks.expect(reason({"/c", "a.cpp", "/Yupch.h"}) == "unsupported option /Yu*",
+                                                          checks.expect(reason({"/c", "a.cpp", "/FAs"}) == "unsupported option /FA*",
                                                                         "an option known by its prefix is counted without its value");
                                                           checks.raise();
                                                       })

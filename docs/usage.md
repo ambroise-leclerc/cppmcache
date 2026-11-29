@@ -213,8 +213,8 @@ names by the header's path (`./units/hu.h units/hu.gcm`), and `import "hu.h";` r
 
 ## Precompiled headers
 
-GCC and Clang precompiled headers are cached, as CMake's `target_precompile_headers()` writes
-them.
+GCC, Clang and MSVC precompiled headers are cached, as CMake's `target_precompile_headers()`
+writes them.
 
 - A unit that uses one does not name it, nor the headers it holds, in its dependency file: GCC
   takes `p.h.gch` in place of a header named by `-include p.h`, Clang takes the file named by
@@ -234,7 +234,9 @@ them.
   seen.
 - A precompiled header records the absolute paths of its headers: it is not shared between
   checkouts.
-- MSVC's `/Yc` and `/Yu` are passed through.
+- MSVC's are cached too: `/Yc` makes the precompiled header that `/Fp` names, which is stored
+  with the object, and `/Yu` uses it, which makes it a dependency of the unit. A command without
+  `/Fp` is passed through, and so are clang-cl's `/Yc` and `/Yu`.
 
 ## A module in several targets
 
@@ -416,8 +418,7 @@ cmake --install build --prefix ~/.local
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
   `-Xpreprocessor`, units that depend on a binary file other than a BMI, such as data read with
   `#embed`, and linking.
-- With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)), nor precompiled headers
-  (`/Yc`, `/Yu`). `/MP` is cached when the command has a single source, where it changes
+- With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)). `/MP` is cached when the command has a single source, where it changes
   nothing; a command with several sources is passed through. A `/sourceDependencies` report the
   command asks for is read like the one cppmcache asks for otherwise, and written on a hit, with
   absolute paths as MSVC writes them.

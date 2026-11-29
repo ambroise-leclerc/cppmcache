@@ -488,6 +488,33 @@ if(NOT FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
     endforeach()
 endif()
 
+# MSVC's precompiled headers: /Yc makes the file /Fp names, /Yu uses it, and the report of a unit
+# that uses it may not name what it holds. RELEASED_BINARY: the test runs against the latest
+# release, which predates this step.
+if(FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
+    message(STATUS "20. MSVC's precompiled headers are cached, and their users follow the header")
+    file(MAKE_DIRECTORY "${WORK_DIR}/msvcpch")
+    file(WRITE "${WORK_DIR}/msvcpch/pch.cpp" "#include \"pch.h\"\n")
+    file(WRITE "${WORK_DIR}/msvcpch/use.cpp" "#include \"pch.h\"\nint pch_value() { return VALUE; }\n")
+    foreach(step "1|miss" "1|hit" "2|miss")
+        string(REPLACE "|" ";" step "${step}")
+        list(POP_FRONT step value expected)
+        file(WRITE "${WORK_DIR}/msvcpch/pch.h" "#define VALUE ${value}\n")
+        foreach(command "/Ycpch.h|pch.cpp|/Fopch.obj" "/Yupch.h|use.cpp|/Fouse.obj")
+            string(REPLACE "|" ";" command "${command}")
+            read_counter(${expected} before)
+            execute_process(
+                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" /nologo /EHsc /Z7 /c /Fpall.pch ${command}
+                WORKING_DIRECTORY "${WORK_DIR}/msvcpch" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+            read_counter(${expected} after)
+            math(EXPR counted "${after} - ${before}")
+            if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+                message(FATAL_ERROR "precompiled header, ${command}, VALUE ${value}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+            endif()
+        endforeach()
+    endforeach()
+endif()
+
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(NOT RELEASED_BINARY)
     message(STATUS "10. a passed-through compilation is counted with its reason, and logged with the time")
