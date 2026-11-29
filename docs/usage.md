@@ -203,6 +203,12 @@ them.
   header is cached only when it is made with `-Xclang -fno-pch-timestamp`; otherwise it is passed
   through, counted under `Clang precompiled header without -fno-pch-timestamp`, and its users are
   still cached. With CMake, add the option to the targets that precompile headers.
+- Clang refuses a precompiled header whose headers have changed: those headers, as
+  `clang -module-file-info` lists them, are dependencies of a Clang unit that uses one. A change
+  of their dates alone, which Clang also refuses when the precompiled header has timestamps, is not
+  seen.
+- A precompiled header records the absolute paths of its headers: it is not shared between
+  checkouts.
 - MSVC's `/Yc` and `/Yu` are passed through.
 
 ## A module in several targets
