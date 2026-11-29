@@ -224,6 +224,15 @@ std::vector<std::string> environmentIncludeDirectories() {
     return directories;
 }
 
+// Name, in the input tree of an Action, of an imported module. The name of a header unit is the path
+// of its header, which the tree would read as directories: it is named by its digest instead.
+std::string moduleTreeName(std::string_view prefix, const std::string& name) {
+    if (isHeaderUnitName(name)) {
+        return std::format("{}-header-unit/{}", prefix, digestOf(name).hash);
+    }
+    return std::format("{}/{}", prefix, name);
+}
+
 // Everything that is common to lookup and storage for a given call.
 struct Context {
     Store&                    store;
@@ -306,7 +315,7 @@ struct Context {
             tree.add(treePath(dependency.path), dependency.digest);
         }
         for (const auto& import : entry.imports) {
-            tree.add("bmi/" + import.name, import.digest);
+            tree.add(moduleTreeName("bmi", import.name), import.digest);
         }
         // GCC writes into a BMI the path of every BMI it imports, and an importer of that BMI loads
         // the modules it imports in turn from there, not from its own module map. A BMI compiled in
@@ -318,7 +327,7 @@ struct Context {
         if (kind == CompilerKind::gcc && !entry.provides.empty()) {
             for (const auto& import : entry.imports) {
                 if (const auto found = modules.files.find(import.name); found != modules.files.end()) {
-                    tree.add("bmi-path/" + import.name, digestOf(found->second));
+                    tree.add(moduleTreeName("bmi-path", import.name), digestOf(found->second));
                 }
             }
         }
@@ -1075,7 +1084,15 @@ int compileAndStore(Context& context) {
     // such a directory cannot reveal a tested header removed from it while the compiler runs: what
     // they hold is listed beforehand instead.
     std::vector<fs::path> outputDirectories;
-    for (const std::string& output : {invocation.object, invocation.depfile, invocation.moduleOutput}) {
+    // With GCC, the BMIs of the module map are where a provided one is written, a header unit's
+    // or that of -fmodule-only among them.
+    std::vector<std::string> outputs{invocation.object, invocation.depfile, invocation.moduleOutput};
+    if (!invocation.moduleMap.empty()) {
+        for (const auto& [name, file] : context.modules.files) {
+            outputs.push_back(file);
+        }
+    }
+    for (const std::string& output : outputs) {
         if (!output.empty()) {
             if (const fs::path directory = comparablePath(absoluteNormal(context.cwd, output).parent_path());
                 !std::ranges::contains(outputDirectories, directory)) {
@@ -1281,6 +1298,29 @@ int compileAndStore(Context& context) {
         entry.imports.push_back({name, info->digest, std::ranges::contains(directImports, name)});
     }
     std::ranges::sort(entry.imports, {}, &ManifestEntry::Import::name);
+    // A header unit is found by looking its header up in the search path, then its BMI by the
+    // header's path: the header is a dependency, so that one that shadows it is seen, as for an
+    // include. The dependency file names only the BMI.
+    for (const auto& import : entry.imports) {
+        if (context.kind != CompilerKind::gcc || !isHeaderUnitName(import.name)) {
+            continue;
+        }
+        const fs::path    header = absoluteNormal(context.cwd, import.name);
+        const std::string stored = context.storedPath(header.generic_string());
+        if (std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
+                return dependency.path == stored;
+            })) {
+            continue;
+        }
+        const auto info = store.fileInfo(header);
+        if (!info) {
+            return uncacheable("header of an imported header unit not found", import.name);
+        }
+        if (fs::last_write_time(header, error) >= started) {
+            return uncacheable("input changed during the compilation", import.name);
+        }
+        entry.dependencies.push_back({stored, info->digest});
+    }
     // A precompiled header used in place of a header named by -include, which the dependency file
     // does not name.
     for (const auto& candidate : precompiledHeaderCandidates(context)) {
@@ -1678,9 +1718,6 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             return bypass("unreadable module table");
         }
         context.modules = parseGccModuleMap(*text);
-        if (context.modules.headerUnits) {
-            return bypass("header units not supported");
-        }
     }
 
     // The rewritten command replaces the response files of the original one. A Windows command line

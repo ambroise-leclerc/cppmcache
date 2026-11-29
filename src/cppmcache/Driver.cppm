@@ -135,6 +135,9 @@ struct Invocation {
     std::optional<Reason>              passthrough;         // why the command is passed to the compiler uncached, if it is
     // With -fdeps-format=, GCC no longer writes the `name.c++-module` rules in the dependency file.
     bool makeModuleRules = true;
+    // GCC, -fmodule-header: the command compiles a header into a header unit, whose BMI it writes,
+    // and no object file.
+    bool headerUnit = false;
     // GCC, -fmodule-only: the command writes the BMI of the module it provides and no object file.
     // CMake compiles that way the modules of an imported target, `std` among them.
     bool moduleOnly = false;
@@ -254,13 +257,12 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                         "-dumpbase",
                                                         "-dumpbase-ext",
                                                         "-dumpdir"};
-    static const std::array<std::string_view, 14> bypassPrefix{"-fprofile-",
+    static const std::array<std::string_view, 13> bypassPrefix{"-fprofile-",
                                                                "-fdump-",
                                                                "-save-temps",
                                                                "-fplugin",
                                                                "-specs",
                                                                "--specs",
-                                                               "-fmodule-header",
                                                                "-fdeps-file=",
                                                                "-fdeps-target=",
                                                                "-fsave-optimization-record",
@@ -280,9 +282,11 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     bool        explicitLanguage = false;
     std::string language;  // the value of -x
     // Clang: the command writes a precompiled header, and records the dates of its headers in it.
-    bool                     emitsPrecompiledHeader       = false;
-    bool                     timestampedPrecompiledHeader = true;
-    std::vector<std::string> sources;
+    bool                                    emitsPrecompiledHeader       = false;
+    bool                                    timestampedPrecompiledHeader = true;
+    std::vector<std::string>                sources;
+    std::vector<std::string>                headers;  // header files named on the command line
+    static const std::set<std::string_view> headerExtensions{".h", ".hh", ".hpp", ".hxx", ".h++", ".H", ".tcc"};
 
     const auto bypass = [&](std::string category, std::string detail = {}) {
         if (!invocation.passthrough) {
@@ -452,6 +456,10 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             }
             invocation.moduleMap = argument.substr(std::string_view{"-fmodule-mapper="}.size());
             invocation.keyArguments.emplace_back("-fmodule-mapper=<modmap>");
+        } else if (gcc && (argument == "-fmodule-header" || argument.starts_with("-fmodule-header="))) {
+            invocation.headerUnit = true;
+            invocation.moduleOnly = true;
+            invocation.keyArguments.push_back(argument);
         } else if (gcc && argument == "-fmodule-only") {
             invocation.moduleOnly = true;
             invocation.keyArguments.push_back(argument);
@@ -503,9 +511,19 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         } else if (explicitLanguage || sourceExtensions.contains(fs::path{argument}.extension().string())) {
             sources.push_back(argument);
             invocation.keyArguments.push_back(argument);
+        } else if (gcc && headerExtensions.contains(fs::path{argument}.extension().string())) {
+            // A header is a source only for -fmodule-header, which may come later. It keeps its place
+            // in the key: -x applies to the inputs that follow it.
+            headers.push_back(argument);
+            invocation.keyArguments.push_back(argument);
         } else {
             bypass("unrecognised argument", argument);
         }
+    }
+    if (invocation.headerUnit) {
+        std::ranges::copy(headers, std::back_inserter(sources));
+    } else if (!headers.empty()) {
+        bypass("unrecognised argument", headers.front());
     }
 
     if (!compileOnly) {
@@ -767,6 +785,12 @@ struct ModuleMap {
     std::map<std::string, std::string> files;
     bool                               headerUnits = false;
 };
+
+// Whether a module name in a GCC module map is a header unit's: the path of its header, which
+// starts with `/` or `.`, or is quoted or bracketed.
+bool isHeaderUnitName(std::string_view name) {
+    return !name.empty() && (name.front() == '.' || name.front() == '<' || name.front() == '"' || name.contains('/') || name.contains('\\'));
+}
 
 // GCC format: one "name path" line per module; "$root directory" prefixes the relative paths.
 ModuleMap parseGccModuleMap(std::string_view text) {
