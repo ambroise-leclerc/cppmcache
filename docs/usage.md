@@ -164,6 +164,24 @@ cmake -S . -B build -G Ninja -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
 Without that policy, the option is part of `CMAKE_CXX_FLAGS_DEBUG` and
 `CMAKE_CXX_FLAGS_RELWITHDEBINFO`: replace `/Zi` with `/Z7` there.
 
+## A module in several targets
+
+Two targets that list the same module interface compile it twice, each into its own BMI. The key of
+a compilation leaves out its output paths, so the second compilation is a hit when the two commands
+are otherwise the same. They are not when the targets give the module different macro definitions or
+options, which is then the reason it is compiled twice.
+
+With GCC, a module that imports other modules is compiled once per target even then. GCC writes into
+a BMI the path of every BMI it imports, and a unit that imports that module loads those modules from
+there, not from its own module map. A BMI made in one target points to the BMIs of that target:
+restored into another, it would make its importers read files that may not exist, which fails with
+`failed to read compiled module`, or that are stale. The paths of the BMIs it imports are therefore
+part of the key of a unit that provides a module. A module that imports nothing is shared.
+
+Clang and MSVC are given every module a unit reads, by `-fmodule-file=` and `/reference`, and do not
+look elsewhere: with Clang 21, a module that imports another is shared between targets, and its
+importers compile with the BMIs of their own target. MSVC has not been measured.
+
 ## Date and time macros
 
 A unit that uses `__DATE__`, `__TIME__` or `__TIMESTAMP__` produces a different object at every

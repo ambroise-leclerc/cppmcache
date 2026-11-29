@@ -153,6 +153,45 @@ if(FAMILY STREQUAL "gcc" AND NOT RELEASED_BINARY)
     endif()
 endif()
 
+# A module compiled in two targets, as when two libraries list the same interface. GCC records in a
+# BMI the paths of the BMIs it imports, and importers load them from there: the BMI of `top`, which
+# imports `base2`, must not be restored into the other target, where it would point to the first
+# target's `base2`. RELEASED_BINARY: the test runs against the latest release, which predates this.
+if(FAMILY STREQUAL "gcc" AND NOT RELEASED_BINARY)
+    message(STATUS "12. a module that imports another is not shared between two targets")
+    file(WRITE "${WORK_DIR}/two/base2.cppm" "export module base2;\nexport inline int one() { return 1; }\n")
+    file(WRITE "${WORK_DIR}/two/top.cppm" "export module top;\nexport import base2;\nexport inline int two() { return one() + one(); }\n")
+    file(WRITE "${WORK_DIR}/two/use.cpp" "import top;\nint use() { return two() + one(); }\n")
+    function(compile_in_target target source expected)
+        file(MAKE_DIRECTORY "${WORK_DIR}/two/${target}")
+        set(object "two/${target}/${source}.o")
+        file(WRITE "${WORK_DIR}/${object}.modmap" "$root .\nbase2 two/${target}/base2.gcm\ntop two/${target}/top.gcm\n")
+        read_counter(hit hits_before)
+        read_counter(miss misses_before)
+        execute_process(
+            COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${BASE_FLAGS} -MD -MT "${object}" -MF "${object}.d"
+                    "-fmodule-mapper=${object}.modmap" -x c++ -o "${object}" -c "two/${source}"
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+        read_counter(hit hits_after)
+        read_counter(miss misses_after)
+        math(EXPR hits "${hits_after} - ${hits_before}")
+        math(EXPR misses "${misses_after} - ${misses_before}")
+        if(NOT status EQUAL 0)
+            message(FATAL_ERROR "${source} in ${target}: compilation failed:\n${output}")
+        endif()
+        if((expected STREQUAL "hit" AND NOT hits EQUAL 1) OR (expected STREQUAL "miss" AND NOT misses EQUAL 1))
+            message(FATAL_ERROR "${source} in ${target}: ${expected} expected, got ${hits} hit(s) and ${misses} miss(es)")
+        endif()
+    endfunction()
+    compile_in_target(first base2.cppm miss)
+    compile_in_target(first top.cppm miss)
+    # base2 imports nothing: its BMI is the same in both targets, and is shared.
+    compile_in_target(second base2.cppm hit)
+    compile_in_target(second top.cppm miss)
+    file(REMOVE_RECURSE "${WORK_DIR}/two/first")
+    compile_in_target(second use.cpp miss)
+endif()
+
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(NOT RELEASED_BINARY)
     message(STATUS "10. a passed-through compilation is counted with its reason, and logged with the time")

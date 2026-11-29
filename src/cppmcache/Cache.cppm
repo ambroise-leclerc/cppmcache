@@ -252,6 +252,18 @@ struct Context {
         for (const auto& import : entry.imports) {
             tree.add("bmi/" + import.name, import.digest);
         }
+        // GCC writes into a BMI the path of every BMI it imports, and an importer of that BMI loads
+        // the modules it imports in turn from there, not from its own module map. A BMI compiled in
+        // one target therefore points to the BMIs of that target: restored into another target, it
+        // would make its importers read files that may not exist, or be stale. Where a unit provides
+        // a module, the paths of its imports are part of its action.
+        if (kind == CompilerKind::gcc && !entry.provides.empty()) {
+            for (const auto& import : entry.imports) {
+                if (const auto found = modules.files.find(import.name); found != modules.files.end()) {
+                    tree.add("bmi-path/" + import.name, digestOf(treePath(found->second)));
+                }
+            }
+        }
         // Whether a tested header exists changes the object without changing any dependency: two
         // entries that differ only there must not share an ActionResult. Only existence matters, so
         // each such file is an empty entry of the tree.
