@@ -88,7 +88,7 @@ const speclab::Register gccModuleCommand{"GCC driver: module command written by 
                                                                                                        "-c",
                                                                                                        "/src/a.cppm"});
                                                            Checks           checks;
-                                                           checks.expect(invocation.bypass.empty(), "cacheable command");
+                                                           checks.expect(!invocation.passthrough, "cacheable command");
                                                            checks.expect(invocation.source == "/src/a.cppm", "source");
                                                            checks.expect(invocation.object == "o/a.o", "object");
                                                            checks.expect(invocation.depfile == "o/a.o.d", "dependency file");
@@ -136,7 +136,7 @@ const speclab::Register gccModuleOnly{"GCC driver: a BMI-only compilation", "uni
                                                                                                     "-c",
                                                                                                     "/gcc/include/bits/std.cc"});
                                                         Checks           checks;
-                                                        checks.expect(invocation.bypass.empty(), "cacheable command");
+                                                        checks.expect(!invocation.passthrough, "cacheable command");
                                                         checks.expect(invocation.moduleOnly, "BMI only");
                                                         checks.expect(std::ranges::contains(invocation.keyArguments, std::string{"-fmodule-only"}),
                                                                       "-fmodule-only is in the key");
@@ -169,7 +169,7 @@ const speclab::Register uncacheableCommands{
             .Then("anything that is not a plain compilation is not cached",
                   [] {
                       const auto bypassed = [](CompilerKind kind, Arguments arguments) {
-                          return !parseCommand(kind, arguments).bypass.empty();
+                          return parseCommand(kind, arguments).passthrough.has_value();
                       };
                       Checks checks;
                       checks.expect(bypassed(CompilerKind::gcc, {"a.cpp", "-o", "a"}), "linking");
@@ -224,7 +224,7 @@ const speclab::Register clangModuleCommand{"Clang driver: module command written
                                                                                                          "-c",
                                                                                                          "/src/c.cppm"});
                                                              Checks           checks;
-                                                             checks.expect(invocation.bypass.empty(), "cacheable command");
+                                                             checks.expect(!invocation.passthrough, "cacheable command");
                                                              checks.expect(invocation.moduleOutput == "o/c.pcm", "produced BMI");
                                                              checks.expect(invocation.moduleFiles == std::map<std::string, std::string>{{"a", "o/a.pcm"}, {"std", "o/std.pcm"}},
                           "imported BMIs");

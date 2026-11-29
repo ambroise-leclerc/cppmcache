@@ -140,20 +140,64 @@ On this repository with GCC 16.1, a clean build from a populated cache then take
 
 - CMake documents `RULE_LAUNCH_COMPILE` as meant for its own use by CTest; it may change.
 - It also prefixes the dependency scans (`-E`), which cppmcache passes straight to the compiler
-  and counts as "run directly".
+  and counts as passed through.
 
 It can be combined with `CMAKE_CXX_COMPILER_LAUNCHER=cppmcache`: cppmcache named twice in a row
 runs once.
 
-## Reading the log
+## Reading the statistics
 
-`CPPMCACHE_LOG=<file>` makes every call append one tab-separated line to that file: the outcome
-(`hit`, `remote hit`, `miss`, `not stored`, `passthrough`, `failed` or `error`), the object file,
-the reason or the digest of the action, then where the time went, in milliseconds:
+Every compilation has one outcome, and the same word names it in the statistics and in the log:
+
+| Outcome       | What happened                                                                     |
+|---------------|-----------------------------------------------------------------------------------|
+| `hit`         | the outputs were restored from the cache                                          |
+| `miss`        | the compiler ran and its outputs were stored                                      |
+| `uncacheable` | the compiler ran, but its outputs could not be stored: an input could not be identified |
+| `passthrough` | the command was handed to the compiler unchanged: cppmcache cannot cache it       |
+| `failed`      | the compiler ran and failed; nothing was stored                                   |
+
+`cppmcache -s` counts them, then lists why compilations were passed through or not stored, the most
+frequent reasons first:
 
 ```text
-miss	CMakeFiles/app.dir/main.cpp.o	3f2a…	total=4890.2 key=1.3 match=0.4 prepare=0.2 compile=4861.0 inputs=18.9 shadows=2.1 store=6.3
+Passed through, by reason:
+  unsupported option /Zi                                        6
+  not a compilation (-c missing)                                2
 ```
+
+`cppmcache --print-stats` prints the same counters for programs, one `name<TAB>value` per line. The
+names below are stable: they are not renamed or removed in a later version, and new ones may be
+added. A program should ignore the names it does not know.
+
+| Name               | Counts                                                     |
+|--------------------|------------------------------------------------------------|
+| `hit`              | hits, remote ones included                                 |
+| `miss`             | misses                                                     |
+| `uncacheable`      | compilations not stored                                    |
+| `passthrough`      | commands passed through                                    |
+| `failed`           | failed compilations                                        |
+| `remote_hit`       | hits whose result came from the remote cache               |
+| `remote_miss`      | lookups that the remote cache could not answer either      |
+| `remote_store`     | results published to the remote cache                      |
+| `remote_error`     | failed requests to the remote cache, each one counted      |
+
+Then come the reasons, one line each: `passthrough:<reason>` or `uncacheable:<reason>`, followed by
+the count. A reason is a short phrase without file names, such as `unsupported option -fprofile-*`;
+the file concerned, if any, is in the log. Before version 0.3, `passthrough` was named `bypass`.
+
+## Reading the log
+
+`CPPMCACHE_LOG=<file>` makes every call append one tab-separated line to that file: the time the call
+started, in UTC, the outcome (one of those above, `remote hit`, `remote error` or `error`), the
+object file, the reason or the digest of the action, then where the time went, in milliseconds:
+
+```text
+2026-11-29T17:10:32.714Z	miss	CMakeFiles/app.dir/main.cpp.o	3f2a…	total=4890.2 key=1.3 match=0.4 prepare=0.2 compile=4861.0 inputs=18.9 shadows=2.1 store=6.3
+```
+
+A `remote error` line is written for every failed request to the remote cache. A command passed
+through is logged after the compiler has run, with its time under `compile`.
 
 | Phase     | What it covers                                                                  |
 |-----------|---------------------------------------------------------------------------------|

@@ -202,6 +202,7 @@ struct Context {
     std::vector<NameValue>    platform{};
     std::string               manifestKey{};
     // Where the time of the call went, phase by phase, for the log.
+    std::chrono::system_clock::time_point startedAt  = std::chrono::system_clock::now();
     std::chrono::steady_clock::time_point started    = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point phaseStart = started;
     std::string                           timings{};
@@ -213,15 +214,16 @@ struct Context {
         phaseStart     = now;
     }
 
-    // One line per call: outcome, object, detail, then the total time and the time of each phase,
-    // in milliseconds.
+    // One line per call: the time the call started, in UTC, the outcome, the object, the detail,
+    // then the total time and the time of each phase, in milliseconds.
     void log(std::string_view outcome, std::string_view detail = {}) const {
         if (config.log.empty()) {
             return;
         }
         const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        const auto   start = std::chrono::floor<std::chrono::milliseconds>(startedAt);
         // In one write, so that the lines of concurrent compilations do not overwrite each other.
-        appendText(config.log, std::format("{}\t{}\t{}\ttotal={:.1f}{}\n", outcome, invocation.object, detail, total, timings));
+        appendText(config.log, std::format("{:%FT%TZ}\t{}\t{}\t{}\ttotal={:.1f}{}\n", start, outcome, invocation.object, detail, total, timings));
     }
 
     // Name of an input file in the tree of an Action. A file under the relocation base is named by
@@ -345,7 +347,7 @@ std::optional<std::string> fetchBlob(Context& context, const Digest& digest) {
         return std::nullopt;
     }
     if (digestOf(*content) != digest) {
-        context.log("error", std::format("remote blob {} does not match its digest", digest.hash));
+        context.log("remote error", std::format("remote blob {} does not match its digest", digest.hash));
         context.store.count("remote_error");
         return std::nullopt;
     }
@@ -491,12 +493,12 @@ bool spelledByPieces(std::string_view name, const std::vector<std::string>& piec
 // `__has_include` test could look where no candidate is; `obstacle` then says which.
 std::optional<std::vector<std::string>> presentShadows(Context&                  context,
                                                        const ManifestEntry&      entry,
-                                                       std::string*              obstacle = nullptr,
+                                                       Reason*                   obstacle = nullptr,
                                                        std::vector<fs::path>*    watched  = nullptr,
                                                        std::vector<std::string>* tested   = nullptr) {
-    const auto refuse = [&](std::string reason) -> std::optional<std::vector<std::string>> {
+    const auto refuse = [&](std::string category, std::string detail = {}) -> std::optional<std::vector<std::string>> {
         if (obstacle != nullptr) {
-            *obstacle = std::move(reason);
+            *obstacle = Reason{std::move(category), std::move(detail)};
         }
         return std::nullopt;
     };
@@ -512,7 +514,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
         if (extension == ".gcm" || extension == ".bmi" || extension == ".pcm" || extension == ".ifc") {
             const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
             if (!info) {
-                return refuse(std::format("unreadable file: {}", dependency.path));
+                return refuse("unreadable dependency", dependency.path);
             }
             if (info->binary) {
                 continue;
@@ -540,13 +542,13 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     for (const auto& file : scanned) {
         const auto info = context.store.fileInfo(file);
         if (!info) {
-            return refuse(std::format("unreadable file: {}", file.generic_string()));
+            return refuse("unreadable dependency", file.generic_string());
         }
         if (info->binary) {
-            return refuse(std::format("binary content in a dependency that is not a BMI: {}", file.generic_string()));
+            return refuse("binary dependency that is not a BMI", file.generic_string());
         }
         if (info->computedProbe) {
-            return refuse(std::format("__has_include with a computed operand in {}", file.generic_string()));
+            return refuse("__has_include with a computed operand", file.generic_string());
         }
         merge(info->probedHeaders);
         for (const auto& name : info->quotedProbes) {
@@ -573,7 +575,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
         }
         const auto probes = scanHeaderProbes(std::format("#define {}\n", line));
         if (probes.computed) {
-            return refuse(std::format("__has_include with a computed operand in the definition of {}", definition));
+            return refuse("__has_include with a computed operand", std::format("-D{}", definition));
         }
         merge(probes.names);
         for (const auto& name : probes.quoted) {
@@ -593,7 +595,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     // Pasting joins whole tokens: the operator can be built only if the pieces written somewhere
     // spell it end to end.
     if (!joins.empty() && (spelledByPieces(hasIncludeName, pieces) || spelledByPieces(hasIncludeNextName, pieces))) {
-        return refuse(std::format("__has_include may be built by token pasting, in {}", joins));
+        return refuse("__has_include may be built by token pasting", joins);
     }
     if (tested != nullptr) {
         *tested = probedNames;
@@ -872,9 +874,11 @@ int compileAndStore(Context& context) {
         context.log("failed", std::format("code {}", exitCode));
         return exitCode;
     }
-    const auto uncacheable = [&](std::string_view reason) {
+    const auto uncacheable = [&](std::string category, std::string detail = {}) {
+        const Reason reason{std::move(category), std::move(detail)};
         store.count("uncacheable");
-        context.log("not stored", reason);
+        store.countReason("uncacheable", reason);
+        context.log("uncacheable", reason.text());
         return exitCode;
     };
     if (!depText) {
@@ -921,7 +925,7 @@ int compileAndStore(Context& context) {
         }
         if (const auto found = moduleOfFile.find(absolute); found != moduleOfFile.end()) {
             if (std::ranges::contains(entry.provides, found->second)) {
-                return uncacheable(std::format("the unit reads the BMI it produces: {}", found->second));
+                return uncacheable("the unit reads the BMI it produces", found->second);
             }
             importNames.push_back(found->second);
             listedImports.push_back(found->second);
@@ -929,7 +933,7 @@ int compileAndStore(Context& context) {
         }
         const auto info = store.fileInfo(absolute);
         if (!info) {
-            return uncacheable(std::format("unreadable dependency: {}", prerequisite));
+            return uncacheable("unreadable dependency", prerequisite);
         }
         // A BMI absent from the table is an indirect import: GCC finds it through the path recorded
         // in the BMI that imports it. It is therefore tied to its path, like a header.
@@ -940,10 +944,10 @@ int compileAndStore(Context& context) {
             continue;
         }
         if (info->timeMacros) {
-            return uncacheable(std::format("timestamp macro in {}", prerequisite));
+            return uncacheable("date or time macro in a header", prerequisite);
         }
         if (fs::last_write_time(absolute, error) >= started) {
-            return uncacheable(std::format("modified during the compilation: {}", prerequisite));
+            return uncacheable("input changed during the compilation", prerequisite);
         }
         entry.dependencies.push_back({context.storedPath(prerequisite), info->digest});
     }
@@ -964,17 +968,17 @@ int compileAndStore(Context& context) {
     for (const auto& name : importNames) {
         const auto found = context.modules.files.find(name);
         if (found == context.modules.files.end()) {
-            return uncacheable(std::format("imported module absent from the table: {}", name));
+            return uncacheable("imported module absent from the module table", name);
         }
         const auto info = store.fileInfo(absoluteNormal(context.cwd, found->second));
         if (!info) {
-            return uncacheable(std::format("unreadable BMI: {}", found->second));
+            return uncacheable("unreadable BMI", found->second);
         }
         entry.imports.push_back({name, info->digest, std::ranges::contains(directImports, name)});
     }
     std::ranges::sort(entry.imports, {}, &ManifestEntry::Import::name);
     if (fs::last_write_time(context.sourceAbsolute, error) >= started) {
-        return uncacheable("source modified during the compilation");
+        return uncacheable("input changed during the compilation", invocation.source);
     }
     context.phase("inputs");
     // What already sits where a shadowing header would be did not win this compilation. Without
@@ -982,12 +986,12 @@ int compileAndStore(Context& context) {
     // cannot be checked against a new header must not exist.
     // A test whose header name a macro supplies, or whose operator is built or renamed, could look
     // anywhere: no set of places to watch covers it, so the result is not stored.
-    std::string              obstacle;
+    Reason                   obstacle;
     std::vector<fs::path>    watched;
     std::vector<std::string> tested;
     const auto               shadows = presentShadows(context, entry, &obstacle, &watched, &tested);
     if (!shadows) {
-        return uncacheable(obstacle);
+        return uncacheable(obstacle.category, obstacle.detail);
     }
     // The places are inspected after the compilation: a file that appeared there, changed or left
     // while the compiler ran may not be in the state it saw. A file present is dated; a removal is
@@ -1015,7 +1019,7 @@ int compileAndStore(Context& context) {
         // One call tells both whether the place exists and when it last changed.
         const auto modified = fs::last_write_time(place, error);
         if (!error && modified >= started) {
-            return uncacheable(std::format("changed during the compilation: {}", place.generic_string()));
+            return uncacheable("input changed during the compilation", place.generic_string());
         }
         // For a tested header, the nearest directory that still exists on the way to the place, and
         // its entry on that way: removing a whole directory of tested headers is dated by the one
@@ -1040,7 +1044,7 @@ int compileAndStore(Context& context) {
         }
         if (std::ranges::contains(outputDirectories, directory)) {
             if (!fs::exists(entryOnPath, error) && outputEntries.contains(entryOnPath)) {
-                return uncacheable(std::format("removed during the compilation: {}", entryOnPath.generic_string()));
+                return uncacheable("input changed during the compilation", entryOnPath.generic_string());
             }
             continue;
         }
@@ -1048,7 +1052,7 @@ int compileAndStore(Context& context) {
             continue;
         }
         if (fs::last_write_time(directory, error) >= started && !error) {
-            return uncacheable(std::format("changed during the compilation: {}", directory.generic_string()));
+            return uncacheable("input changed during the compilation", directory.generic_string());
         }
     }
     entry.knownShadows = *shadows;
@@ -1084,7 +1088,7 @@ int compileAndStore(Context& context) {
     }
     for (const auto& name : entry.provides) {
         if (!addOutput("bmi/" + name)) {
-            return uncacheable(std::format("produced BMI not found: {}", name));
+            return uncacheable("produced BMI not found", name);
         }
     }
     if (!invocation.moduleOutput.empty() && !addOutput("bmi")) {
@@ -1157,12 +1161,23 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return execute(original);
     }
 
-    Store      store{config.directory};
-    Context    context{.store = store, .config = config, .cwd = fs::current_path()};
-    const auto bypass = [&](std::string_view reason) {
-        store.count("bypass");
-        context.log("passthrough", reason);
-        return execute(original);
+    Store   store{config.directory};
+    Context context{.store = store, .config = config, .cwd = fs::current_path()};
+    // With a log, the compiler's own time is part of the duration logged, so that a slow build can
+    // be told apart from a slow cache even when nothing is cached. Without one, the compiler replaces
+    // this process.
+    const auto bypass = [&](std::string category, std::string detail = {}) {
+        const Reason reason{std::move(category), std::move(detail)};
+        store.count("passthrough");
+        store.countReason("passthrough", reason);
+        if (config.log.empty()) {
+            return execute(original);
+        }
+        context.phase("key");
+        const int exitCode = executeAndWait(original);
+        context.phase("compile");
+        context.log("passthrough", reason.text());
+        return exitCode;
     };
 
     const auto compiler = findProgram(original.front());
@@ -1176,7 +1191,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         }
     }
     if (context.kind == CompilerKind::unknown) {
-        return bypass(std::format("unsupported compiler: {}", original.front()));
+        return bypass("unsupported compiler", original.front());
     }
     const bool               msvc      = context.kind == CompilerKind::msvc;
     std::vector<std::string> arguments = expandResponseFiles({original.begin() + 1, original.end()},
@@ -1192,8 +1207,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
     context.invocation           = msvc ? parseMsvc(arguments) : parseCommand(context.kind, arguments);
     const Invocation& invocation = context.invocation;
-    if (!invocation.bypass.empty()) {
-        return bypass(invocation.bypass);
+    if (invocation.passthrough) {
+        return bypass(invocation.passthrough->category, invocation.passthrough->detail);
     }
     // MSVC prepends the content of CL and appends that of _CL_ to every command line.
     if (msvc && (environment("CL") || environment("_CL_"))) {
@@ -1209,7 +1224,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return bypass("unreadable source");
     }
     if (sourceInfo->timeMacros) {
-        return bypass("timestamp macro in the source");
+        return bypass("date or time macro in the source");
     }
     context.sourceDigest = sourceInfo->digest;
 
@@ -1294,7 +1309,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         const auto info = store.fileInfo(absoluteNormal(context.cwd, file));
         if (!info) {
             removeOwnResponseFile();
-            return bypass(std::format("unreadable extra_files_to_hash: {}", file));
+            return bypass("unreadable extra_files_to_hash", file);
         }
         context.platform.emplace_back("cppmcache.extra." + context.storedPath(absoluteNormal(context.cwd, file).generic_string()), info->digest.hash);
     }
@@ -1330,10 +1345,13 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
                             : std::format("CPPMCACHE_REMOTE is not an http:// URL: {}", config.remoteUrl));
         }
     }
+    // Every failed request is counted and logged, not only the last one.
     const auto reportRemote = [&] {
-        if (remote && remote->errors() > 0) {
-            store.count("remote_error");
-            context.log("remote error", remote->lastError());
+        if (remote) {
+            for (const auto& message : remote->errors()) {
+                store.count("remote_error");
+                context.log("remote error", message);
+            }
         }
     };
 

@@ -433,4 +433,31 @@ const speclab::Register concurrentCounts{"Storage: concurrent increments of a co
                                                  .Execute();
                                          }};
 
+// The statistics show why compilations were not cached. A reason holds characters that a file name
+// cannot, such as `/` and `*`; they must come back as written, and the most frequent first.
+const speclab::Register reasonCounts{"Storage: reasons are counted per outcome and read back as written", "unit,store", [] {
+                                         return speclab::Test<Sandbox>("STORE-014")
+                                             .When("passed-through compilations are counted under two reasons, and an uncacheable one",
+                                                   [](Sandbox& sandbox) {
+                                                       sandbox.store.countReason("passthrough", Reason{"unsupported option /Yu*", "/Yupch.h"});
+                                                       sandbox.store.countReason("passthrough", Reason{"not a compilation (-c missing)"});
+                                                       sandbox.store.countReason("passthrough", Reason{"unsupported option /Yu*", "/Yuother.h"});
+                                                       sandbox.store.countReason("uncacheable", Reason{"unreadable BMI", "a.gcm"});
+                                                   })
+                                             .Then("each outcome lists its reasons, the most frequent first",
+                                                   [](Sandbox& sandbox) {
+                                                       using Counts = std::vector<std::pair<std::string, std::uintmax_t>>;
+                                                       Checks checks;
+                                                       checks.expect(sandbox.store.reasons("passthrough")
+                                                                         == Counts{{"unsupported option /Yu*", 2}, {"not a compilation (-c missing)", 1}},
+                                                                     "passed-through reasons");
+                                                       checks.expect(sandbox.store.reasons("uncacheable") == Counts{{"unreadable BMI", 1}}, "uncacheable reasons");
+                                                       checks.expect(sandbox.store.reasons("failed").empty(), "an outcome without reasons");
+                                                       sandbox.store.zeroCounters();
+                                                       checks.expect(sandbox.store.reasons("passthrough").empty(), "zeroed with the counters");
+                                                       checks.raise();
+                                                   })
+                                             .Execute();
+                                     }};
+
 }  // namespace

@@ -195,6 +195,37 @@ int execute(const std::vector<std::string>& arguments) {
 #endif
 }
 
+// Runs the command with the standard streams of this process, waits for it and returns its exit
+// code. Unlike execute(), this process is still there afterwards: it can tell how long the command took.
+int executeAndWait(const std::vector<std::string>& arguments) {
+#ifdef _WIN32
+    return execute(arguments);
+#else
+    auto  argv  = toArgv(arguments);
+    pid_t child = 0;
+    #ifdef __APPLE__
+    char** const environment = *_NSGetEnviron();
+    #else
+    char** const environment = environ;
+    #endif
+    const int spawned = ::posix_spawnp(&child, argv.front(), nullptr, nullptr, argv.data(), environment);
+    if (spawned != 0) {
+        std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(spawned));
+        return 127;
+    }
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return 127;
+        }
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
+#endif
+}
+
 // Runs the command with its outputs redirected to two files; returns its exit code.
 int executeCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError) {
 #ifdef _WIN32

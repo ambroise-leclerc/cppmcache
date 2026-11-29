@@ -10,12 +10,14 @@ import cppmcache.store;
 
 namespace {
 
+// The names are those of --print-stats, which other programs read: docs/usage.md lists them, and
+// they do not change.
 constexpr std::array<std::pair<const char*, const char*>, 9> counters{
     {
      {"hit", "Hits"},
-     {"miss", "Misses (compiled then stored)"},
-     {"uncacheable", "Compiled without storing"},
-     {"bypass", "Run directly"},
+     {"miss", "Misses (compiled, then stored)"},
+     {"uncacheable", "Uncacheable (compiled, not stored)"},
+     {"passthrough", "Passed through (not cacheable)"},
      {"failed", "Failed compilations"},
      {"remote_hit", "Hits served by the remote cache"},
      {"remote_miss", "Remote cache misses"},
@@ -50,6 +52,28 @@ void showStats(const cppmcache::Store& store) {
     }
     const auto [bytes, files] = store.casUsage();
     std::println("{:<32} {:>8} files, {:.1f} MiB", "CAS contents", files, static_cast<double>(bytes) / (1024.0 * 1024.0));
+    // Why compilations were not cached, the most frequent reasons first.
+    constexpr std::size_t shown = 10;
+    for (const auto& [outcome, heading] : {
+             std::pair{"passthrough", "Passed through, by reason"},
+             std::pair{"uncacheable",    "Uncacheable, by reason"}
+    }) {
+        const auto reasons = store.reasons(outcome);
+        if (reasons.empty()) {
+            continue;
+        }
+        std::println("{}:", heading);
+        for (const auto& [reason, count] : reasons | std::views::take(shown)) {
+            std::println("  {:<54} {:>8}", reason, count);
+        }
+        if (reasons.size() > shown) {
+            std::uintmax_t others = 0;
+            for (const auto& [reason, count] : reasons | std::views::drop(shown)) {
+                others += count;
+            }
+            std::println("  {:<54} {:>8}", std::format("{} other reasons", reasons.size() - shown), others);
+        }
+    }
 }
 
 }  // namespace
@@ -74,6 +98,11 @@ int run(int argc, char** argv) {
         const cppmcache::Store store{config.directory};
         for (const auto& [name, label] : counters) {
             std::println("{}\t{}", name, store.counter(name));
+        }
+        for (const char* outcome : {"passthrough", "uncacheable"}) {
+            for (const auto& [reason, count] : store.reasons(outcome)) {
+                std::println("{}:{}\t{}", outcome, reason, count);
+            }
         }
         return 0;
     }

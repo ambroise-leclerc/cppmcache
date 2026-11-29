@@ -10,6 +10,7 @@
  * - `manifest/ab/<sha256>`: manifests, indexed by the manifest key;
  * - `stat/ab/<sha256>`: digests memoised by (path, size, modification time);
  * - `stats/<counter>`: one byte appended per event;
+ * - `stats/<outcome>.reasons/<reason>`: the same, per reason a compilation was not cached;
  * - `tmp/`: temporary files.
  */
 export module cppmcache.store;
@@ -36,6 +37,18 @@ struct Config {
     std::string remoteUrl;
     bool        remoteReadOnly      = false;
     int         remoteTimeoutMillis = 10'000;
+};
+
+// Why a compilation was not cached. `category` is what the statistics count: a short phrase that
+// does not depend on the files of the project, such as "unsupported option /Zi". `detail` adds what
+// only the log needs, such as the path of a file.
+struct Reason {
+    std::string category;
+    std::string detail{};
+
+    std::string text() const {
+        return detail.empty() ? category : std::format("{}: {}", category, detail);
+    }
 };
 
 std::optional<std::string> environment(const char* name) {
@@ -646,6 +659,32 @@ public:
         appendText(root_ / "stats" / counter, ".");
     }
 
+    // Counts one compilation with `outcome` (passthrough, uncacheable) for `reason`.
+    void countReason(std::string_view outcome, const Reason& reason) {
+        const fs::path  directory = root_ / "stats" / std::format("{}.reasons", outcome);
+        std::error_code error;
+        fs::create_directories(directory, error);
+        appendText(directory / encodeName(reason.category), ".");
+    }
+
+    // The reasons counted for `outcome`, the most frequent first.
+    std::vector<std::pair<std::string, std::uintmax_t>> reasons(std::string_view outcome) const {
+        std::vector<std::pair<std::string, std::uintmax_t>> counts;
+        std::error_code                                     error;
+        for (fs::directory_iterator item{root_ / "stats" / std::format("{}.reasons", outcome), error}; !error && item != fs::directory_iterator{};
+             item.increment(error)) {
+            std::error_code sizeError;
+            const auto      size = item->file_size(sizeError);
+            if (!sizeError && size > 0) {
+                counts.emplace_back(decodeName(item->path().filename().string()), size);
+            }
+        }
+        std::ranges::sort(counts, [](const auto& left, const auto& right) {
+            return left.second != right.second ? left.second > right.second : left.first < right.first;
+        });
+        return counts;
+    }
+
     std::uintmax_t counter(std::string_view name) const {
         std::error_code error;
         const auto      size = fs::file_size(root_ / "stats" / name, error);
@@ -745,6 +784,37 @@ private:
             }
         }
         return info;
+    }
+
+    // A reason as a file name that every file system accepts: letters, digits, `-` and `_` are kept,
+    // every other byte is written `%XX`. Tabs and line breaks never reach it.
+    static std::string encodeName(std::string_view text) {
+        std::string name;
+        for (const char c : text) {
+            const auto byte = static_cast<unsigned char>(c);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+                name.push_back(c);
+            } else if (c == '\t' || c == '\n' || c == '\r') {
+                name += "%20";
+            } else {
+                name += std::format("%{:02X}", byte);
+            }
+        }
+        return name.empty() ? std::string{"%20"} : name;
+    }
+
+    static std::string decodeName(std::string_view name) {
+        std::string text;
+        for (std::size_t i = 0; i < name.size(); ++i) {
+            unsigned value = 0;
+            if (name[i] == '%' && i + 2 < name.size() && std::from_chars(name.data() + i + 1, name.data() + i + 3, value, 16).ec == std::errc{}) {
+                text.push_back(static_cast<char>(value));
+                i += 2;
+            } else {
+                text.push_back(name[i]);
+            }
+        }
+        return text;
     }
 
     fs::path shard(std::string_view kind, std::string_view hash) const {
