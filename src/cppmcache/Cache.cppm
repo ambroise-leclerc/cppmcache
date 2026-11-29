@@ -1426,6 +1426,13 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (invocation.passthrough) {
         return bypass(invocation.passthrough->category, invocation.passthrough->detail);
     }
+    // A /sourceDependencies naming a directory makes MSVC write a report named after the source in it.
+    if (msvc && !invocation.depfile.empty()) {
+        std::error_code error;
+        if (fs::is_directory(context.cwd / invocation.depfile, error)) {
+            return bypass("/sourceDependencies naming a directory", invocation.depfile);
+        }
+    }
     // MSVC prepends the content of CL and appends that of _CL_ to every command line.
     if (msvc && (environment("CL") || environment("_CL_"))) {
         return bypass("CL or _CL_ is set");

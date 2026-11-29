@@ -486,7 +486,9 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
                        return c >= '0' && c <= '9';
                    })) {
             // /MP compiles several sources in parallel, and changes nothing for a single one: a
-            // command with several sources is passed through anyway.
+            // command with several sources is passed through anyway. It stays in the key: with some
+            // options, such as /showIncludes, MSVC warns that it ignores it.
+            invocation.keyArguments.push_back(std::format("/{}", option));
         } else if (option == "sourceDependencies") {
             // The report the command asks for; cppmcache reads it, and writes it on a hit.
             invocation.depfile = next();
