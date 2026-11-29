@@ -911,23 +911,34 @@ int compileAndStore(Context& context) {
     // -g. The previous one is set aside while the compiler runs, so that one present afterwards is
     // this compilation's, which no comparison of dates can tell on a file system with coarse times.
     // It is put back if the compiler wrote none, as it would have stayed without the cache.
+    // A symbolic link is left alone, for the compiler to write through it as it would without the
+    // cache, and so is a file that cannot be moved: the result is then not stored.
     std::vector<std::pair<fs::path, fs::path>> setAside;
+    std::optional<Reason>                      sidecarUnknown;
     for (const auto& [wanted, logical] : {
              std::pair{   invocation.splitDwarf,  "dwo"},
              std::pair{invocation.coverageNotes, "gcno"}
     }) {
         std::error_code error;
-        if (const fs::path path = *context.outputPath(logical); wanted && fs::exists(path, error)) {
-            // A name of its own, so that no file of the user is replaced.
-            fs::path aside;
-            do {
-                aside  = path;
-                aside += std::format(".cppmcache-{:016x}", std::uniform_int_distribution<std::uint64_t>{}(randomEngine()));
-            } while (fs::exists(aside, error));
-            fs::rename(path, aside, error);
-            if (!error) {
-                setAside.emplace_back(path, aside);
-            }
+        const fs::path  path = *context.outputPath(logical);
+        if (!wanted || !fs::exists(fs::symlink_status(path, error))) {
+            continue;
+        }
+        if (fs::is_symlink(fs::symlink_status(path, error))) {
+            sidecarUnknown = Reason{std::format("existing .{} file is a symbolic link", logical), path.generic_string()};
+            continue;
+        }
+        // A name of its own, so that no file of the user is replaced.
+        fs::path aside;
+        do {
+            aside  = path;
+            aside += std::format(".cppmcache-{:016x}", std::uniform_int_distribution<std::uint64_t>{}(randomEngine()));
+        } while (fs::exists(fs::symlink_status(aside, error)));
+        fs::rename(path, aside, error);
+        if (error) {
+            sidecarUnknown = Reason{std::format("existing .{} file cannot be set aside", logical), path.generic_string()};
+        } else {
+            setAside.emplace_back(path, aside);
         }
     }
 
@@ -977,6 +988,9 @@ int compileAndStore(Context& context) {
         context.log("uncacheable", reason.text());
         return exitCode;
     };
+    if (sidecarUnknown) {
+        return uncacheable(sidecarUnknown->category, sidecarUnknown->detail);
+    }
     if (!depText) {
         return uncacheable("dependency file missing");
     }
