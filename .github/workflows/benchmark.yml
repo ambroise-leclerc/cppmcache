@@ -1,0 +1,289 @@
+name: Benchmark
+
+# Builds this repository with no launcher, with ccache and with cppmcache, three rounds of every
+# scenario, on each platform, and publishes the table with the median and range of each cell.
+# --check-cold fails a job if a clean build with an empty cache is slower through cppmcache than
+# through ccache, beyond the spread of the rounds and 2 % of the time. --profile adds where
+# cppmcache's own time went, which is how the Windows hits are profiled.
+# tools/publish_measurements.py copies these reports into the README.
+#
+# It takes from 12 to 27 minutes a job, so it is not part of CI: it runs once a week on main, when
+# started by hand, and on a pull request that carries the label "performance".
+
+on:
+  schedule:
+    # Mondays at 04:17 UTC, away from the top of the hour when scheduled runs are delayed.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same pinned CMake as CI (see ci.yml).
+  CMAKE_VERSION: "4.3.6"
+  CMAKE_SHA256: fba967b44c7b40f155f9492dacb5477aab8333699986e1e07a7d90803aba7219
+
+jobs:
+  linux-gcc:
+    name: Benchmark, Linux, GCC 16.1
+    # On a pull request, only with the label "performance", and when it is added, not when another
+    # label is.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'performance') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'performance'))
+    runs-on: ubuntu-latest
+    # Pinned to 16.1.0 like CI: GCC 16.2.0 corrupts module BMIs (SpecLab issue 17).
+    container: gcc:16.1.0
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y ninja-build ccache python3 wget git
+
+      - name: Install pinned CMake
+        run: |
+          set -eu
+          archive="${RUNNER_TEMP}/cmake.tar.gz"
+          wget -q -O "$archive" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C /opt
+          ln -sf "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake" /usr/local/bin/cmake
+
+      - name: Show tool versions
+        run: |
+          g++ --version
+          cmake --version
+          ninja --version
+          ccache --version | head -1
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+          cmake --build build --target cppmcache
+
+      - name: Compare ccache and cppmcache
+        run: |
+          python3 tools/compare_caches.py \
+            --source . --work "${RUNNER_TEMP}/bench" \
+            --cppmcache build/cppmcache \
+            --edit src/cppmcache/Hash.cppm \
+            --label "cppmcache built with GCC 16.1 ($(ccache --version | head -1))" \
+            --cmake-arg=-DCMAKE_CXX_COMPILER=g++ \
+            --runs 3 --check-cold --profile --platform "GCC 16.1" \
+            --output-json comparison-gcc.json --output-markdown comparison-gcc.md
+          cat comparison-gcc.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-gcc
+          path: comparison-gcc.*
+          if-no-files-found: ignore
+
+  linux-clang:
+    name: Benchmark, Linux, Clang 21 with libc++
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'performance') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'performance'))
+    runs-on: ubuntu-24.04
+    env:
+      LLVM_VERSION: "21"
+      CPPMCACHE_LLVM_ROOT: /usr/lib/llvm-21
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Clang, libc++ and tools
+        run: |
+          set -euo pipefail
+          # The key is checked against its fingerprint before it is trusted.
+          LLVM_KEY_FPR="6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm-snapshot.asc
+          gpg --show-keys --with-colons --fingerprint /tmp/llvm-snapshot.asc \
+            | awk -F: '/^fpr:/ {print $10}' | grep -qx "$LLVM_KEY_FPR"
+          gpg --dearmor < /tmp/llvm-snapshot.asc > /tmp/llvm.gpg
+          sudo install -m 0644 /tmp/llvm.gpg /etc/apt/keyrings/llvm.gpg
+          codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-${LLVM_VERSION} main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache \
+            "clang-${LLVM_VERSION}" "libc++-${LLVM_VERSION}-dev" "libc++abi-${LLVM_VERSION}-dev"
+
+      - name: Install pinned CMake
+        run: |
+          set -eu
+          archive="${RUNNER_TEMP}/cmake.tar.gz"
+          wget -q -O "$archive" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  ${archive}" | sha256sum -c -
+          sudo tar -xzf "$archive" -C /opt
+          echo "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Show tool versions
+        run: |
+          "/usr/lib/llvm-${LLVM_VERSION}/bin/clang++" --version
+          cmake --version
+          ninja --version
+          ccache --version | head -1
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release --toolchain cmake/toolchains/linux-clang-libcxx.cmake
+          cmake --build build --target cppmcache
+
+      - name: Compare ccache and cppmcache
+        run: |
+          python3 tools/compare_caches.py \
+            --source . --work "${RUNNER_TEMP}/bench" \
+            --cppmcache build/cppmcache \
+            --edit src/cppmcache/Hash.cppm \
+            --label "cppmcache built with Clang ${LLVM_VERSION} and libc++ ($(ccache --version | head -1))" \
+            "--cmake-arg=--toolchain=${GITHUB_WORKSPACE}/cmake/toolchains/linux-clang-libcxx.cmake" \
+            --runs 3 --check-cold --profile --platform "Clang ${LLVM_VERSION} on Linux" \
+            --output-json comparison-clang.json --output-markdown comparison-clang.md
+          cat comparison-clang.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-clang
+          path: comparison-clang.*
+          if-no-files-found: ignore
+
+  macos-clang:
+    name: Benchmark, macOS, Clang 21 with libc++
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'performance') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'performance'))
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned CMake
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2.2.0
+        with:
+          cmake-version: ${{ env.CMAKE_VERSION }}
+
+      # Apple's Clang has no `std` module: the build needs an upstream LLVM.
+      - name: Install upstream LLVM, Ninja and ccache
+        run: |
+          set -euo pipefail
+          brew install llvm@21 ninja ccache
+          echo "CPPMCACHE_LLVM_ROOT=$(brew --prefix llvm@21)" >> "$GITHUB_ENV"
+
+      - name: Show tool versions
+        run: |
+          uname -m
+          "$CPPMCACHE_LLVM_ROOT/bin/clang++" --version
+          cmake --version
+          ninja --version
+          ccache --version | head -1
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release --toolchain cmake/toolchains/macos-llvm.cmake
+          cmake --build build --target cppmcache
+
+      - name: Compare ccache and cppmcache
+        run: |
+          python3 tools/compare_caches.py \
+            --source . --work "${RUNNER_TEMP}/bench" \
+            --cppmcache build/cppmcache \
+            --edit src/cppmcache/Hash.cppm \
+            --label "cppmcache built on macOS with Clang 21 and libc++ ($(ccache --version | head -1))" \
+            "--cmake-arg=--toolchain=${GITHUB_WORKSPACE}/cmake/toolchains/macos-llvm.cmake" \
+            --runs 3 --check-cold --profile --platform "Clang 21 on macOS" \
+            --output-json comparison-macos.json --output-markdown comparison-macos.md
+          cat comparison-macos.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-macos
+          path: comparison-macos.*
+          if-no-files-found: ignore
+
+  windows-msvc:
+    name: Benchmark, Windows, MSVC
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'performance') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'performance'))
+    runs-on: windows-2025
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned CMake
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2.2.0
+        with:
+          cmake-version: ${{ env.CMAKE_VERSION }}
+
+      - name: Install Ninja and ccache
+        run: choco install ninja ccache --no-progress -y
+
+      # Puts cl.exe and its environment (INCLUDE, LIB, PATH) in place for the following steps.
+      - name: Set up the MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Show tool versions
+        shell: bash
+        run: |
+          cl 2>&1 | head -1
+          cmake --version
+          ninja --version
+          ccache --version | head -1
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl
+          cmake --build build --target cppmcache
+
+      - name: Compare ccache and cppmcache
+        shell: bash
+        run: |
+          python tools/compare_caches.py \
+            --source . --work "${RUNNER_TEMP}/bench" \
+            --cppmcache build/cppmcache.exe \
+            --edit src/cppmcache/Hash.cppm \
+            --label "cppmcache built with MSVC ($(ccache --version | head -1))" \
+            --cmake-arg=-DCMAKE_CXX_COMPILER=cl \
+            --runs 3 --check-cold --profile --platform "MSVC $(cl 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" \
+            --output-json comparison-msvc.json --output-markdown comparison-msvc.md
+          cat comparison-msvc.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-msvc
+          path: comparison-msvc.*
+          if-no-files-found: ignore

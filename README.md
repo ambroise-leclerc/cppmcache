@@ -27,8 +27,8 @@ imports a module, may serve an object built against an older BMI.
 ## What you gain
 
 Rebuilding from an empty build directory with a populated cache — a fresh CI job, a new checkout, a
-branch switch. These rows are generated from the reports of a CI run by
-`tools/publish_measurements.py`; CI republishes them in the summary of every run.
+branch switch. These rows are generated from the reports of a run of the Benchmark workflow by
+`tools/publish_measurements.py`; that workflow runs every week and republishes them in its summary.
 
 <!-- measurements:gain:begin -->
 | Project and compiler | No cache | ccache | cppmcache | Gain |

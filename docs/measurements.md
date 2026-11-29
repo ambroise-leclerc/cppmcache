@@ -22,10 +22,12 @@ lowest and highest time. A difference that stays within those ranges is not sign
 
 With `--profile`, cppmcache runs with `CPPMCACHE_LOG` set, and the report adds where its own time
 went in each scenario: the time of every call minus that of the compiler, phase by phase (see
-[usage.md](usage.md#reading-the-log)). CI uses it, so the numbers of cppmcache include the cost of
+[usage.md](usage.md#reading-the-log)). The Benchmark workflow uses it, so the numbers of cppmcache include the cost of
 writing that log, one line per call.
 
-In CI, `--check-cold` fails the job when the clean build with an empty cache is slower through
+The Benchmark workflow (`.github/workflows/benchmark.yml`) runs these scenarios on every platform
+of CI once a week, when it is started by hand, and on a pull request labelled `performance`; it
+is not part of CI, which it would hold up for half an hour. There, `--check-cold` fails the job when the clean build with an empty cache is slower through
 cppmcache than through ccache by more than the wider of the two ranges and more than 2 % of
 ccache's median: three rounds on a shared runner understate its noise.
 
@@ -36,7 +38,7 @@ The tables below are not edited by hand: `tools/publish_measurements.py` writes 
 reports of `tools/compare_caches.py`, together with the README's table.
 
 ```sh
-# From the artefacts of a CI run:
+# From the artefacts of a run of the Benchmark workflow:
 tools/publish_measurements.py --run <run id> --readme README.md --measurements docs/measurements.md
 # From reports measured on a machine you name, into a block <!-- measurements:local:begin/end -->
 # that you add where the tables should go:
