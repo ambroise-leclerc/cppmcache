@@ -125,48 +125,49 @@ const speclab::Register msvcOutputNames{"MSVC driver: object file names", "unit,
                                                 .Execute();
                                         }};
 
-const speclab::Register msvcUncacheable{"MSVC driver: commands passed through unchanged", "unit,driver,msvc", [] {
-                                            return speclab::Test("MSVC-004")
-                                                .Then("what is not a simple compilation is not cached",
-                                                      [] {
-                                                          const auto bypassed = [](Arguments arguments) {
-                                                              return parseMsvc(arguments).passthrough.has_value();
-                                                          };
-                                                          Checks checks;
-                                                          checks.expect(bypassed({"a.cpp", "/Fea.exe"}), "linking");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "b.cpp"}), "several sources");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Zi"}), "debug information in a shared PDB");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Z7"}),
-                                                                        "debug information embedded in the object is cacheable");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Yupch.h"}), "precompiled header without /Fp");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Yupch.h", "/Fpx.pch"}), "precompiled header used");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Ycpch.h", "/Fp:x.pch"}), "precompiled header made");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Ycpch.h", "/Yupch.h", "/Fpx.pch"}), "both");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Zc:trigraphs"}), "trigraphs requested");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Zc:trigraphs-"}), "trigraphs turned off");
-                                                          checks.expect(bypassed({"/E", "a.cpp"}), "preprocessing only");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/EHsc"}), "/EHsc is not /E");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MP"}), "/MP with a single source changes nothing");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MP4"}), "/MP with a number of processes");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "b.cpp", "/MP"}), "/MP with several sources");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MD"}), "/MD is not /MP");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/reference", "a.ifc"}), "/reference without a module name");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/ifcSearchDir", "."}), "implicit BMI lookup");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/headerUnit:quote", "a.h=a.ifc"}),
-                                                                        "a header unit given with its BMI");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/headerUnit", "a.h"}), "a header unit without its BMI");
-                                                          checks.expect(!bypassed({"/c", "/exportHeader", "/headerName:quote", "a.h", "/ifcOutput", "a.h.ifc"}),
-                                                                        "a header compiled into a header unit");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/sourceDependencies", "d.json"})
-                                                                            && parseMsvc({"/c", "a.cpp", "/sourceDependencies", "d.json"}).depfile == "d.json",
-                                                                        "a report requested by the command is read, and written on a hit");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/sourceDependencies:directives", "d.json"}),
-                                                                        "a scan of the dependencies");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "@missing.rsp"}), "unreadable response file");
-                                                          checks.raise();
-                                                      })
-                                                .Execute();
-                                        }};
+const speclab::Register msvcUncacheable{
+    "MSVC driver: commands passed through unchanged",
+    "unit,driver,msvc",
+    [] {
+        return speclab::Test("MSVC-004")
+            .Then("what is not a simple compilation is not cached",
+                  [] {
+                      const auto bypassed = [](Arguments arguments) {
+                          return parseMsvc(arguments).passthrough.has_value();
+                      };
+                      Checks checks;
+                      checks.expect(bypassed({"a.cpp", "/Fea.exe"}), "linking");
+                      checks.expect(bypassed({"/c", "a.cpp", "b.cpp"}), "several sources");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Zi"}), "debug information in a shared PDB");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Z7"}), "debug information embedded in the object is cacheable");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Yupch.h"}), "precompiled header without /Fp");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Yupch.h", "/Fpx.pch"}), "precompiled header used");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Ycpch.h", "/Fp:x.pch"}), "precompiled header made");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Ycpch.h", "/Yupch.h", "/Fpx.pch"}), "both");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Zc:trigraphs"}), "trigraphs requested");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Zc:trigraphs-"}), "trigraphs turned off");
+                      checks.expect(bypassed({"/E", "a.cpp"}), "preprocessing only");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/EHsc"}), "/EHsc is not /E");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/MP"}), "/MP with a single source changes nothing");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/MP4"}), "/MP with a number of processes");
+                      checks.expect(bypassed({"/c", "a.cpp", "b.cpp", "/MP"}), "/MP with several sources");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/MD"}), "/MD is not /MP");
+                      checks.expect(bypassed({"/c", "a.cpp", "/reference", "a.ifc"}), "/reference without a module name");
+                      checks.expect(bypassed({"/c", "a.cpp", "/ifcSearchDir", "."}), "implicit BMI lookup");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/headerUnit:quote", "a.h=a.ifc"}), "a header unit given with its BMI");
+                      checks.expect(bypassed({"/c", "a.cpp", "/headerUnit", "a.h"}), "a header unit without its BMI");
+                      checks.expect(!bypassed({"/c", "/exportHeader", "/headerName:quote", "a.h", "/ifcOutput", "a.h.ifc"}),
+                                    "a header compiled into a header unit");
+                      checks.expect(bypassed({"/c", "/exportHeader", "/headerName:quote", "a.h"}), "a header unit without /ifcOutput");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/sourceDependencies", "d.json"})
+                                        && parseMsvc({"/c", "a.cpp", "/sourceDependencies", "d.json"}).depfile == "d.json",
+                                    "a report requested by the command is read, and written on a hit");
+                      checks.expect(bypassed({"/c", "a.cpp", "/sourceDependencies:directives", "d.json"}), "a scan of the dependencies");
+                      checks.expect(bypassed({"/c", "a.cpp", "@missing.rsp"}), "unreadable response file");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
 
 // The statistics count a reason, and -s shows the remedy for /Zi under it: both spellings of the
 // option must give the same reason.

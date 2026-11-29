@@ -794,6 +794,10 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
     if (!compileOnly) {
         bypass("not a compilation (/c missing)");
     }
+    // Without /ifcOutput, MSVC writes the BMI of a header unit under a name of its own.
+    if (invocation.headerUnit && invocation.moduleOutput.empty()) {
+        bypass("/exportHeader without /ifcOutput");
+    }
     if (invocation.createsMsvcPch && invocation.usesMsvcPch) {
         bypass("both /Yc and /Yu");
     }
