@@ -353,6 +353,8 @@ const speclab::Register besideObject{
                       checks.expect(!user.passthrough && user.systemHeadersOmitted && user.depfile == "a.d",
                                     "-MMD requests a dependency file without system headers");
                       checks.expect(user.userIncludeDirectories == Arguments{"inc", "q"}, "-I and -iquote name the project's directories");
+                      checks.expect(parse(CompilerKind::gcc, {"-c", "a.cpp", "-MD", "-MT", "x y", "-MQ", "$z w"}).depTarget == "x y $$z\\ w",
+                                    "every -MT and -MQ is a target, -MQ quoted for make");
                       checks.expect(parse(CompilerKind::gcc, {"-c", "a.cpp", "-MD", "-MG"}).passthrough.has_value(),
                                     "-MG, valid only with -M or -MM, is passed through");
                       checks.expect(generated.passthrough.has_value(), "other profiling options are still passed through");

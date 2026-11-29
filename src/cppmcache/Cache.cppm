@@ -174,13 +174,15 @@ void emit(std::ostream& stream, std::string_view text) {
     }
 }
 
-void writeText(const fs::path& path, std::string_view text) {
+bool writeText(const fs::path& path, std::string_view text) {
     std::error_code error;
     if (path.has_parent_path()) {
         fs::create_directories(path.parent_path(), error);
     }
     std::ofstream output{path, std::ios::binary | std::ios::trunc};
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    output.close();
+    return !output.fail();
 }
 
 // A generator seeded once per process, for names that must not collide with existing files.
@@ -395,9 +397,10 @@ struct Context {
         return false;
     }
 
-    void writeDepfile(const ManifestEntry& entry) const {
+    // Writes the dependency file the command asks for. Returns false if it could not be written.
+    bool writeDepfile(const ManifestEntry& entry) const {
         if (invocation.depfile.empty()) {
-            return;
+            return true;
         }
         std::vector<std::string> prerequisites{invocation.source};
         for (const auto& dependency : entry.dependencies) {
@@ -430,7 +433,7 @@ struct Context {
                 }
             }
         }
-        writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct, invocation.phonyTargets));
+        return writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct, invocation.phonyTargets));
     }
 };
 
@@ -786,7 +789,12 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
         context.log("error", "restoration impossible");
         return std::nullopt;
     }
-    context.writeDepfile(entry);
+    // Without the dependency file it asked for, the build would not know what to rebuild: the
+    // compiler is run instead, and will fail to write it in turn.
+    if (!context.writeDepfile(entry)) {
+        context.log("error", "the dependency file cannot be written");
+        return std::nullopt;
+    }
     emit(std::cout, result->stdoutRaw);
     emit(std::cerr, result->stderrRaw);
     store.count("hit");
@@ -1265,8 +1273,8 @@ int compileAndStore(Context& context) {
 
     // The compiler was asked for every header, the system's included: the dependency file the
     // command asked for is written now, without them.
-    if (invocation.systemHeadersOmitted) {
-        context.writeDepfile(entry);
+    if (invocation.systemHeadersOmitted && !context.writeDepfile(entry)) {
+        return uncacheable("the dependency file cannot be written", invocation.depfile);
     }
     auto entries = decodeManifest(store.manifestGet(context.manifestKey).value_or(""));
     std::erase(entries, entry);
