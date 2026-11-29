@@ -445,7 +445,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          commit="$(sed -n 's/^commit = "\([0-9a-f]\{40\}\)"$/\1/p' mdux/medui-conformance.toml | tr -d '\r')"
+          # A checkout with CRLF line endings would otherwise defeat the match.
+          commit="$(tr -d '\r' < mdux/medui-conformance.toml | sed -n 's/^commit = "\([0-9a-f]\{40\}\)"$/\1/p')"
           test -n "$commit"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
