@@ -246,6 +246,16 @@ std::vector<std::string> environmentIncludeDirectories() {
     return directories;
 }
 
+// Whether two paths name the same file: the same spelling once made comparable, or the same file
+// on disk, which two spellings of a path can lead to.
+bool sameFile(const fs::path& left, const fs::path& right) {
+    if (comparablePath(left) == comparablePath(right)) {
+        return true;
+    }
+    std::error_code error;
+    return fs::equivalent(left, right, error) && !error;
+}
+
 // Name, in the input tree of an Action, of an imported module. The name of a header unit is the path
 // of its header, which the tree would read as directories: it is named by its digest instead.
 std::string moduleTreeName(std::string_view prefix, const std::string& name) {
@@ -1351,9 +1361,10 @@ int compileAndStore(Context& context) {
     // command's /headerUnit, and the header, which MSVC looked up in the search path, is a
     // dependency, so that one that comes to shadow it is seen.
     for (const auto& [header, bmi] : deps.headerUnitImports) {
-        const fs::path bmiPath = comparablePath(absoluteNormal(context.cwd, bmi));
+        // The report and the command may spell one file differently, as a short 8.3 name on Windows.
+        const fs::path bmiPath = absoluteNormal(context.cwd, bmi);
         const auto     found   = std::ranges::find_if(context.modules.files, [&](const auto& module) {
-            return comparablePath(absoluteNormal(context.cwd, module.second)) == bmiPath;
+            return sameFile(absoluteNormal(context.cwd, module.second), bmiPath);
         });
         if (found == context.modules.files.end()) {
             return uncacheable("header unit absent from the command", header);
@@ -1484,9 +1495,9 @@ int compileAndStore(Context& context) {
             // Clang loads a BMI that another imports from the path recorded in it, even when the
             // command does not name it: such a BMI would not be followed.
             for (const auto& path : loaded) {
-                const fs::path file = comparablePath(absoluteNormal(context.cwd, path));
+                const fs::path file = absoluteNormal(context.cwd, path);
                 if (!std::ranges::any_of(context.modules.files, [&](const auto& module) {
-                        return comparablePath(absoluteNormal(context.cwd, module.second)) == file;
+                        return sameFile(absoluteNormal(context.cwd, module.second), file);
                     })) {
                     return uncacheable("BMI loaded through another, not named by the command", path);
                 }
