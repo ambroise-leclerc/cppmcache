@@ -10,7 +10,7 @@ branding:
 
 inputs:
   version:
-    description: Version to install, such as 0.2.0, or "latest".
+    description: Version to install, such as 0.3.0, or "latest".
     default: latest
   sha256sums:
     description: >-
