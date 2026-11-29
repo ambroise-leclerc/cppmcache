@@ -426,6 +426,34 @@ if(NOT FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
     endforeach()
 endif()
 
+# clang-cl, beside the Clang under test: cl's options, Clang's dependency file.
+# RELEASED_BINARY: the test runs against the latest release, which predates this step.
+if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
+    file(REAL_PATH "${COMPILER}" real_compiler)
+    get_filename_component(compiler_directory "${real_compiler}" DIRECTORY)
+    find_program(clang_cl NAMES clang-cl PATHS "${compiler_directory}" NO_DEFAULT_PATH)
+    if(clang_cl)
+        message(STATUS "18. clang-cl is cached, /Zi included, and follows its headers")
+        file(MAKE_DIRECTORY "${WORK_DIR}/clangcl/include")
+        file(WRITE "${WORK_DIR}/clangcl/a.cpp" "#include \"value.h\"\nint clang_cl_value() { return VALUE; }\n")
+        foreach(step "1|miss" "1|hit" "2|miss")
+            string(REPLACE "|" ";" step "${step}")
+            list(POP_FRONT step value expected)
+            file(WRITE "${WORK_DIR}/clangcl/include/value.h" "#define VALUE ${value}\n")
+            read_counter(${expected} before)
+            execute_process(
+                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${clang_cl}" /nologo /c /Zi /Iinclude a.cpp /Foa.obj
+                WORKING_DIRECTORY "${WORK_DIR}/clangcl" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+            read_counter(${expected} after)
+            math(EXPR counted "${after} - ${before}")
+            if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+                execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" -s OUTPUT_VARIABLE summary)
+                message(FATAL_ERROR "clang-cl, VALUE ${value}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}\n${summary}")
+            endif()
+        endforeach()
+    endif()
+endif()
+
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(NOT RELEASED_BINARY)
     message(STATUS "10. a passed-through compilation is counted with its reason, and logged with the time")

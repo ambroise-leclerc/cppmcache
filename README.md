@@ -86,6 +86,7 @@ frequent first; `-z` zeroes them and `-C` clears the cache ([statistics](docs/us
 | GCC 16                 | Linux          | `-fmodules`, `-fmodule-mapper=<file>`                          |
 | Clang 20+              | Linux, macOS   | `-fmodule-output=`, `-fmodule-file=name=path`, `--precompile`  |
 | MSVC 19.40+            | Windows        | `/interface`, `/ifcOutput`, `/reference name=path`             |
+| clang-cl               | Windows, Linux | none: cl's module options are passed through                   |
 
 CI builds and tests cppmcache, and runs its integration tests through it, with GCC 16.1, Clang 21
 and Clang 23 with libc++ on Linux, Clang 21 on macOS, and the MSVC of GitHub's `windows-2025`

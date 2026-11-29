@@ -520,9 +520,10 @@ bool ensureSearchPath(Context& context) {
         context.searchPath = msvcSearchPath(context.invocation.includeDirectories, environment("INCLUDE").value_or(""));
         return true;
     }
+    const bool                     clangCl     = context.kind == CompilerKind::clangCl;
     Store&                         store       = context.store;
     const fs::path                 emptySource = store.temporaryFile(".cpp");
-    const std::vector<std::string> probe       = searchPathProbe(context.invocation, emptySource.string());
+    const std::vector<std::string> probe       = searchPathProbe(context.invocation, emptySource.string(), clangCl);
     KeyHasher                      key;
     key.field("cppmcache-search-path");
     for (const auto& [name, value] : context.platform) {
@@ -539,6 +540,14 @@ bool ensureSearchPath(Context& context) {
     // created or removed, including when the same command is used from another working directory.
     auto directories = context.invocation.includeDirectories;
     std::ranges::copy(environmentIncludeDirectories(), std::back_inserter(directories));
+    // clang-cl also searches the directories of INCLUDE.
+    if (clangCl) {
+        for (const auto part : std::views::split(std::string_view{environment("INCLUDE").value_or("")}, ';')) {
+            if (!part.empty()) {
+                directories.emplace_back(part.begin(), part.end());
+            }
+        }
+    }
     for (const auto& directory : directories) {
         const fs::path  path = absoluteNormal(context.cwd, directory);
         std::error_code error;
@@ -719,7 +728,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     // A macro defined on the command line is read like a `#define` line of a file.
     for (const auto& definition : context.invocation.macroDefinitions) {
         std::string line = definition;
-        if (const auto equals = line.find_first_of(context.kind == CompilerKind::msvc ? "=#" : "="); equals != std::string::npos) {
+        if (const auto equals = line.find_first_of(msvcSyntax(context.kind) ? "=#" : "="); equals != std::string::npos) {
             line[equals] = ' ';
         } else {
             line += " 1";
@@ -756,6 +765,14 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     auto                     userDirectories = context.invocation.includeDirectories;
     if (context.kind != CompilerKind::msvc) {
         std::ranges::copy(environmentIncludeDirectories(), std::back_inserter(userDirectories));
+    }
+    // clang-cl also finds the project's headers through INCLUDE.
+    if (context.kind == CompilerKind::clangCl) {
+        for (const auto part : std::views::split(std::string_view{environment("INCLUDE").value_or("")}, ';')) {
+            if (!part.empty()) {
+                userDirectories.emplace_back(part.begin(), part.end());
+            }
+        }
     }
     auto candidates = shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames);
     for (const auto& candidate : precompiledHeaderCandidates(context)) {
@@ -1019,6 +1036,10 @@ int compileAndStore(Context& context) {
     if (msvc && ownDepfile) {
         depfile = store.temporaryFile(".json");
         commandLine.insert(commandLine.end(), {"/sourceDependencies", depfile.string()});
+    } else if (context.kind == CompilerKind::clangCl) {
+        // clang-cl writes Clang's dependency file when Clang's options reach it.
+        depfile = store.temporaryFile(".d");
+        commandLine.insert(commandLine.end(), {"/clang:-MD", "/clang:-MF" + depfile.string()});
     } else if (ownDepfile && !invocation.sourceIsBmi) {
         depfile = store.temporaryFile(".d");
         commandLine.insert(commandLine.end(), {"-MD", "-MF", depfile.string()});
@@ -1600,7 +1621,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (context.kind == CompilerKind::unknown) {
         return bypass("unsupported compiler", original.front());
     }
-    const bool               msvc      = context.kind == CompilerKind::msvc;
+    const bool               msvc      = msvcSyntax(context.kind);
     std::vector<std::string> arguments = expandResponseFiles({original.begin() + 1, original.end()},
                                                              context.cwd,
                                                              msvc ? ResponseStyle::windows : ResponseStyle::gnu);
@@ -1612,7 +1633,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (!context.baseDirectory.empty()) {
         arguments = relocateArguments(context.kind, arguments, context.cwd, context.baseDirectory, relocated);
     }
-    context.invocation           = msvc ? parseMsvc(arguments) : parseCommand(context.kind, arguments);
+    context.invocation           = msvc ? parseMsvc(arguments, context.kind == CompilerKind::clangCl) : parseCommand(context.kind, arguments);
     const Invocation& invocation = context.invocation;
     if (invocation.passthrough) {
         return bypass(invocation.passthrough->category, invocation.passthrough->detail);
@@ -1768,7 +1789,14 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // The object records the name of its `.dwo` file, which follows the object's path, and with
     // coverage the absolute path of its `.gcda` file, while the `.gcno` file records the working
     // directory: those paths are part of the key.
-    if (invocation.splitDwarf || invocation.splitDwarfSingle) {
+    // So do the CodeView records of /Z7, and of clang-cl's /Zi, which name the object.
+    const bool codeView = msvcSyntax(context.kind)
+                          && (std::ranges::any_of(invocation.keyArguments,
+                                                  [](const std::string& argument) {
+                                                      return argument == "/Z7" || argument == "-Z7" || argument == "/Zi";
+                                                  })
+                              || (context.kind == CompilerKind::clangCl && requestsDebugInformation(invocation.keyArguments)));
+    if (invocation.splitDwarf || invocation.splitDwarfSingle || codeView) {
         context.command.arguments.push_back("<object>=" + invocation.object);
     }
     if (invocation.coverageData || invocation.coverageNotes) {
