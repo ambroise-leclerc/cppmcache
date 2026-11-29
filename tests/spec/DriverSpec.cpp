@@ -461,4 +461,37 @@ const speclab::Register twoPhase{
             .Execute();
     }};
 
+// Precompiled headers as CMake asks for them: GCC finds one beside a header named by -include,
+// Clang is handed one with -Xclang -include-pch.
+const speclab::Register precompiledHeaders{
+    "Driver: precompiled headers",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-012")
+            .Then("the headers and precompiled headers a command names are recorded",
+                  [] {
+                      const auto gcc      = parseCommand(CompilerKind::gcc, {"-include", "p.h", "-c", "a.cpp"});
+                      const auto consumer = parseCommand(
+                          CompilerKind::clang,
+                          {"-Xclang", "-include-pch", "-Xclang", "p.h.pch", "-Xclang", "-include", "-Xclang", "p.h", "-c", "a.cpp"});
+                      const auto producer = parseCommand(
+                          CompilerKind::clang,
+                          {"-Xclang", "-emit-pch", "-Xclang", "-fno-pch-timestamp", "-x", "c++-header", "-c", "p.h.cxx", "-o", "p.h.pch"});
+                      const auto dated = parseCommand(CompilerKind::clang, {"-Xclang", "-emit-pch", "-x", "c++-header", "-c", "p.h.cxx", "-o", "p.h.pch"});
+                      Checks     checks;
+                      checks.expect(!gcc.passthrough && gcc.forcedIncludes == Arguments{"p.h"}, "-include");
+                      checks.expect(!consumer.passthrough && consumer.includedPrecompiledHeaders == Arguments{"p.h.pch"}
+                                        && consumer.forcedIncludes == Arguments{"p.h"},
+                                    "-Xclang -include-pch and -Xclang -include");
+                      checks.expect(std::ranges::contains(consumer.keyArguments, std::string{"p.h.pch"}), "in the key");
+                      checks.expect(!producer.passthrough, "a Clang precompiled header without timestamps is cached");
+                      checks.expect(dated.passthrough && dated.passthrough->category == "Clang precompiled header without -fno-pch-timestamp",
+                                    "one with timestamps is not");
+                      checks.expect(parseCommand(CompilerKind::clang, {"-Xclang", "-ast-dump", "-c", "a.cpp"}).passthrough.has_value(),
+                                    "another -Xclang option is passed through");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace

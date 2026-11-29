@@ -599,6 +599,42 @@ bool spelledByPieces(std::string_view name, const std::vector<std::string>& piec
     return reachable[name.size()];
 }
 
+// The precompiled headers a command may read: those it names with -include-pch (Clang), and where
+// GCC and Clang would find one in place of a header named by -include: the
+// header's name with `.gch` or `.pch` appended, in the working directory, then in each directory of
+// the search path, or beside it if the name is absolute. The compiler names neither the
+// precompiled header nor what it holds in the dependency file, so these places are watched like
+// those of a shadowing header, and a precompiled header found there is a dependency. The output of
+// the command, when it writes a precompiled header itself, is not one of them.
+std::vector<fs::path> precompiledHeaderCandidates(Context& context) {
+    std::vector<fs::path> candidates;
+    for (const auto& file : context.invocation.includedPrecompiledHeaders) {
+        candidates.push_back(absoluteNormal(context.cwd, file));
+    }
+    if (context.invocation.forcedIncludes.empty() || !ensureSearchPath(context)) {
+        return candidates;
+    }
+    std::vector<fs::path> directories{context.cwd};
+    for (const auto& list : {std::cref(context.searchPath->quote), std::cref(context.searchPath->angle)}) {
+        for (const auto& directory : list.get()) {
+            directories.push_back(absoluteNormal(context.cwd, directory));
+        }
+    }
+    const fs::path output = comparablePath(absoluteNormal(context.cwd, context.invocation.object));
+    for (const auto& header : context.invocation.forcedIncludes) {
+        for (const std::string_view extension : {".gch", ".pch"}) {
+            const fs::path name{header + std::string{extension}};
+            for (const auto& directory : name.is_absolute() ? std::vector<fs::path>{fs::path{}} : directories) {
+                const fs::path candidate = name.is_absolute() ? name.lexically_normal() : absoluteNormal(directory, name);
+                if (comparablePath(candidate) != output && !std::ranges::contains(candidates, candidate)) {
+                    candidates.push_back(candidate);
+                }
+            }
+        }
+    }
+    return candidates;
+}
+
 // The files that exist now where a header shadowing one of the entry's dependencies would be, in
 // the form a manifest records them. Nothing if the search path of the compiler is unknown, or if a
 // `__has_include` test could look where no candidate is; `obstacle` then says which.
@@ -622,7 +658,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     std::vector<std::string> headers;
     for (const auto& dependency : entry.dependencies) {
         const std::string extension = fs::path{dependency.path}.extension().string();
-        if (extension == ".gcm" || extension == ".bmi" || extension == ".pcm" || extension == ".ifc") {
+        if (extension == ".gcm" || extension == ".bmi" || extension == ".pcm" || extension == ".ifc" || extension == ".gch" || extension == ".pch") {
             const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
             if (!info) {
                 return refuse("unreadable dependency", dependency.path);
@@ -721,8 +757,15 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     if (context.kind != CompilerKind::msvc) {
         std::ranges::copy(environmentIncludeDirectories(), std::back_inserter(userDirectories));
     }
-    for (const auto& candidate :
-         shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames)) {
+    auto candidates = shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames);
+    for (const auto& candidate : precompiledHeaderCandidates(context)) {
+        // A directory there holds several precompiled headers, of which the compiler picks one.
+        if (fs::is_directory(candidate, error)) {
+            return refuse("directory of precompiled headers", candidate.generic_string());
+        }
+        candidates.push_back(candidate.generic_string());
+    }
+    for (const auto& candidate : candidates) {
         if (watched != nullptr) {
             watched->emplace_back(candidate);
         }
@@ -1178,7 +1221,7 @@ int compileAndStore(Context& context) {
         // A BMI absent from the table is an indirect import: GCC finds it through the path recorded
         // in the BMI that imports it. It is therefore tied to its path, like a header.
         const bool binaryInterface = absolute.extension() == ".gcm" || absolute.extension() == ".bmi" || absolute.extension() == ".pcm"
-                                     || absolute.extension() == ".ifc";
+                                     || absolute.extension() == ".ifc" || absolute.extension() == ".gch";
         if (binaryInterface) {
             entry.dependencies.push_back({context.storedPath(prerequisite), info->digest});
             continue;
@@ -1217,6 +1260,24 @@ int compileAndStore(Context& context) {
         entry.imports.push_back({name, info->digest, std::ranges::contains(directImports, name)});
     }
     std::ranges::sort(entry.imports, {}, &ManifestEntry::Import::name);
+    // A precompiled header used in place of a header named by -include, which the dependency file
+    // does not name.
+    for (const auto& candidate : precompiledHeaderCandidates(context)) {
+        if (!fs::is_regular_file(candidate, error)) {
+            continue;
+        }
+        const std::string stored = context.storedPath(candidate.generic_string());
+        if (std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
+                return dependency.path == stored;
+            })) {
+            continue;
+        }
+        const auto info = store.fileInfo(candidate);
+        if (!info) {
+            return uncacheable("unreadable precompiled header", candidate.generic_string());
+        }
+        entry.dependencies.push_back({stored, info->digest});
+    }
     // With debug information, Clang reads the sources of the modules it imports, and the object
     // depends on them: they are dependencies, although no dependency file names them. So are those
     // of the BMI the second phase of a two-phase compilation compiles, with or without it.

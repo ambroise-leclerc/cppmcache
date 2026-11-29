@@ -133,6 +133,11 @@ struct Invocation {
     // Clang: the source is a BMI, which the second phase of a two-phase compilation turns into an
     // object. Clang writes no dependency file for it, and reads nothing but the BMIs of the command.
     bool sourceIsBmi = false;
+    // Headers named by -include. GCC and Clang use a precompiled header in their place when one is
+    // found beside them, and then name neither in the dependency file.
+    std::vector<std::string> forcedIncludes;
+    // Clang: precompiled headers named by -include-pch, which the dependency file does not name.
+    std::vector<std::string> includedPrecompiledHeaders;
     // -MMD: the dependency file leaves out the headers of the system directories.
     bool systemHeadersOmitted = false;
     // Directories named by -I and -iquote, which hold the project's headers rather than the system's.
@@ -205,9 +210,6 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     static const std::set<std::string_view>       clangBypassExact{"-fmodules",
                                                              "-fimplicit-modules",
                                                              "-fimplicit-module-maps",
-                                                             "-Xclang",
-                                                             "-include-pch",
-                                                             "-emit-pch",
                                                              "--serialize-diagnostics",
                                                              "-serialize-diagnostics",
                                                              "--analyze",
@@ -257,11 +259,14 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     static const std::set<std::string_view>
         sourceExtensions{".cpp", ".cc", ".cxx", ".c++", ".C", ".cppm", ".ccm", ".cxxm", ".c++m", ".ixx", ".mpp", ".mxx", ".c", ".i", ".ii"};
 
-    Invocation               invocation;
-    bool                     compileOnly      = false;
-    bool                     wantsDepfile     = false;
-    bool                     explicitLanguage = false;
-    std::string              language;  // the value of -x
+    Invocation  invocation;
+    bool        compileOnly      = false;
+    bool        wantsDepfile     = false;
+    bool        explicitLanguage = false;
+    std::string language;  // the value of -x
+    // Clang: the command writes a precompiled header, and records the dates of its headers in it.
+    bool                     emitsPrecompiledHeader       = false;
+    bool                     timestampedPrecompiledHeader = true;
     std::vector<std::string> sources;
 
     const auto bypass = [&](std::string category, std::string detail = {}) {
@@ -328,6 +333,44 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         }
         if (argument == "-MP") {
             invocation.phonyTargets = true;
+            continue;
+        }
+        // Clang's precompiled headers, as CMake writes them: -Xclang hands the next argument to the
+        // compiler itself, and only the options of precompiled headers are understood.
+        if (clang && (argument == "-Xclang" || argument == "-include-pch" || argument == "-emit-pch")) {
+            const bool        handed = argument == "-Xclang";
+            const std::size_t at     = handed ? i + 1 : i;
+            if (at >= arguments.size()) {
+                bypass("option -Xclang without a value");
+                continue;
+            }
+            const std::string& option = arguments[at];
+            if (option == "-emit-pch" || option == "-fno-pch-timestamp") {
+                invocation.keyArguments.insert(invocation.keyArguments.end(),
+                                               arguments.begin() + static_cast<std::ptrdiff_t>(i),
+                                               arguments.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+                emitsPrecompiledHeader       = emitsPrecompiledHeader || option == "-emit-pch";
+                timestampedPrecompiledHeader = timestampedPrecompiledHeader && option != "-fno-pch-timestamp";
+                i                            = at;
+                continue;
+            }
+            if (option == "-include-pch" || option == "-include") {
+                // The value follows, after another -Xclang when the option was handed over.
+                const std::size_t valueAt = handed ? at + 2 : at + 1;
+                if (valueAt >= arguments.size() || (handed && arguments[at + 1] != "-Xclang")) {
+                    bypass(std::format("option {} without a value", option));
+                    i = arguments.size();
+                    continue;
+                }
+                (option == "-include-pch" ? invocation.includedPrecompiledHeaders : invocation.forcedIncludes).push_back(arguments[valueAt]);
+                invocation.keyArguments.insert(invocation.keyArguments.end(),
+                                               arguments.begin() + static_cast<std::ptrdiff_t>(i),
+                                               arguments.begin() + static_cast<std::ptrdiff_t>(valueAt) + 1);
+                i = valueAt;
+                continue;
+            }
+            bypass(std::format("unsupported option -Xclang {}", option));
+            i = at;
             continue;
         }
         if (argument == "-MMD") {
@@ -416,6 +459,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                 if (argument == "-D") {
                     invocation.macroDefinitions.push_back(arguments[i + 1]);
                 }
+                if (argument == "-include") {
+                    invocation.forcedIncludes.push_back(arguments[i + 1]);
+                }
                 invocation.keyArguments.push_back(arguments[++i]);
             }
         } else if (argument.front() == '-') {
@@ -460,6 +506,12 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     // Clang writes no dependency file when it compiles a BMI, and leaves one that is there as it is.
     if (invocation.sourceIsBmi && wantsDepfile) {
         bypass("dependency file requested for a BMI, which Clang does not write");
+    }
+    // A Clang precompiled header records the dates of the headers it holds, and Clang refuses it
+    // when they differ: restored from the cache into a new checkout, it would make every unit that
+    // uses it fail. Only one made with -fno-pch-timestamp is cached.
+    if (clang && (emitsPrecompiledHeader || language.ends_with("-header")) && timestampedPrecompiledHeader) {
+        bypass("Clang precompiled header without -fno-pch-timestamp");
     }
     if (sources.size() != 1) {
         bypass(sources.empty() ? "no source file" : "several source files", std::format("{} source files", sources.size()));
