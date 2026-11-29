@@ -653,6 +653,12 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
         const auto prefix = std::ranges::find_if(bypassPrefix, [&](std::string_view candidate) {
             return option.starts_with(candidate);
         });
+        // /external:env:VAR adds the directories of an environment variable, which the key would not
+        // follow.
+        if (option.starts_with("external:env:")) {
+            bypass("unsupported option /external:env:*", argument);
+            continue;
+        }
         if (bypassExact.contains(option)) {
             bypass(std::format("unsupported option /{}", option));
         } else if (prefix != bypassPrefix.end()) {
