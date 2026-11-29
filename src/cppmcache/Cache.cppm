@@ -424,8 +424,7 @@ struct Context {
             for (const auto& import : entry.imports) {
                 imported.emplace_back(import.name, native(modules.files.at(import.name)));
             }
-            writeText(cwd / invocation.depfile, renderSourceDependencies(native(invocation.source), includes, entry.reportedModule, imported));
-            return;
+            return writeText(cwd / invocation.depfile, renderSourceDependencies(native(invocation.source), includes, entry.reportedModule, imported));
         }
         std::vector<std::string> prerequisites{invocation.source};
         for (const auto& dependency : entry.dependencies) {
