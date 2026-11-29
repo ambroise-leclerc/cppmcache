@@ -540,6 +540,14 @@ bool ensureSearchPath(Context& context) {
     // created or removed, including when the same command is used from another working directory.
     auto directories = context.invocation.includeDirectories;
     std::ranges::copy(environmentIncludeDirectories(), std::back_inserter(directories));
+    // clang-cl also searches the directories of INCLUDE.
+    if (clangCl) {
+        for (const auto part : std::views::split(std::string_view{environment("INCLUDE").value_or("")}, ';')) {
+            if (!part.empty()) {
+                directories.emplace_back(part.begin(), part.end());
+            }
+        }
+    }
     for (const auto& directory : directories) {
         const fs::path  path = absoluteNormal(context.cwd, directory);
         std::error_code error;

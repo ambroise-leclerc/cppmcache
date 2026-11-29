@@ -632,6 +632,15 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
                 invocation.keyArguments.emplace_back("/Zi");
                 continue;
             }
+            // Clang's own -f options can name files to read, such as a profile, which the key would
+            // not follow; cl's /fp: and /favor: are the only ones of that letter kept.
+            if (option.starts_with('f') && !option.starts_with("fp:") && !option.starts_with("favor:")) {
+                bypass("unsupported option /f* for clang-cl", argument);
+                continue;
+            }
+            if (option == "imsvc" && i + 1 < arguments.size()) {
+                invocation.includeDirectories.push_back(arguments[i + 1]);
+            }
             static const std::set<std::string_view> clangClBypass{"interface", "internalPartition", "ifcOutput", "reference", "sourceDependencies", "Xclang"};
             if (clangClBypass.contains(option) || option.starts_with("clang:")) {
                 bypass(std::format("unsupported option /{}{} for clang-cl",
@@ -1023,7 +1032,14 @@ std::vector<std::string> searchPathProbe(const Invocation& invocation, const std
     // C++ unless the source is plainly C; an explicit -x overrides the guess.
     bool cplusplus = fs::path{invocation.source}.extension() != ".c";
     if (clangCl) {
-        // clang-cl takes cl's options and Clang's -v.
+        // clang-cl takes cl's options and Clang's -v. /TP and /Tp make any source C++, /TC and /Tc C.
+        for (const auto& argument : invocation.keyArguments) {
+            if (argument == "/TP" || argument == "/Tp") {
+                cplusplus = true;
+            } else if (argument == "/TC" || argument == "/Tc") {
+                cplusplus = false;
+            }
+        }
         for (const auto& argument : invocation.keyArguments) {
             if (argument != "/c" && argument != invocation.source && argument != "/Tp" && argument != "/Tc") {
                 probe.push_back(argument);
