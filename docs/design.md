@@ -18,7 +18,8 @@ accepts it.
 
 **Early cutoff.** A consumer depends on the content of the BMIs it imports, not on the sources
 upstream of them. When an interface unit is edited and its BMI does not change, everything
-downstream is served from the cache.
+downstream is served from the cache. Which edits leave the BMI unchanged depends on the compiler
+([below](#early-cutoff-and-source-locations)).
 
 **Interface digest.** GCC writes the build time and the working directory into the
 `.gnu.c++.README` section of every BMI. That section is informational, so the digest of an imported
@@ -109,3 +110,37 @@ object. ccache's direct mode has this limit; cppmcache checks for it.
 The name an include directive used is not known, so every directory containing the header gives a
 hypothesis; the check is conservative. If the compiler does not report its search path, the result
 of a compilation is not stored at all: an entry that cannot be checked must not exist.
+
+## Early cutoff and source locations
+
+Every compiler records in a BMI where each declaration is, and an edit that moves a declaration
+changes the BMI. Measured through cppmcache, with an interface holding a comment, an inline function
+and a function template, and a unit that imports it:
+
+| Edit to the interface unit                            | GCC 16.1 | Clang 21 | MSVC 19.52 |
+|-------------------------------------------------------|----------|----------|------------|
+| a word of a comment replaced by one of the same length | hit      | hit      | MSVC_SAME  |
+| a word of a comment replaced by a longer one           | hit      | miss     |            |
+| a comment added at the end of the file                 | hit      | miss     |            |
+| a line added at the top                                | miss     | miss     |            |
+| spaces added inside a declaration                      | miss     | miss     |            |
+| the implementation unit changed, not the interface     | hit      | hit      | hit        |
+
+- **GCC** records the line and column of each declaration. An edit that moves none of them, such as
+  a comment changed on its own lines, gives the same BMI.
+- **Clang** records source locations as offsets in the file. Any edit that changes the length of the
+  text before a declaration moves all those after it, and an edit after the last one still changes
+  the size of the file, which the BMI records. `-fmodules-reduced-bmi` does not change that.
+- **MSVC**: the integration test measures the first case on every CI run (step 5b); the other
+  cases have not been measured.
+
+A digest that ignored locations, as the one of GCC ignores the README section of a BMI, would bring
+early cutoff to every edit that changes no declaration. It would also be wrong: importers observe
+the locations of what they import. The debug information of an inline function or a template
+instantiated in an importer points to the lines of the interface; a diagnostic the importer prints,
+which the cache stores and replays, names them; and `std::source_location::current()` written in an
+inline function of the interface evaluates to them. Serving an importer's object compiled against
+the old lines would give wrong line numbers in a debugger, in warnings and at run time. cppmcache
+therefore keys importers on the whole BMI. Early cutoff across such edits needs the compiler itself
+to tell the locations apart from the rest of the interface, and an importer that uses them from one
+that does not.

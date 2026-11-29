@@ -297,8 +297,9 @@ cmake --install build --prefix ~/.local
 - With Clang and MSVC, a module is shared across locations only when its BMI comes from the cache.
   One that is recompiled elsewhere outside the launcher is a different file, and its importers miss.
   With GCC this does not matter: the interface digest ignores what a BMI says about its location.
-- Early cutoff depends on the compiler producing an identical BMI. With GCC, shifting the lines of
-  an interface changes its BMI; with Clang and MSVC, any edit to the interface source does.
+- Early cutoff depends on the compiler producing an identical BMI. With GCC, moving a declaration
+  of an interface changes its BMI; with Clang, so does any edit that changes the length of the file
+  ([details](design.md#early-cutoff-and-source-locations)).
 - A header created where it shadows a recorded one is detected, and the unit is recompiled (see
   [design.md](design.md#header-shadowing)). The detection covers the directories of the search path
   and those of the project's own files. It does not cover a header added inside the toolchain's
