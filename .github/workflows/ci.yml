@@ -86,39 +86,13 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-      # Builds this repository with no launcher, with ccache and with cppmcache, three rounds of every
-      # scenario, and publishes the table with the median and range of each cell. Fails if a clean
-      # build with an empty cache is slower through cppmcache than through ccache, beyond the spread
-      # of the rounds and 2 % of the time. --profile adds where cppmcache's own time went, which is
-      # how the Windows hits are profiled.
-      # tools/publish_measurements.py copies these reports into the README.
-      - name: Compare ccache and cppmcache
-        run: |
-          python3 tools/compare_caches.py \
-            --source . --work "${RUNNER_TEMP}/bench" \
-            --cppmcache build/cppmcache \
-            --edit src/cppmcache/Hash.cppm \
-            --label "cppmcache built with GCC 16.1 ($(ccache --version | head -1))" \
-            --cmake-arg=-DCMAKE_CXX_COMPILER=g++ \
-            --runs 3 --check-cold --profile --platform "GCC 16.1" \
-            --output-json comparison-gcc.json --output-markdown comparison-gcc.md
-          cat comparison-gcc.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload comparison
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cache-comparison-gcc
-          path: comparison-gcc.*
-          if-no-files-found: ignore
-
   linux-clang:
     name: Linux, Clang ${{ matrix.llvm }} with libc++
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        # 21 is the reference: formatting, clang-tidy, bazel-remote and the comparison run there.
+        # 21 is the reference: formatting, clang-tidy and bazel-remote run there.
         # 23 is the newest, the one MduX builds with through cppmcache.
         llvm: ["21", "23"]
     env:
@@ -208,27 +182,6 @@ jobs:
           docker logs bazel-remote 2>&1 | grep -cE ' (GET|PUT|HEAD) ' | xargs echo "requests served by bazel-remote:"
           docker rm -f bazel-remote
 
-      - name: Compare ccache and cppmcache
-        if: matrix.llvm == '21'
-        run: |
-          python3 tools/compare_caches.py \
-            --source . --work "${RUNNER_TEMP}/bench" \
-            --cppmcache build/cppmcache \
-            --edit src/cppmcache/Hash.cppm \
-            --label "cppmcache built with Clang ${LLVM_VERSION} and libc++ ($(ccache --version | head -1))" \
-            "--cmake-arg=--toolchain=${GITHUB_WORKSPACE}/cmake/toolchains/linux-clang-libcxx.cmake" \
-            --runs 3 --check-cold --profile --platform "Clang ${LLVM_VERSION} on Linux" \
-            --output-json comparison-clang.json --output-markdown comparison-clang.md
-          cat comparison-clang.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload comparison
-        if: always() && matrix.llvm == '21'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cache-comparison-clang
-          path: comparison-clang.*
-          if-no-files-found: ignore
-
   macos-clang:
     name: macOS, Clang 21 with libc++
     runs-on: macos-15
@@ -266,26 +219,6 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
-
-      - name: Compare ccache and cppmcache
-        run: |
-          python3 tools/compare_caches.py \
-            --source . --work "${RUNNER_TEMP}/bench" \
-            --cppmcache build/cppmcache \
-            --edit src/cppmcache/Hash.cppm \
-            --label "cppmcache built on macOS with Clang 21 and libc++ ($(ccache --version | head -1))" \
-            "--cmake-arg=--toolchain=${GITHUB_WORKSPACE}/cmake/toolchains/macos-llvm.cmake" \
-            --runs 3 --check-cold --profile --platform "Clang 21 on macOS" \
-            --output-json comparison-macos.json --output-markdown comparison-macos.md
-          cat comparison-macos.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload comparison
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cache-comparison-macos
-          path: comparison-macos.*
-          if-no-files-found: ignore
 
   windows-msvc:
     name: Windows, MSVC
@@ -326,27 +259,6 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
-
-      - name: Compare ccache and cppmcache
-        shell: bash
-        run: |
-          python tools/compare_caches.py \
-            --source . --work "${RUNNER_TEMP}/bench" \
-            --cppmcache build/cppmcache.exe \
-            --edit src/cppmcache/Hash.cppm \
-            --label "cppmcache built with MSVC ($(ccache --version | head -1))" \
-            --cmake-arg=-DCMAKE_CXX_COMPILER=cl \
-            --runs 3 --check-cold --profile --platform "MSVC $(cl 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" \
-            --output-json comparison-msvc.json --output-markdown comparison-msvc.md
-          cat comparison-msvc.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload comparison
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cache-comparison-msvc
-          path: comparison-msvc.*
-          if-no-files-found: ignore
 
   # The repository is also the action that installs a released cppmcache. It is exercised here
   # against the latest release, once there is one.

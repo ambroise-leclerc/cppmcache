@@ -9,7 +9,7 @@ The tables in those files are generated, not copied by hand. Each one sits betwe
     ...
     <!-- measurements:<block>:end -->
 
-From a CI run, the reports are the artefacts named cache-comparison-*:
+From a run of the Benchmark workflow, the reports are the artefacts named cache-comparison-*:
 
     tools/publish_measurements.py --run 12345678 --readme README.md --measurements docs/measurements.md
 
@@ -53,7 +53,7 @@ def load_run(run: str, repository: str) -> tuple[list[dict], str]:
                 print(f"no report for {name}: {status.stderr.strip()}", file=sys.stderr)
                 continue
             reports += [json.loads(path.read_text(encoding="utf-8")) for path in sorted(target.glob("*.json"))]
-    note = (f"CI run [{run}]({view['url']}) of commit `{view['headSha'][:7]}`, {view['createdAt'][:10]}, "
+    note = (f"run [{run}]({view['url']}) of commit `{view['headSha'][:7]}`, {view['createdAt'][:10]}, "
             "on GitHub's shared runners")
     return reports, note
 

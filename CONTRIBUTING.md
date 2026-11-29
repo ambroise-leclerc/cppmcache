@@ -84,7 +84,9 @@ the pull request which ones you ran yourself.
       --edit src/cppmcache/Hash.cppm --runs 5 --cmake-arg=-DCMAKE_CXX_COMPILER=g++
   ```
 
-  No optimisation is accepted on a single run: state how many rounds the numbers summarise. The
+  No optimisation is accepted on a single run: state how many rounds the numbers summarise. Label
+  such a pull request `performance`: the Benchmark workflow then runs these comparisons on every
+  platform, and fails if a clean build with an empty cache becomes slower than with ccache. The
   tables of the README and of `docs/measurements.md` are written by `tools/publish_measurements.py`,
   never by hand ([docs/measurements.md](docs/measurements.md#method)).
 
