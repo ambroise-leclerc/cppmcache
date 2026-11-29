@@ -146,7 +146,8 @@ The full description is in [docs/design.md](docs/design.md).
 
 - It is a prototype: the size of the local cache is not bounded, and the format may change.
 - Early cutoff needs the compiler to produce an identical BMI. With GCC, moving a declaration of an
-  interface changes it; with Clang, so does any edit that changes the length of the file
+  interface changes it; with Clang, so does any edit that changes the length of the file, and with
+  MSVC even a comment edited in place
   ([details](docs/design.md#early-cutoff-and-source-locations)).
 - With GCC, CMake does not pass the `std` module through the launcher, so a fresh build directory
   compiles it again ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338));

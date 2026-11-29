@@ -119,11 +119,11 @@ and a function template, and a unit that imports it:
 
 | Edit to the interface unit                            | GCC 16.1 | Clang 21 | MSVC 19.52 |
 |-------------------------------------------------------|----------|----------|------------|
-| a word of a comment replaced by one of the same length | hit      | hit      | MSVC_SAME  |
-| a word of a comment replaced by a longer one           | hit      | miss     |            |
-| a comment added at the end of the file                 | hit      | miss     |            |
-| a line added at the top                                | miss     | miss     |            |
-| spaces added inside a declaration                      | miss     | miss     |            |
+| a word of a comment replaced by one of the same length | hit      | hit      | miss       |
+| a word of a comment replaced by a longer one           | hit      | miss     | not measured |
+| a comment added at the end of the file                 | hit      | miss     | not measured |
+| a line added at the top                                | miss     | miss     | not measured |
+| spaces added inside a declaration                      | miss     | miss     | not measured |
 | the implementation unit changed, not the interface     | hit      | hit      | hit        |
 
 - **GCC** records the line and column of each declaration. An edit that moves none of them, such as
@@ -131,8 +131,10 @@ and a function template, and a unit that imports it:
 - **Clang** records source locations as offsets in the file. Any edit that changes the length of the
   text before a declaration moves all those after it, and an edit after the last one still changes
   the size of the file, which the BMI records. `-fmodules-reduced-bmi` does not change that.
-- **MSVC**: the integration test measures the first case on every CI run (step 5b); the other
-  cases have not been measured.
+- **MSVC** changes its IFC even when a comment is replaced by one of the same length: CI measures
+  that case on every run (step 5b of the integration test). The other edits have not been measured
+  one by one; #13 counted 5 hits and 9 misses on this repository after a comment was added at the
+  end of an interface.
 
 A digest that ignored locations, as the one of GCC ignores the README section of a BMI, would bring
 early cutoff to every edit that changes no declaration. It would also be wrong: importers observe
