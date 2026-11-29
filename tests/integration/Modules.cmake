@@ -454,9 +454,10 @@ if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
     endif()
 endif()
 
-# GCC's header units: a header compiled into a BMI, imported with `import "hu.h";`.
+# Header units: a header compiled into a BMI, imported with `import "hu.h";`. GCC finds the BMI
+# through its module map, Clang is given it by its path.
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
-if(FAMILY STREQUAL "gcc" AND NOT RELEASED_BINARY)
+if(NOT FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
     message(STATUS "19. a header unit and its importer are cached, and follow the header")
     file(MAKE_DIRECTORY "${WORK_DIR}/units")
     file(WRITE "${WORK_DIR}/units/map" "./units/hu.h units/hu.gcm\n")
@@ -465,10 +466,18 @@ if(FAMILY STREQUAL "gcc" AND NOT RELEASED_BINARY)
         string(REPLACE "|" ";" step "${step}")
         list(POP_FRONT step value expected)
         file(WRITE "${WORK_DIR}/units/hu.h" "#pragma once\n#define HU ${value}\ninline int unit() { return ${value}; }\n")
-        foreach(command "-fmodule-header;-c;./units/hu.h" "-Iunits;-c;units/use.cpp;-o;units/use.o")
+        if(FAMILY STREQUAL "gcc")
+            set(commands "-fmodule-mapper=units/map|-fmodule-header|-c|./units/hu.h"
+                         "-fmodule-mapper=units/map|-Iunits|-c|units/use.cpp|-o|units/use.o")
+        else()
+            set(commands "-fmodule-header=user|units/hu.h|-o|units/hu.pcm"
+                         "-Wno-experimental-header-units|-fmodule-file=units/hu.pcm|-Iunits|-c|units/use.cpp|-o|units/use.o")
+        endif()
+        foreach(command IN LISTS commands)
+            string(REPLACE "|" ";" command "${command}")
             read_counter(${expected} before)
             execute_process(
-                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${BASE_FLAGS} -fmodule-mapper=units/map ${command}
+                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${BASE_FLAGS} ${command}
                 WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
             read_counter(${expected} after)
             math(EXPR counted "${after} - ${before}")

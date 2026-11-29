@@ -813,25 +813,31 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
 // although their BMI may be unchanged, as after a comment edited in place. Asked of the compiler
 // with -module-file-info, which needs the BMIs the module imports, and memoised for the BMI's
 // content. Nothing if the compiler lists none.
-std::optional<std::vector<std::string>> bmiInputFiles(Context& context, const fs::path& bmi) {
+std::optional<std::vector<std::string>> bmiInputFiles(Context& context, const fs::path& bmi, std::vector<std::string>* imports = nullptr) {
     const auto info = context.store.fileInfo(bmi);
     if (!info) {
         return std::nullopt;
     }
-    const std::string key = KeyHasher{}.field("cppmcache-bmi-inputs").field(info->digest.hash).finishHex();
+    const std::string key = KeyHasher{}.field("cppmcache-bmi-inputs-2").field(info->digest.hash).finishHex();
     std::string       listing;
     if (const auto memo = context.store.searchPathGet(key)) {
         listing = *memo;
     } else {
         std::vector<std::string> commandLine{context.compileCommand.front(), "-module-file-info", bmi.string()};
         for (const auto& [name, file] : context.modules.files) {
-            commandLine.push_back(std::format("-fmodule-file={}={}", name, absoluteNormal(context.cwd, file).string()));
+            const std::string path = absoluteNormal(context.cwd, file).string();
+            commandLine.push_back(std::ranges::contains(context.invocation.unnamedModuleFiles, name) ? std::format("-fmodule-file={}", path)
+                                                                                                     : std::format("-fmodule-file={}={}", name, path));
         }
         const fs::path capturedOutput = context.store.temporaryFile(".out");
         const fs::path capturedError  = context.store.temporaryFile(".err");
         executeCaptured(commandLine, capturedOutput, capturedError);
-        for (const auto& input : parseModuleFileInputs(readFile(capturedOutput).value_or(""))) {
+        const std::string output = readFile(capturedOutput).value_or("");
+        for (const auto& input : parseModuleFileInputs(output)) {
             listing += "Input file: " + input + "\n";
+        }
+        for (const auto& imported : parseModuleFileImports(output)) {
+            listing += "Imports module '': " + imported + "\n";
         }
         std::error_code error;
         fs::remove(capturedOutput, error);
@@ -844,6 +850,9 @@ std::optional<std::vector<std::string>> bmiInputFiles(Context& context, const fs
     auto inputs = parseModuleFileInputs(listing);
     if (inputs.empty()) {
         return std::nullopt;
+    }
+    if (imports != nullptr) {
+        *imports = parseModuleFileImports(listing);
     }
     return inputs;
 }
@@ -1370,18 +1379,35 @@ int compileAndStore(Context& context) {
     // With debug information, Clang reads the sources of the modules it imports, and the object
     // depends on them: they are dependencies, although no dependency file names them. So are those
     // of the BMI the second phase of a two-phase compilation compiles, with or without it.
-    if (context.kind == CompilerKind::clang && (requestsDebugInformation(invocation.keyArguments) || invocation.sourceIsBmi)) {
+    // A BMI given by its path, as a header unit is, is found by its header, which Clang looks up in
+    // the search path: its sources are dependencies too, so that a header that comes to shadow it is
+    // seen.
+    const bool debug = requestsDebugInformation(invocation.keyArguments);
+    if (context.kind == CompilerKind::clang && (debug || invocation.sourceIsBmi || !invocation.unnamedModuleFiles.empty())) {
         std::vector<fs::path> bmis;
         if (invocation.sourceIsBmi) {
             bmis.push_back(context.sourceAbsolute);
         }
         for (const auto& import : entry.imports) {
-            bmis.push_back(absoluteNormal(context.cwd, context.modules.files.at(import.name)));
+            if (debug || invocation.sourceIsBmi || std::ranges::contains(invocation.unnamedModuleFiles, import.name)) {
+                bmis.push_back(absoluteNormal(context.cwd, context.modules.files.at(import.name)));
+            }
         }
         for (const auto& bmi : bmis) {
-            const auto inputs = bmiInputFiles(context, bmi);
+            std::vector<std::string> loaded;
+            const auto               inputs = bmiInputFiles(context, bmi, &loaded);
             if (!inputs) {
                 return uncacheable("the sources of an imported BMI are unknown", bmi.generic_string());
+            }
+            // Clang loads a BMI that another imports from the path recorded in it, even when the
+            // command does not name it: such a BMI would not be followed.
+            for (const auto& path : loaded) {
+                const fs::path file = comparablePath(absoluteNormal(context.cwd, path));
+                if (!std::ranges::any_of(context.modules.files, [&](const auto& module) {
+                        return comparablePath(absoluteNormal(context.cwd, module.second)) == file;
+                    })) {
+                    return uncacheable("BMI loaded through another, not named by the command", path);
+                }
             }
             for (const auto& input : *inputs) {
                 const std::string stored = context.storedPath(absoluteNormal(context.cwd, input).generic_string());
