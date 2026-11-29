@@ -21,8 +21,12 @@ on:
 permissions:
   contents: read
 
+# A new commit replaces the run in progress. Adding another label starts a run whose jobs are all
+# skipped: it gets a group of its own, so that it does not cancel a benchmark that is running.
 concurrency:
-  group: benchmark-${{ github.ref }}
+  group: >-
+    benchmark-${{ github.ref }}-${{
+    (github.event.action == 'labeled' && github.event.label.name != 'performance') && github.run_id || 'run' }}
   cancel-in-progress: true
 
 env:
