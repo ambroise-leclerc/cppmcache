@@ -371,4 +371,44 @@ const speclab::Register besideObject{
             .Execute();
     }};
 
+// A compiler whose name says nothing is recognised by what it prints when asked for its version.
+const speclab::Register versionProbe{
+    "Driver: the family of a compiler from its version output",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-009")
+            .Then(
+                "GCC, Clang and MSVC are recognised, anything else is not",
+                [] {
+                    Checks checks;
+                    checks.expect(compilerFromVersion("c++ (Ubuntu 13.2.0-23ubuntu4) 13.2.0\nCopyright (C) 2023 Free Software "
+                                                      "Foundation, Inc.\n")
+                                      == CompilerKind::gcc,
+                                  "GCC under a distribution's name");
+                    checks.expect(compilerFromVersion("Ubuntu clang version 21.1.8\nTarget: x86_64-pc-linux-gnu\n") == CompilerKind::clang, "Clang");
+                    checks.expect(compilerFromVersion("Apple clang version 17.0.0 (clang-1700.0.13.5)\n") == CompilerKind::clang, "Apple's Clang");
+                    checks.expect(compilerFromVersion("Microsoft (R) C/C++ Optimizing Compiler Version 19.52 for x64\ncl : Command "
+                                                      "line warning D9002 : ignoring unknown option '--version'\n")
+                                      == CompilerKind::msvc,
+                                  "MSVC");
+                    checks.expect(compilerFromVersion("ccache version 4.10\n") == CompilerKind::unknown, "another launcher");
+                    checks.expect(compilerFromVersion("") == CompilerKind::unknown, "nothing printed");
+                    const auto directory = std::filesystem::temp_directory_path() / std::format("cppmcache-spec-{}", std::random_device{}());
+                    std::filesystem::create_directories(directory);
+                    std::ofstream{directory / "script", std::ios::binary} << "#!/bin/sh\nexec g++ \"$@\"\n";
+                    std::ofstream{directory / "elf", std::ios::binary} << "\x7f"
+                                                                          "ELF\x02\x01";
+                    std::ofstream{directory / "pe", std::ios::binary} << "MZ\x90\x01";
+                    checks.expect(!nativeExecutable(directory / "script"), "a script is not run to be recognised");
+                    checks.expect(nativeExecutable(directory / "elf") && nativeExecutable(directory / "pe"), "ELF and PE programs are");
+                    checks.expect(!nativeExecutable(directory / "absent"), "nor is a missing file");
+                    checks.expect(conventionalName("/usr/bin/c++") && conventionalName("cc") && conventionalName("C:/bin/CC.EXE") && conventionalName("c++-14"),
+                                  "c++ and cc are asked for their version");
+                    checks.expect(!conventionalName("/usr/bin/distcc") && !conventionalName("icpx") && !conventionalName("c++filt"), "other programs are not");
+                    std::filesystem::remove_all(directory);
+                    checks.raise();
+                })
+            .Execute();
+    }};
+
 }  // namespace

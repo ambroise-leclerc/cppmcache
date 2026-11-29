@@ -1339,6 +1339,20 @@ int compileAndStore(Context& context) {
 
 export namespace cppmcache {
 
+// What a compiler whose name says nothing, a copy of one under another name, prints when asked
+// for its version, standard output and error together. It is asked at every call, so that the key
+// follows the compiler even where its file says nothing of it.
+std::string compilerVersionText(Store& store, const fs::path& compiler) {
+    const fs::path capturedOutput = store.temporaryFile(".out");
+    const fs::path capturedError  = store.temporaryFile(".err");
+    executeCaptured({compiler.string(), "--version"}, capturedOutput, capturedError);
+    std::string     text = readFile(capturedOutput).value_or("") + readFile(capturedError).value_or("");
+    std::error_code error;
+    fs::remove(capturedOutput, error);
+    fs::remove(capturedError, error);
+    return text;
+}
+
 // Entry point of the "launcher" mode. `commandLine` = [key=value…] compiler arguments…
 int runCompiler(const Config& config, const std::vector<std::string>& commandLine) {
     std::size_t              first = 0;
@@ -1397,7 +1411,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return exitCode;
     };
 
-    const auto compiler = findProgram(original.front());
+    const auto                 compiler = findProgram(original.front());
+    std::optional<std::string> versionText;  // what a compiler recognised by its output printed
     if (compiler) {
         // The invocation name first, then the target of the symbolic link (c++ → g++, for example).
         context.kind = detectCompiler(*compiler);
@@ -1405,6 +1420,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             std::error_code error;
             const fs::path  resolved = fs::canonical(*compiler, error);
             context.kind             = error ? CompilerKind::unknown : detectCompiler(resolved);
+        }
+        if (context.kind == CompilerKind::unknown && conventionalName(*compiler) && nativeExecutable(*compiler)) {
+            versionText  = compilerVersionText(store, *compiler);
+            context.kind = compilerFromVersion(*versionText);
         }
     }
     if (context.kind == CompilerKind::unknown) {
@@ -1536,6 +1555,11 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             return bypass("unreadable compiler");
         }
         compilerIdentity = "content:" + compilerInfo->digest.hash;
+    }
+    // A compiler recognised by its version output may run another one, whose version is then the
+    // only sign of it in the key.
+    if (versionText) {
+        compilerIdentity += "|version:" + digestOf(*versionText).hash;
     }
     context.platform = {
         {"cppmcache.compiler",           compilerIdentity},
