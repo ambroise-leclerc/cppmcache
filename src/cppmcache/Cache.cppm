@@ -1456,7 +1456,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // The object records the name of its `.dwo` file, which follows the object's path, and with
     // coverage the absolute path of its `.gcda` file, while the `.gcno` file records the working
     // directory: those paths are part of the key.
-    if (invocation.splitDwarf) {
+    if (invocation.splitDwarf || invocation.splitDwarfSingle) {
         context.command.arguments.push_back("<object>=" + invocation.object);
     }
     if (invocation.coverageData || invocation.coverageNotes) {

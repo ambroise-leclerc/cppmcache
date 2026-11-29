@@ -70,6 +70,9 @@ struct Invocation {
     // -gsplit-dwarf: the debug information goes to a `.dwo` file named after the object, whose
     // name the object records.
     bool splitDwarf = false;
+    // -gsplit-dwarf=single (Clang): the debug information stays in the object, which names itself
+    // as its `.dwo` file.
+    bool splitDwarfSingle = false;
     // --coverage, -ftest-coverage: the compiler writes a `.gcno` file named after the object.
     bool coverageNotes = false;
     // --coverage, -fprofile-arcs: the object records the absolute path of its `.gcda` file, which
@@ -245,7 +248,8 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             continue;
         }
         if (argument == "-gsplit-dwarf" || (clang && (argument == "-gsplit-dwarf=split" || argument == "-gsplit-dwarf=single"))) {
-            invocation.splitDwarf = argument != "-gsplit-dwarf=single";
+            invocation.splitDwarf       = argument != "-gsplit-dwarf=single";
+            invocation.splitDwarfSingle = argument == "-gsplit-dwarf=single";
             invocation.keyArguments.push_back(argument);
             continue;
         }

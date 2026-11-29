@@ -347,7 +347,7 @@ const speclab::Register besideObject{
                       checks.expect(!notes.passthrough && notes.coverageNotes && !notes.coverageData, "-ftest-coverage");
                       checks.expect(!arcs.passthrough && !arcs.coverageNotes && arcs.coverageData, "-fprofile-arcs");
                       checks.expect(!split.passthrough && split.splitDwarf, "-gsplit-dwarf");
-                      checks.expect(!single.passthrough && !single.splitDwarf, "Clang's single-file form writes no .dwo");
+                      checks.expect(!single.passthrough && !single.splitDwarf && single.splitDwarfSingle, "Clang's single-file form writes no .dwo");
                       checks.expect(!phony.passthrough && phony.phonyTargets, "-MP");
                       checks.expect(generated.passthrough.has_value(), "other profiling options are still passed through");
                       checks.expect(std::ranges::contains(coverage.keyArguments, std::string{"--coverage"}), "coverage in the key");
