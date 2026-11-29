@@ -261,6 +261,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     bool                     compileOnly      = false;
     bool                     wantsDepfile     = false;
     bool                     explicitLanguage = false;
+    std::string              language;  // the value of -x
     std::vector<std::string> sources;
 
     const auto bypass = [&](std::string category, std::string detail = {}) {
@@ -404,6 +405,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             if (i + 1 < arguments.size()) {
                 if (argument == "-x") {
                     explicitLanguage = true;
+                    language         = arguments[i + 1];
                 }
                 if (std::ranges::contains(includeOptions, std::string_view{argument})) {
                     invocation.includeDirectories.push_back(arguments[i + 1]);
@@ -447,6 +449,17 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
 
     if (!compileOnly) {
         bypass("not a compilation (-c missing)");
+    }
+    // --precompile writes a BMI only for a module interface; for another source Clang prints the
+    // preprocessed text, and writes nothing that could be cached.
+    static const std::set<std::string_view> interfaceExtensions{".cppm", ".ccm", ".cxxm", ".c++m", ".ixx", ".mpp", ".mxx"};
+    if (invocation.precompile && sources.size() == 1 && language != "c++-module"
+        && !interfaceExtensions.contains(fs::path{sources.front()}.extension().string())) {
+        bypass("--precompile of a source that is not a module interface", sources.front());
+    }
+    // Clang writes no dependency file when it compiles a BMI, and leaves one that is there as it is.
+    if (invocation.sourceIsBmi && wantsDepfile) {
+        bypass("dependency file requested for a BMI, which Clang does not write");
     }
     if (sources.size() != 1) {
         bypass(sources.empty() ? "no source file" : "several source files", std::format("{} source files", sources.size()));

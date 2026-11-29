@@ -451,6 +451,11 @@ const speclab::Register twoPhase{
                       checks.expect(!second.passthrough && second.sourceIsBmi && second.source == "a.pcm" && second.object == "a.o",
                                     "second phase, the BMI as the source");
                       checks.expect(parseCommand(CompilerKind::gcc, {"-c", "a.pcm"}).passthrough.has_value(), "a .pcm source is Clang's");
+                      checks.expect(parseCommand(CompilerKind::clang, {"--precompile", "a.cpp"}).passthrough.has_value(), "--precompile of an ordinary source");
+                      checks.expect(!parseCommand(CompilerKind::clang, {"--precompile", "-x", "c++-module", "a.cpp"}).passthrough,
+                                    "--precompile of a module named as such");
+                      checks.expect(parseCommand(CompilerKind::clang, {"-c", "a.pcm", "-MD"}).passthrough.has_value(),
+                                    "a dependency file asked of the second phase");
                       checks.raise();
                   })
             .Execute();
