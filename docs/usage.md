@@ -196,6 +196,21 @@ Clang and MSVC are given every module a unit reads, by `-fmodule-file=` and `/re
 look elsewhere: with Clang 21, a module that imports another is shared between targets, and its
 importers compile with the BMIs of their own target. MSVC has not been measured.
 
+## Coverage and split debug information
+
+`--coverage`, `-ftest-coverage`, `-fprofile-arcs` and `-gsplit-dwarf` (with Clang, also
+`-gsplit-dwarf=split` and `=single`) are cached. The `.gcno` or `.dwo` file the compiler writes
+beside the object, named after it (`obj/a.cpp.o` gives `obj/a.cpp.gcno`), is stored and restored
+with it.
+
+- The object records the name of its `.dwo` file, so with `-gsplit-dwarf` the path of the object is
+  part of the key.
+- With coverage, the object records the absolute path of the `.gcda` file it writes at run time, and
+  the `.gcno` file the working directory: both are part of the key, so coverage builds are not
+  shared between checkouts.
+- `-MP` is cached too: the dependency file written on a hit has an empty rule for every header, as
+  the compiler's does.
+
 ## Date and time macros
 
 A unit that uses `__DATE__`, `__TIME__` or `__TIMESTAMP__` produces a different object at every
@@ -321,7 +336,8 @@ cmake --install build --prefix ~/.local
   directories next to a toolchain header that includes it with quotes, nor macOS frameworks. A
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
-- Not cached: coverage and profiling builds, `-gsplit-dwarf`, header units, `-MMD`, Clang's
+- Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
+  options but `-fprofile-arcs`), header units, `-MMD` and `-MG`, Clang's
   two-phase `--precompile`, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,

@@ -298,6 +298,12 @@ struct Context {
         if (!invocation.moduleOnly) {
             full.outputPaths.emplace_back("obj");
         }
+        if (invocation.splitDwarf) {
+            full.outputPaths.emplace_back("dwo");
+        }
+        if (invocation.coverageNotes) {
+            full.outputPaths.emplace_back("gcno");
+        }
         for (const auto& name : entry.provides) {
             full.outputPaths.push_back("bmi/" + name);
         }
@@ -311,6 +317,9 @@ struct Context {
     std::optional<fs::path> outputPath(std::string_view logical) const {
         if (logical == "obj") {
             return cwd / invocation.object;
+        }
+        if (logical == "dwo" || logical == "gcno") {
+            return cwd / besideObject(invocation.object, logical == "dwo" ? ".dwo" : ".gcno");
         }
         if (logical == "bmi" && !invocation.moduleOutput.empty()) {
             return absoluteNormal(cwd, invocation.moduleOutput);
@@ -356,7 +365,7 @@ struct Context {
                 }
             }
         }
-        writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct));
+        writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct, invocation.phonyTargets));
     }
 };
 
@@ -1142,6 +1151,21 @@ int compileAndStore(Context& context) {
     if (!invocation.moduleOutput.empty() && !addOutput("bmi")) {
         return uncacheable("produced BMI not found");
     }
+    // A `.dwo` or `.gcno` file is not written by every such command: GCC writes no `.dwo` without
+    // -g. One that this compilation did not write is left out, and is not restored on a hit.
+    for (const auto& [wanted, logical] : {
+             std::pair{   invocation.splitDwarf,  "dwo"},
+             std::pair{invocation.coverageNotes, "gcno"}
+    }) {
+        if (!wanted) {
+            continue;
+        }
+        const auto      path = context.outputPath(logical);
+        std::error_code ignored;
+        if (const auto written = fs::last_write_time(*path, ignored); !ignored && written >= started && !addOutput(logical)) {
+            return uncacheable(std::format("produced .{} file not readable", logical), path->generic_string());
+        }
+    }
 
     const auto [action, actionDigest] = context.action(entry);
     store.casPut(context.fullCommand(entry).encode());
@@ -1375,6 +1399,16 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
 
     context.command.arguments.push_back(compilerReal.filename().string());
     std::ranges::copy(invocation.keyArguments, std::back_inserter(context.command.arguments));
+    // The object records the name of its `.dwo` file, which follows the object's path, and with
+    // coverage the absolute path of its `.gcda` file, while the `.gcno` file records the working
+    // directory: those paths are part of the key.
+    if (invocation.splitDwarf) {
+        context.command.arguments.push_back("<object>=" + invocation.object);
+    }
+    if (invocation.coverageData || invocation.coverageNotes) {
+        context.command.arguments.push_back("<absolute object>=" + absoluteNormal(context.cwd, invocation.object).generic_string());
+        context.command.arguments.push_back("<working directory>=" + context.cwd.generic_string());
+    }
     for (const char* name : hashedEnvironment) {
         if (const auto value = environment(name)) {
             context.command.environment.emplace_back(name, *value);
