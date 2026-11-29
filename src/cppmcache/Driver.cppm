@@ -14,10 +14,16 @@ namespace fs = std::filesystem;
 
 export namespace cppmcache {
 
-enum class CompilerKind { unknown, gcc, clang, msvc };
+// clangCl is Clang behind MSVC's command line: its options are cl's, its dependency file is Clang's.
+enum class CompilerKind { unknown, gcc, clang, msvc, clangCl };
 
-// Recognises the compiler family from its name (g++, x86_64-linux-gnu-g++-16, clang++-21, cl.exe…).
-// clang-cl, which mimics the MSVC command line, is not recognised here.
+// Whether a compiler takes MSVC's command line.
+constexpr bool msvcSyntax(CompilerKind kind) {
+    return kind == CompilerKind::msvc || kind == CompilerKind::clangCl;
+}
+
+// Recognises the compiler family from its name (g++, x86_64-linux-gnu-g++-16, clang++-21, cl.exe,
+// clang-cl…).
 CompilerKind detectCompiler(const fs::path& compiler) {
     std::string name = compiler.filename().string();
     // Windows file names are not case-sensitive: CL.EXE is cl.exe.
@@ -37,6 +43,13 @@ CompilerKind detectCompiler(const fs::path& compiler) {
     }
     if (name.ends_with('-')) {
         name.pop_back();
+    }
+    std::string base = name;
+    std::ranges::transform(base, base.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    if (base == "clang-cl" || base.ends_with("-clang-cl")) {
+        return CompilerKind::clangCl;
     }
     if (name == "g++" || name == "gcc" || name.ends_with("-g++") || name.ends_with("-gcc")) {
         return CompilerKind::gcc;
@@ -542,7 +555,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
 }
 
 // Parses an MSVC (cl.exe) command. Options start with `/` or `-`; both spellings give the same key.
-Invocation parseMsvc(const std::vector<std::string>& arguments) {
+// `clangCl`: the command is clang-cl's, which takes cl's options but has no modules of its own, no
+// /sourceDependencies, and writes /Zi debug information in the object, as /Z7 does.
+Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = false) {
     // Options whose value is the following argument.
     static const std::set<std::string_view> separateValue{"I", "D", "U", "FI", "external:I", "imsvc", "wd", "we", "wo"};
     // Options that add an output, change what is compiled, or look files up implicitly.
@@ -610,6 +625,22 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
             return value.empty() ? next() : std::string{value};
         };
 
+        if (clangCl) {
+            // clang-cl writes /Zi debug information in the object, as /Z7 does: there is no PDB
+            // shared between compilations.
+            if (option == "Zi") {
+                invocation.keyArguments.emplace_back("/Zi");
+                continue;
+            }
+            static const std::set<std::string_view> clangClBypass{"interface", "internalPartition", "ifcOutput", "reference", "sourceDependencies", "Xclang"};
+            if (clangClBypass.contains(option) || option.starts_with("clang:")) {
+                bypass(std::format("unsupported option /{}{} for clang-cl",
+                                   option.starts_with("clang:") ? "clang:" : option,
+                                   option.starts_with("clang:") ? "*" : ""),
+                       argument);
+                continue;
+            }
+        }
         const auto prefix = std::ranges::find_if(bypassPrefix, [&](std::string_view candidate) {
             return option.starts_with(candidate);
         });
@@ -987,10 +1018,20 @@ SearchPath msvcSearchPath(const std::vector<std::string>& includeDirectories, st
 
 // Arguments of the command that asks GCC or Clang for its search path: the options of the
 // compilation, without its source, its outputs and its module options, preprocessing `emptySource`.
-std::vector<std::string> searchPathProbe(const Invocation& invocation, const std::string& emptySource) {
+std::vector<std::string> searchPathProbe(const Invocation& invocation, const std::string& emptySource, bool clangCl = false) {
     std::vector<std::string> probe;
     // C++ unless the source is plainly C; an explicit -x overrides the guess.
     bool cplusplus = fs::path{invocation.source}.extension() != ".c";
+    if (clangCl) {
+        // clang-cl takes cl's options and Clang's -v.
+        for (const auto& argument : invocation.keyArguments) {
+            if (argument != "/c" && argument != invocation.source && argument != "/Tp" && argument != "/Tc") {
+                probe.push_back(argument);
+            }
+        }
+        probe.insert(probe.end(), {"/E", "-v", cplusplus ? "/TP" : "/TC", emptySource});
+        return probe;
+    }
     for (std::size_t i = 0; i < invocation.keyArguments.size(); ++i) {
         const std::string& argument = invocation.keyArguments[i];
         if (argument == "-x" && i + 1 < invocation.keyArguments.size()) {
@@ -1201,7 +1242,7 @@ relocateArguments(CompilerKind kind, const std::vector<std::string>& arguments, 
     static const std::array<std::string_view, 11>
         gnuOptions{"-I", "-isystem", "-iquote", "-idirafter", "-include", "-imacros", "-isysroot", "-isystem-after", "-iframework", "-F", "-B"};
     static const std::array<std::string_view, 5> msvcOptions{"I", "FI", "external:I", "Tp", "Tc"};
-    const bool                                   msvc = kind == CompilerKind::msvc;
+    const bool                                   msvc = msvcSyntax(kind);
 
     changed = false;
     std::vector<std::string> relocated;
@@ -1310,9 +1351,9 @@ std::vector<std::string> parseModuleFileInputs(std::string_view text) {
 // even when the paths of the command are relocatable: debug information records it, unless a prefix
 // map rewrites it or Clang is told another compilation directory.
 bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& keyArguments, const fs::path& cwd = {}) {
-    if (kind == CompilerKind::msvc) {
+    if (msvcSyntax(kind)) {
         return std::ranges::any_of(keyArguments, [](const std::string& argument) {
-            return argument == "/Z7" || argument == "/FC";
+            return argument == "/Z7" || argument == "/Zi" || argument == "/FC";
         });
     }
     bool        debugInformation = false;

@@ -42,14 +42,15 @@ const speclab::Register windowsResponseFiles{
 
 const speclab::Register msvcDetection{"MSVC driver: compiler recognition", "unit,driver,msvc", [] {
                                           return speclab::Test("MSVC-001")
-                                              .Then("cl is recognised whatever its case, clang-cl is not",
+                                              .Then("cl is recognised whatever its case, and clang-cl apart from it",
                                                     [] {
                                                         Checks checks;
                                                         checks.expect(detectCompiler("cl.exe") == CompilerKind::msvc, "cl.exe");
                                                         checks.expect(detectCompiler("cl") == CompilerKind::msvc, "cl");
                                                         checks.expect(detectCompiler("C:/VS/bin/Hostx64/x64/CL.EXE") == CompilerKind::msvc,
                                                                       "CL.EXE with a path");
-                                                        checks.expect(detectCompiler("clang-cl.exe") == CompilerKind::unknown, "clang-cl");
+                                                        checks.expect(detectCompiler("clang-cl.exe") == CompilerKind::clangCl,
+                                                                      "clang-cl, which takes cl's options");
                                                         checks.expect(detectCompiler("g++.exe") == CompilerKind::gcc, "g++.exe");
                                                         checks.raise();
                                                     })
@@ -175,6 +176,28 @@ const speclab::Register msvcDebugReason{"MSVC driver: /Zi is counted under one r
                                                           checks.expect(reason({"-c", "a.cpp", "-Zi"}) == "unsupported option /Zi", "dash");
                                                           checks.expect(reason({"/c", "a.cpp", "/Yupch.h"}) == "unsupported option /Yu*",
                                                                         "an option known by its prefix is counted without its value");
+                                                          checks.raise();
+                                                      })
+                                                .Execute();
+                                        }};
+
+// clang-cl takes cl's options, but has no modules of cl, no /sourceDependencies, and writes /Zi
+// debug information in the object.
+const speclab::Register clangClCommands{"MSVC driver: clang-cl's commands", "unit,driver,msvc", [] {
+                                            return speclab::Test("MSVC-010")
+                                                .Then("/Zi is cached, cl's module options and Clang's own options are not",
+                                                      [] {
+                                                          const auto cached = [](Arguments arguments) {
+                                                              return !parseMsvc(arguments, true).passthrough.has_value();
+                                                          };
+                                                          Checks checks;
+                                                          checks.expect(cached({"/c", "a.cpp", "/Zi", "/Fda.pdb"}), "/Zi");
+                                                          checks.expect(!cached({"/c", "a.cppm", "/interface", "/ifcOutput", "a.ifc"}), "cl's modules");
+                                                          checks.expect(!cached({"/c", "a.cpp", "/sourceDependencies", "a.json"}), "/sourceDependencies");
+                                                          checks.expect(!cached({"/c", "a.cpp", "/clang:-MD"}), "an option handed to Clang");
+                                                          checks.expect(!cached({"/c", "a.cpp", "-Xclang", "-ast-dump"}), "-Xclang");
+                                                          checks.expect(!parseMsvc({"/c", "a.cpp", "/Zi"}).passthrough == false,
+                                                                        "/Zi stays passed through with cl");
                                                           checks.raise();
                                                       })
                                                 .Execute();

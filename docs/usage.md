@@ -186,6 +186,14 @@ its output being the BMI. The second reads the BMI it compiles and those of the 
 writes no dependency file for it; it also reads the sources the BMIs were compiled from, so those,
 as `clang -module-file-info` lists them, are its dependencies.
 
+## clang-cl
+
+clang-cl, Clang behind MSVC's command line, is cached for ordinary compilations. It takes cl's
+options, and cppmcache asks it for Clang's dependency file with `/clang:-MD`. `/Zi` is cached with
+it, since clang-cl writes the debug information in the object, as `/Z7` does. cl's module options
+(`/interface`, `/ifcOutput`, `/reference`), `/sourceDependencies`, and Clang's own options handed
+over with `/clang:` or `-Xclang` are passed through.
+
 ## Precompiled headers
 
 GCC and Clang precompiled headers are cached, as CMake's `target_precompile_headers()` writes

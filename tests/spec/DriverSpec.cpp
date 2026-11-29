@@ -45,23 +45,25 @@ const speclab::Register cacheSettings{"Arguments: ccache-style key=value setting
                                               .Execute();
                                       }};
 
-const speclab::Register compilerFamilies{"Driver: compiler recognition", "unit,driver", [] {
-                                             return speclab::Test("DRIVER-001")
-                                                 .Then("the family is deduced from the executable name",
-                                                       [] {
-                                                           Checks checks;
-                                                           checks.expect(detectCompiler("/usr/bin/g++") == CompilerKind::gcc, "g++");
-                                                           checks.expect(detectCompiler("/opt/gcc-16.1.0/bin/g++-16.1") == CompilerKind::gcc, "g++-16.1");
-                                                           checks.expect(detectCompiler("x86_64-linux-gnu-gcc-15") == CompilerKind::gcc, "prefixed gcc");
-                                                           checks.expect(detectCompiler("/usr/lib/llvm-21/bin/clang++") == CompilerKind::clang, "clang++");
-                                                           checks.expect(detectCompiler("/usr/bin/clang++-22") == CompilerKind::clang, "clang++-22");
-                                                           checks.expect(detectCompiler("clang-cl") == CompilerKind::unknown, "clang-cl is not supported");
-                                                           checks.expect(detectCompiler("clang-scan-deps-21") == CompilerKind::unknown,
-                                                                         "clang-scan-deps is not a compiler");
-                                                           checks.raise();
-                                                       })
-                                                 .Execute();
-                                         }};
+const speclab::Register compilerFamilies{
+    "Driver: compiler recognition",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-001")
+            .Then("the family is deduced from the executable name",
+                  [] {
+                      Checks checks;
+                      checks.expect(detectCompiler("/usr/bin/g++") == CompilerKind::gcc, "g++");
+                      checks.expect(detectCompiler("/opt/gcc-16.1.0/bin/g++-16.1") == CompilerKind::gcc, "g++-16.1");
+                      checks.expect(detectCompiler("x86_64-linux-gnu-gcc-15") == CompilerKind::gcc, "prefixed gcc");
+                      checks.expect(detectCompiler("/usr/lib/llvm-21/bin/clang++") == CompilerKind::clang, "clang++");
+                      checks.expect(detectCompiler("/usr/bin/clang++-22") == CompilerKind::clang, "clang++-22");
+                      checks.expect(detectCompiler("clang-cl") == CompilerKind::clangCl && detectCompiler("clang-cl-21") == CompilerKind::clangCl, "clang-cl");
+                      checks.expect(detectCompiler("clang-scan-deps-21") == CompilerKind::unknown, "clang-scan-deps is not a compiler");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
 
 const speclab::Register gccModuleCommand{"GCC driver: module command written by CMake", "unit,driver,gcc", [] {
                                              return speclab::Test("DRIVER-002")
