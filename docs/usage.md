@@ -123,7 +123,8 @@ launcher like any other. With GCC it declares `std` as an imported target, whose
 for each consumer by a target CMake synthesises (`__CMAKE__CXX23@synth_<hash>`), with
 `-fmodule-only`. The Ninja generator never applies the launcher to those compilations:
 `cmNinjaTargetGenerator::WriteCxxModuleBmiBuildStatement()` does not set the `LAUNCHER` variable
-the rule expects, up to CMake's current development branch. The same holds for every module of an
+the rule expects, up to CMake's current development branch
+([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338)). The same holds for every module of an
 imported target, such as an installed library that exports modules. The `std` module is the
 longest compilation of a small project (about 4 s with GCC 16.1), and every unit waits for it.
 
