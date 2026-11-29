@@ -20,6 +20,11 @@ lowest and highest time. A difference that stays within those ranges is not sign
 | Clean build, empty local and remote caches | the first build with a remote cache: every result is uploaded |
 | Clean build, empty local cache, populated remote cache | a CI runner that only has the remote cache |
 
+With `--profile`, cppmcache runs with `CPPMCACHE_LOG` set, and the report adds where its own time
+went in each scenario: the time of every call minus that of the compiler, phase by phase (see
+[usage.md](usage.md#reading-the-log)). CI uses it, so the numbers of cppmcache include the cost of
+writing that log, one line per call.
+
 In CI, `--check-cold` fails the job when the clean build with an empty cache is slower through
 cppmcache than through ccache by more than the wider of the two ranges and more than 2 % of
 ccache's median: three rounds on a shared runner understate its noise.
