@@ -125,44 +125,49 @@ const speclab::Register msvcOutputNames{"MSVC driver: object file names", "unit,
                                                 .Execute();
                                         }};
 
-const speclab::Register msvcUncacheable{"MSVC driver: commands passed through unchanged", "unit,driver,msvc", [] {
-                                            return speclab::Test("MSVC-004")
-                                                .Then("what is not a simple compilation is not cached",
-                                                      [] {
-                                                          const auto bypassed = [](Arguments arguments) {
-                                                              return parseMsvc(arguments).passthrough.has_value();
-                                                          };
-                                                          Checks checks;
-                                                          checks.expect(bypassed({"a.cpp", "/Fea.exe"}), "linking");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "b.cpp"}), "several sources");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Zi"}), "debug information in a shared PDB");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Z7"}),
-                                                                        "debug information embedded in the object is cacheable");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Yupch.h"}), "precompiled header without /Fp");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Yupch.h", "/Fpx.pch"}), "precompiled header used");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Ycpch.h", "/Fp:x.pch"}), "precompiled header made");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Ycpch.h", "/Yupch.h", "/Fpx.pch"}), "both");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/Zc:trigraphs"}), "trigraphs requested");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/Zc:trigraphs-"}), "trigraphs turned off");
-                                                          checks.expect(bypassed({"/E", "a.cpp"}), "preprocessing only");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/EHsc"}), "/EHsc is not /E");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MP"}), "/MP with a single source changes nothing");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MP4"}), "/MP with a number of processes");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "b.cpp", "/MP"}), "/MP with several sources");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MD"}), "/MD is not /MP");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/reference", "a.ifc"}), "/reference without a module name");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/ifcSearchDir", "."}), "implicit BMI lookup");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/headerUnit", "a.h=a.ifc"}), "header units");
-                                                          checks.expect(!bypassed({"/c", "a.cpp", "/sourceDependencies", "d.json"})
-                                                                            && parseMsvc({"/c", "a.cpp", "/sourceDependencies", "d.json"}).depfile == "d.json",
-                                                                        "a report requested by the command is read, and written on a hit");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/sourceDependencies:directives", "d.json"}),
-                                                                        "a scan of the dependencies");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "@missing.rsp"}), "unreadable response file");
-                                                          checks.raise();
-                                                      })
-                                                .Execute();
-                                        }};
+const speclab::Register msvcUncacheable{
+    "MSVC driver: commands passed through unchanged",
+    "unit,driver,msvc",
+    [] {
+        return speclab::Test("MSVC-004")
+            .Then("what is not a simple compilation is not cached",
+                  [] {
+                      const auto bypassed = [](Arguments arguments) {
+                          return parseMsvc(arguments).passthrough.has_value();
+                      };
+                      Checks checks;
+                      checks.expect(bypassed({"a.cpp", "/Fea.exe"}), "linking");
+                      checks.expect(bypassed({"/c", "a.cpp", "b.cpp"}), "several sources");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Zi"}), "debug information in a shared PDB");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Z7"}), "debug information embedded in the object is cacheable");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Yupch.h"}), "precompiled header without /Fp");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Yupch.h", "/Fpx.pch"}), "precompiled header used");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Ycpch.h", "/Fp:x.pch"}), "precompiled header made");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Ycpch.h", "/Yupch.h", "/Fpx.pch"}), "both");
+                      checks.expect(bypassed({"/c", "a.cpp", "/Zc:trigraphs"}), "trigraphs requested");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/Zc:trigraphs-"}), "trigraphs turned off");
+                      checks.expect(bypassed({"/E", "a.cpp"}), "preprocessing only");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/EHsc"}), "/EHsc is not /E");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/MP"}), "/MP with a single source changes nothing");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/MP4"}), "/MP with a number of processes");
+                      checks.expect(bypassed({"/c", "a.cpp", "b.cpp", "/MP"}), "/MP with several sources");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/MD"}), "/MD is not /MP");
+                      checks.expect(bypassed({"/c", "a.cpp", "/reference", "a.ifc"}), "/reference without a module name");
+                      checks.expect(bypassed({"/c", "a.cpp", "/ifcSearchDir", "."}), "implicit BMI lookup");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/headerUnit:quote", "a.h=a.ifc"}), "a header unit given with its BMI");
+                      checks.expect(bypassed({"/c", "a.cpp", "/headerUnit", "a.h"}), "a header unit without its BMI");
+                      checks.expect(!bypassed({"/c", "/exportHeader", "/headerName:quote", "a.h", "/ifcOutput", "a.h.ifc"}),
+                                    "a header compiled into a header unit");
+                      checks.expect(bypassed({"/c", "/exportHeader", "/headerName:quote", "a.h"}), "a header unit without /ifcOutput");
+                      checks.expect(!bypassed({"/c", "a.cpp", "/sourceDependencies", "d.json"})
+                                        && parseMsvc({"/c", "a.cpp", "/sourceDependencies", "d.json"}).depfile == "d.json",
+                                    "a report requested by the command is read, and written on a hit");
+                      checks.expect(bypassed({"/c", "a.cpp", "/sourceDependencies:directives", "d.json"}), "a scan of the dependencies");
+                      checks.expect(bypassed({"/c", "a.cpp", "@missing.rsp"}), "unreadable response file");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
 
 // The statistics count a reason, and -s shows the remedy for /Zi under it: both spellings of the
 // option must give the same reason.
@@ -243,9 +248,10 @@ const speclab::Register sourceDependencies{
     "unit,driver,msvc",
     [] {
         return speclab::Test("MSVC-005")
-            .Then("headers, the provided module and the imported modules are extracted",
-                  [] {
-                      const auto info = parseSourceDependencies(R"({
+            .Then(
+                "headers, the provided module and the imported modules are extracted",
+                [] {
+                    const auto info = parseSourceDependencies(R"({
                 "Version": "1.2",
                 "Data": {
                     "Source": "c:\\src\\c.cppm",
@@ -255,30 +261,35 @@ const speclab::Register sourceDependencies{
                     "ImportedHeaderUnits": []
                 }
             })");
-                      Assertions::require(info.has_value(), "report not understood");
-                      Checks checks;
-                      checks.expect(info->prerequisites == Arguments{"c:\\sdk\\include\\cstddef", "c:\\src\\detail.h"}, "headers");
-                      checks.expect(info->provides == Arguments{"c"}, "module provided");
-                      checks.expect(info->imports == Arguments{"a", "std"}, "modules imported");
-                      checks.expect(!info->headerUnits, "no header unit");
+                    Assertions::require(info.has_value(), "report not understood");
+                    Checks checks;
+                    checks.expect(info->prerequisites == Arguments{"c:\\sdk\\include\\cstddef", "c:\\src\\detail.h"}, "headers");
+                    checks.expect(info->provides == Arguments{"c"}, "module provided");
+                    checks.expect(info->imports == Arguments{"a", "std"}, "modules imported");
+                    checks.expect(!info->headerUnits, "no header unit");
 
-                      const auto legacy = parseSourceDependencies(R"({"Data": {"Includes": [], "ImportedModules": ["m"], "ImportedHeaderUnits": ["h.h"]}})");
-                      checks.expect(legacy && legacy->imports == Arguments{"m"} && legacy->headerUnits, "older report: bare names, header units flagged");
-                      checks.expect(!parseSourceDependencies("{\"Version\": \"1.2\"}"), "a report without Data is refused");
-                      checks.expect(!parseSourceDependencies("not json"), "malformed report refused");
-                      const auto rendered = parseSourceDependencies(renderSourceDependencies("c:\\src\\c.cppm",
-                                                                                             {
-                                                                                                 "c:\\src\\a \"b\".h"
-                      },
-                                                                                             "c",
-                                                                                             {{"a", "c:\\build\\a.ifc"}}));
-                      checks.expect(rendered && rendered->prerequisites == Arguments{"c:\\src\\a \"b\".h"} && rendered->provides == Arguments{"c"}
-                                        && rendered->imports == Arguments{"a"} && !rendered->headerUnits,
-                                    "a report written for a hit reads back");
-                      const auto empty = parseSourceDependencies(renderSourceDependencies("a.cpp", {}, "", {}));
-                      checks.expect(empty && empty->prerequisites.empty() && empty->provides.empty() && empty->imports.empty(), "an empty report reads back");
-                      checks.raise();
-                  })
+                    const auto legacy = parseSourceDependencies(R"({"Data": {"Includes": [], "ImportedModules": ["m"], "ImportedHeaderUnits": ["h.h"]}})");
+                    checks.expect(legacy && legacy->imports == Arguments{"m"} && legacy->headerUnits, "older report: bare names, header units flagged");
+                    checks.expect(!parseSourceDependencies("{\"Version\": \"1.2\"}"), "a report without Data is refused");
+                    checks.expect(!parseSourceDependencies("not json"), "malformed report refused");
+                    const auto units = parseSourceDependencies(
+                        R"({"Data": {"Includes": [], "ImportedModules": [], "ImportedHeaderUnits": [{"Header": "c:\\src\\a.h", "BMI": "c:\\build\\a.h.ifc"}]}})");
+                    checks.expect(units && !units->headerUnits && units->headerUnitImports.size() == 1
+                                      && units->headerUnitImports.front().second == "c:\\build\\a.h.ifc",
+                                  "header units with their BMI are followed");
+                    const auto rendered = parseSourceDependencies(renderSourceDependencies("c:\\src\\c.cppm",
+                                                                                           {
+                                                                                               "c:\\src\\a \"b\".h"
+                    },
+                                                                                           "c",
+                                                                                           {{"a", "c:\\build\\a.ifc"}}));
+                    checks.expect(rendered && rendered->prerequisites == Arguments{"c:\\src\\a \"b\".h"} && rendered->provides == Arguments{"c"}
+                                      && rendered->imports == Arguments{"a"} && !rendered->headerUnits,
+                                  "a report written for a hit reads back");
+                    const auto empty = parseSourceDependencies(renderSourceDependencies("a.cpp", {}, "", {}));
+                    checks.expect(empty && empty->prerequisites.empty() && empty->provides.empty() && empty->imports.empty(), "an empty report reads back");
+                    checks.raise();
+                })
             .Execute();
     }};
 

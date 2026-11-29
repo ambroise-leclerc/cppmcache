@@ -159,8 +159,8 @@ The full description is in [docs/design.md](docs/design.md).
   [a workaround](docs/usage.md#caching-the-std-module-with-gcc) caches it.
 - With GCC, a module that imports other modules and is listed in several targets is compiled once
   per target: its BMI records where the BMIs it imports are ([why](docs/usage.md#a-module-in-several-targets)).
-- Not cached: profiling builds other than coverage, MSVC's header units and `/Zi`
-  (`/Z7` is), GCC module mappers that are programs or sockets, and linking.
+- Not cached: profiling builds other than coverage, MSVC's `/Zi` (`/Z7` is), GCC module mappers
+  that are programs or sockets, and linking.
 
 The complete list is in [docs/usage.md](docs/usage.md#known-limitations).
 

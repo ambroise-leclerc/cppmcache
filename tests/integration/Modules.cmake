@@ -515,6 +515,40 @@ if(FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
     endforeach()
 endif()
 
+# MSVC's header units: /exportHeader compiles a header into the BMI /ifcOutput names, and
+# /headerUnit gives it to an importer. RELEASED_BINARY: the test runs against the latest release,
+# which predates this step.
+if(FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
+    message(STATUS "21. MSVC's header units are cached, and their importers follow the header")
+    file(MAKE_DIRECTORY "${WORK_DIR}/msvcunits")
+    file(WRITE "${WORK_DIR}/msvcunits/use.cpp" "import \"hu.h\";\nint use_unit() { return HU * unit(); }\n")
+    foreach(step "2|miss" "2|hit" "3|miss")
+        string(REPLACE "|" ";" step "${step}")
+        list(POP_FRONT step value expected)
+        file(WRITE "${WORK_DIR}/msvcunits/hu.h" "#pragma once\n#define HU ${value}\ninline int unit() { return ${value}; }\n")
+        foreach(command "/exportHeader|/headerName:quote|hu.h|/ifcOutput|hu.h.ifc|/Fohu.obj|/sourceDependencies|hu.json"
+                        "/headerUnit:quote|hu.h=hu.h.ifc|use.cpp|/Fouse.obj|/sourceDependencies|use.json")
+            string(REPLACE "|" ";" command "${command}")
+            read_counter(${expected} before)
+            execute_process(
+                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" /nologo /std:c++latest /EHsc /c ${command}
+                WORKING_DIRECTORY "${WORK_DIR}/msvcunits" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+            read_counter(${expected} after)
+            math(EXPR counted "${after} - ${before}")
+            if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+                message(FATAL_ERROR "header unit, ${command}, HU ${value}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+            endif()
+        endforeach()
+        # The report written on a hit names the header unit with its header and BMI.
+        file(READ "${WORK_DIR}/msvcunits/use.json" report)
+        string(JSON units LENGTH "${report}" Data ImportedHeaderUnits)
+        string(JSON header GET "${report}" Data ImportedHeaderUnits 0 Header)
+        if(NOT units EQUAL 1 OR NOT header MATCHES "hu\\.h$")
+            message(FATAL_ERROR "the report of the importer (${expected}) does not name the header unit:\n${report}")
+        endif()
+    endforeach()
+endif()
+
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(NOT RELEASED_BINARY)
     message(STATUS "10. a passed-through compilation is counted with its reason, and logged with the time")

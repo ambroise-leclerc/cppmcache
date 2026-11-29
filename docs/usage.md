@@ -209,7 +209,11 @@ names by the header's path (`./units/hu.h units/hu.gcm`), and `import "hu.h";` r
   an importer. Such a BMI is keyed by its path and its digest, and the sources it was compiled
   from, as `clang -module-file-info` lists them, are dependencies of the importer, so that a header
   that comes to shadow them is seen. Clang calls its header units experimental.
-- MSVC's header units (`/headerUnit`, `/exportHeader`) are passed through.
+- MSVC's header units are cached too: `/exportHeader` compiles a header into the BMI that
+  `/ifcOutput` names, and `/headerUnit header=BMI` gives it to an importer, which designates it by
+  the header as written. MSVC's report names the header units a unit imported with their header
+  and BMI; the header is a dependency. A report of an older toolset, which names the header alone,
+  makes the result uncacheable.
 
 ## Precompiled headers
 
@@ -412,7 +416,7 @@ cmake --install build --prefix ~/.local
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
 - Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
-  options but `-fprofile-arcs`), MSVC's header units, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
+  options but `-fprofile-arcs`), units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with

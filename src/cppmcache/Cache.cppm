@@ -47,6 +47,8 @@ struct ManifestEntry {
     // MSVC: the module the unit provides, as /sourceDependencies names it. The BMI is the
     // /ifcOutput of the command, so the name is needed only to write that report on a hit.
     std::string reportedModule;
+    // MSVC: the header of each header unit imported, as its report names it, by module name.
+    std::vector<std::pair<std::string, std::string>> headerUnitHeaders;
 
     friend bool operator==(const ManifestEntry&, const ManifestEntry&) = default;
 };
@@ -77,6 +79,12 @@ std::string encodeManifest(const std::vector<ManifestEntry>& entries) {
         if (!entry.reportedModule.empty()) {
             writer.message(5, entry.reportedModule);
         }
+        for (const auto& [name, header] : entry.headerUnitHeaders) {
+            ProtoWriter item;
+            item.bytes(1, name);
+            item.bytes(2, header);
+            writer.message(6, item.take());
+        }
         manifest.message(1, writer.take());
     }
     return manifest.take();
@@ -106,6 +114,20 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
             }
             if (field->number == 5) {
                 entry.reportedModule = field->data;
+                continue;
+            }
+            if (field->number == 6) {
+                std::pair<std::string, std::string> unit;
+                ProtoReader                         item{field->data};
+                while (const auto part = item.next()) {
+                    if (part->wire == 2 && part->number == 1) {
+                        unit.first = part->data;
+                    } else if (part->wire == 2 && part->number == 2) {
+                        unit.second = part->data;
+                    }
+                }
+                valid = valid && item.ok();
+                entry.headerUnitHeaders.push_back(std::move(unit));
                 continue;
             }
             std::string text;
@@ -438,10 +460,18 @@ struct Context {
                 includes.push_back(native(dependency.path));
             }
             std::vector<std::pair<std::string, std::string>> imported;
+            std::vector<std::pair<std::string, std::string>> units;
             for (const auto& import : entry.imports) {
-                imported.emplace_back(import.name, native(modules.files.at(import.name)));
+                // A header unit is named by its header, the path MSVC reports it under.
+                if (std::ranges::contains(invocation.unnamedModuleFiles, import.name)) {
+                    const auto reported = std::ranges::find(entry.headerUnitHeaders, import.name, &std::pair<std::string, std::string>::first);
+                    units.emplace_back(native(reported == entry.headerUnitHeaders.end() ? import.name : reported->second),
+                                       native(modules.files.at(import.name)));
+                } else {
+                    imported.emplace_back(import.name, native(modules.files.at(import.name)));
+                }
             }
-            return writeText(cwd / invocation.depfile, renderSourceDependencies(native(invocation.source), includes, entry.reportedModule, imported));
+            return writeText(cwd / invocation.depfile, renderSourceDependencies(native(invocation.source), includes, entry.reportedModule, imported, units));
         }
         std::vector<std::string> prerequisites{invocation.source};
         for (const auto& dependency : entry.dependencies) {
@@ -880,7 +910,8 @@ std::optional<std::vector<std::string>> bmiInputFiles(Context& context, const fs
 bool entryMatches(Context& context, const ManifestEntry& entry) {
     // An entry made before the name of the provided module was recorded cannot write the
     // /sourceDependencies report of an interface.
-    if (context.kind == CompilerKind::msvc && !context.invocation.depfile.empty() && !context.invocation.moduleOutput.empty() && entry.reportedModule.empty()) {
+    if (context.kind == CompilerKind::msvc && !context.invocation.depfile.empty() && !context.invocation.moduleOutput.empty() && !context.invocation.headerUnit
+        && entry.reportedModule.empty()) {
         return false;
     }
     if (!context.mappedDirectories.empty()) {
@@ -1314,6 +1345,35 @@ int compileAndStore(Context& context) {
             if (!std::ranges::contains(importNames, name)) {
                 importNames.push_back(name);
             }
+        }
+    }
+    // MSVC's header units, named in its report by their header and BMI: the BMI is one of the
+    // command's /headerUnit, and the header, which MSVC looked up in the search path, is a
+    // dependency, so that one that comes to shadow it is seen.
+    for (const auto& [header, bmi] : deps.headerUnitImports) {
+        const fs::path bmiPath = comparablePath(absoluteNormal(context.cwd, bmi));
+        const auto     found   = std::ranges::find_if(context.modules.files, [&](const auto& module) {
+            return comparablePath(absoluteNormal(context.cwd, module.second)) == bmiPath;
+        });
+        if (found == context.modules.files.end()) {
+            return uncacheable("header unit absent from the command", header);
+        }
+        if (!std::ranges::contains(importNames, found->first)) {
+            importNames.push_back(found->first);
+        }
+        const std::string stored = context.storedPath(header);
+        entry.headerUnitHeaders.emplace_back(found->first, stored);
+        if (!std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
+                return dependency.path == stored;
+            })) {
+            const auto info = store.fileInfo(absoluteNormal(context.cwd, header));
+            if (!info) {
+                return uncacheable("header of an imported header unit not found", header);
+            }
+            if (fs::last_write_time(absoluteNormal(context.cwd, header), error) >= started) {
+                return uncacheable("input changed during the compilation", header);
+            }
+            entry.dependencies.push_back({stored, info->digest});
         }
     }
     const auto& directImports = context.kind == CompilerKind::clang ? listedImports : deps.imports;
