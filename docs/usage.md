@@ -354,8 +354,11 @@ cmake --install build --prefix ~/.local
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
   `-Xpreprocessor`, units that depend on a binary file other than a BMI, such as data read with
   `#embed`, and linking.
-- With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)). Precompiled headers and
-  `/MP` are not cached either.
+- With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)). Precompiled headers are
+  not cached either. `/MP` is cached when the command has a single source, where it changes
+  nothing; a command with several sources is passed through. A `/sourceDependencies` report the
+  command asks for is read like the one cppmcache asks for otherwise, and written on a hit, with
+  absolute paths as MSVC writes them.
 - With GCC, CMake compiles the BMI of `std` without the launcher, so it is rebuilt in every fresh
   build directory unless the workaround [below](#caching-the-std-module-with-gcc) is used.
 - The digest of a file is memoised once the file is 50 ms old by the local clock (two seconds on
