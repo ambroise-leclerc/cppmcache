@@ -1060,14 +1060,16 @@ bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& k
         if (argument.starts_with("-g") && argument != "-g0" && !argument.starts_with("-gcc-toolchain")) {
             debugInformation = true;
         }
-        // A map covers the working directory only if the directory it replaces contains it: one for
-        // the sources alone leaves the recorded working directory as it is.
-        if (const auto option = prefixMapOption(argument); option && *option != "-fmacro-prefix-map=") {
-            const std::string_view value = std::string_view{argument}.substr(option->size());
-            const fs::path         old{value.substr(0, value.find('='))};
-            if (old.is_absolute()) {
-                const fs::path relative = comparablePath(cwd).lexically_relative(comparablePath(old));
-                rewritten               = rewritten || (!relative.empty() && *relative.begin() != "..");
+        // Only the debug and file maps rewrite the recorded working directory, and only one whose
+        // old directory contains it. The compiler compares the text: the old directory must begin
+        // the working directory's path, and end where one of its components does.
+        if (const auto option = prefixMapOption(argument); option == "-fdebug-prefix-map=" || option == "-ffile-prefix-map=") {
+            const std::string_view value     = std::string_view{argument}.substr(option->size());
+            const std::string_view old       = value.substr(0, value.find('='));
+            const std::string      directory = cwd.generic_string();
+            if (!old.empty() && fs::path{old}.is_absolute() && directory.starts_with(old)
+                && (directory.size() == old.size() || old.ends_with('/') || directory[old.size()] == '/')) {
+                rewritten = true;
             }
         }
         for (const std::string_view option : {"-fdebug-compilation-dir=", "-ffile-compilation-dir="}) {
@@ -1094,8 +1096,19 @@ std::vector<std::string> relocatePrefixMaps(std::vector<std::string> keyArgument
         if (equals == std::string_view::npos) {
             continue;
         }
-        if (const auto relative = relocatablePath(value.substr(0, equals), cwd, base)) {
-            argument = std::format("{}{}{}", *option, *relative, value.substr(equals));
+        // The compiler matches the text of the old directory, so two spellings of one directory map
+        // differently: only a spelling that normalisation leaves unchanged is relocated, and a
+        // trailing separator is kept.
+        std::string_view old      = value.substr(0, equals);
+        const bool       trailing = old.size() > 1 && old.ends_with('/');
+        if (trailing) {
+            old.remove_suffix(1);
+        }
+        if (fs::path{old}.lexically_normal().generic_string() != old) {
+            continue;
+        }
+        if (const auto relative = relocatablePath(old, cwd, base)) {
+            argument = std::format("{}{}{}{}", *option, *relative, trailing ? "/" : "", value.substr(equals));
         }
     }
     return keyArguments;

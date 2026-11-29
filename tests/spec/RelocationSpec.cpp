@@ -170,6 +170,10 @@ const speclab::Register workingDirectory{
                                     "a map of __FILE__ alone leaves it");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-g", "-fdebug-compilation-dir=.", "-c", "a.cpp"}, cwd),
                                     "a relative compilation directory removes it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::clang, {"-g", "-fcoverage-prefix-map=" + root + "=.", "-c", "a.cpp"}, cwd),
+                                    "a coverage map does not rewrite the debug information");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-ffile-prefix-map=" + root + "/bui=.", "-c", "a.cpp"}, cwd),
+                                    "a map that ends inside a component of the working directory leaves it");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-gcc-toolchain", "/usr", "-c", "a.cpp"}),
                                     "-gcc-toolchain is not a debug option");
                       checks.expect(embedsWorkingDirectory(CompilerKind::msvc, {"/Z7", "/c", "a.cpp"}), "/Z7");
@@ -188,6 +192,8 @@ const speclab::Register prefixMaps{"Relocation: prefix maps in the key", "unit,r
                                                                                                      "-ffile-prefix-map=" + root + "/src=src",
                                                                                                      "-fmacro-prefix-map=" + outside + "=sdk",
                                                                                                      "-fprofile-prefix-map=" + root + "=a=b",
+                                                                                                     "-ffile-prefix-map=" + root + "/=.",
+                                                                                                     "-ffile-prefix-map=" + root + "/build/../src=src",
                                                                                                      "-ffile-prefix-map=noequals",
                                                                                                      "-I" + root + "/include"},
                                                                                                     cwd,
@@ -197,6 +203,8 @@ const speclab::Register prefixMaps{"Relocation: prefix maps in the key", "unit,r
                                                                               "-ffile-prefix-map=../src=src",
                                                                               "-fmacro-prefix-map=" + outside + "=sdk",
                                                                               "-fprofile-prefix-map=..=a=b",
+                                                                              "-ffile-prefix-map=../=.",
+                                                                              "-ffile-prefix-map=" + root + "/build/../src=src",
                                                                               "-ffile-prefix-map=noequals",
                                                                               "-I" + root + "/include"};
                                                      Assertions::assertTrue(relocated == expected,
