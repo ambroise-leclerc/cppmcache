@@ -341,9 +341,14 @@ cmake --install build --prefix ~/.local
 
 - Without `CPPMCACHE_BASEDIR`, absolute paths and the working directory are part of the key:
   nothing is shared between two checkouts of the same project.
-- With Clang and MSVC, a module is shared across locations only when its BMI comes from the cache.
-  One that is recompiled elsewhere outside the launcher is a different file, and its importers miss.
-  With GCC this does not matter: the interface digest ignores what a BMI says about its location.
+- With Clang, modules are not shared between checkouts. A Clang BMI records the absolute paths of
+  its sources, which its importers read with debug information, and the second phase of a
+  two-phase compilation with or without it: one made in another checkout would lead them there. A
+  command that writes a Clang BMI keeps the working directory in its key, and its importers, keyed
+  on the BMI, follow. Units that import no module are shared as before.
+- With MSVC, a module is shared across locations only when its BMI comes from the cache. One that
+  is recompiled elsewhere outside the launcher is a different file, and its importers miss. With
+  GCC this does not matter: the interface digest ignores what a BMI says about its location.
 - Early cutoff depends on the compiler producing an identical BMI. With GCC, moving a declaration
   of an interface changes its BMI; with Clang, so does any edit that changes the length of the file,
   and with MSVC even a comment edited in place

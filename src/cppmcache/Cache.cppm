@@ -1653,7 +1653,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         context.platform.emplace_back("cppmcache.bmi-sources", "1");
     }
     // The working directory stays out of a relocatable key unless the outputs record it.
-    if (context.baseDirectory.empty() || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
+    // A Clang BMI records the absolute paths of its sources, which its importers and the second
+    // phase of a two-phase compilation read: one made in another checkout would lead them there.
+    const bool clangBmi = context.kind == CompilerKind::clang && (!invocation.moduleOutput.empty() || invocation.precompile);
+    if (context.baseDirectory.empty() || clangBmi || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
     }
     if (!context.baseDirectory.empty()) {
