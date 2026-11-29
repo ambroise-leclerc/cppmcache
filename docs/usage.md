@@ -77,7 +77,12 @@ export CPPMCACHE_BASEDIR=$PWD        # the directory that holds both the sources
   written relative to the working directory when it lies under the base, as other paths are, so
   `-ffile-prefix-map=$PWD=.` gives the same key in every checkout. The compiler still receives the
   map as written. This applies to `-fdebug-prefix-map=`, `-ffile-prefix-map=`,
-  `-fmacro-prefix-map=`, `-fprofile-prefix-map=` and `-fcoverage-prefix-map=`.
+  `-fmacro-prefix-map=`, `-fprofile-prefix-map=` and `-fcoverage-prefix-map=`, given once each
+  with a single `=`: GCC and Clang read other forms differently, and they are left as written.
+- The compiler compares the text of a map's directory, so a map of `/src/a` also rewrites
+  `/src/ab/x.h`. A compilation that reads such a file is not stored. A path that only a `#line`
+  directive names is not checked: a source that names the absolute path of another checkout in
+  one would be served the object of that checkout.
 - The build tree may lie outside the base directory, provided it keeps the same position relative
   to it in every checkout: the paths under the base are written relative to the working directory.
 - Two machines also need the same compiler identity. The default one includes the date of the
