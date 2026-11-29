@@ -194,6 +194,19 @@ it, since clang-cl writes the debug information in the object, as `/Z7` does. cl
 (`/interface`, `/ifcOutput`, `/reference`), `/sourceDependencies`, and Clang's own options handed
 over with `/clang:` or `-Xclang` are passed through.
 
+## Header units
+
+GCC's header units are cached: `-fmodule-header` compiles a header into a BMI that the module map
+names by the header's path (`./units/hu.h units/hu.gcm`), and `import "hu.h";` reads it.
+
+- A header unit is found by looking its header up in the search path, then its BMI by the header's
+  path; the dependency file names only the BMI. The header is therefore a dependency of the units
+  that import it, so that a header that comes to shadow it is seen, as for an include.
+- In the input tree of an action, a header unit is named by the digest of its path, which would
+  otherwise read as directories.
+- Clang's header units, given with `-fmodule-file=<path>` and no module name, and MSVC's
+  (`/headerUnit`, `/exportHeader`) are passed through.
+
 ## Precompiled headers
 
 GCC and Clang precompiled headers are cached, as CMake's `target_precompile_headers()` writes
@@ -393,7 +406,7 @@ cmake --install build --prefix ~/.local
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
 - Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
-  options but `-fprofile-arcs`), header units, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
+  options but `-fprofile-arcs`), header units with Clang and MSVC, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with

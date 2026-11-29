@@ -454,6 +454,31 @@ if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
     endif()
 endif()
 
+# GCC's header units: a header compiled into a BMI, imported with `import "hu.h";`.
+# RELEASED_BINARY: the test runs against the latest release, which predates this step.
+if(FAMILY STREQUAL "gcc" AND NOT RELEASED_BINARY)
+    message(STATUS "19. a header unit and its importer are cached, and follow the header")
+    file(MAKE_DIRECTORY "${WORK_DIR}/units")
+    file(WRITE "${WORK_DIR}/units/map" "./units/hu.h units/hu.gcm\n")
+    file(WRITE "${WORK_DIR}/units/use.cpp" "import \"hu.h\";\nint use_unit() { return HU * unit(); }\n")
+    foreach(step "2|miss" "2|hit" "3|miss")
+        string(REPLACE "|" ";" step "${step}")
+        list(POP_FRONT step value expected)
+        file(WRITE "${WORK_DIR}/units/hu.h" "#pragma once\n#define HU ${value}\ninline int unit() { return ${value}; }\n")
+        foreach(command "-fmodule-header;-c;./units/hu.h" "-Iunits;-c;units/use.cpp;-o;units/use.o")
+            read_counter(${expected} before)
+            execute_process(
+                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${BASE_FLAGS} -fmodule-mapper=units/map ${command}
+                WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+            read_counter(${expected} after)
+            math(EXPR counted "${after} - ${before}")
+            if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+                message(FATAL_ERROR "header unit, ${command}, HU ${value}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+            endif()
+        endforeach()
+    endforeach()
+endif()
+
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(NOT RELEASED_BINARY)
     message(STATUS "10. a passed-through compilation is counted with its reason, and logged with the time")

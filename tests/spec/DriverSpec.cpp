@@ -496,4 +496,27 @@ const speclab::Register precompiledHeaders{
             .Execute();
     }};
 
+// GCC's header units: -fmodule-header compiles a header into a BMI, named in the module map by the
+// header's path, which is not a module name.
+const speclab::Register headerUnits{
+    "Driver: GCC's header units",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-013")
+            .Then("a header is compiled into a header unit, and header unit names are told apart",
+                  [] {
+                      const auto unit = parseCommand(CompilerKind::gcc, {"-std=c++23", "-fmodules", "-fmodule-mapper=map", "-fmodule-header", "-c", "foo.h"});
+                      Checks     checks;
+                      checks.expect(!unit.passthrough && unit.headerUnit && unit.moduleOnly && unit.source == "foo.h", "-fmodule-header");
+                      checks.expect(parseCommand(CompilerKind::gcc, {"-c", "foo.h"}).passthrough.has_value(),
+                                    "a header compiled otherwise, into a precompiled header");
+                      checks.expect(parseCommand(CompilerKind::clang, {"-fmodule-header", "-c", "foo.h"}).passthrough.has_value(), "Clang's header units");
+                      checks.expect(isHeaderUnitName("./foo.h") && isHeaderUnitName("/usr/include/c++/16/vector") && isHeaderUnitName("C:/inc/a.h"),
+                                    "header unit names");
+                      checks.expect(!isHeaderUnitName("api") && !isHeaderUnitName("mdux.core") && !isHeaderUnitName("api:part"), "module names");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace
