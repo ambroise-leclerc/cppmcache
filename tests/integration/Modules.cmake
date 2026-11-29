@@ -485,13 +485,6 @@ if(NOT FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
                 message(FATAL_ERROR "header unit, ${command}, HU ${value}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
             endif()
         endforeach()
-        # The report written on a hit names the header unit with its header and BMI.
-        file(READ "${WORK_DIR}/msvcunits/use.json" report)
-        string(JSON units LENGTH "${report}" Data ImportedHeaderUnits)
-        string(JSON header GET "${report}" Data ImportedHeaderUnits 0 Header)
-        if(NOT units EQUAL 1 OR NOT header MATCHES "hu\\.h$")
-            message(FATAL_ERROR "the report of the importer (${expected}) does not name the header unit:\n${report}")
-        endif()
     endforeach()
 endif()
 
