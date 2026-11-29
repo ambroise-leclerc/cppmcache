@@ -1421,7 +1421,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             const fs::path  resolved = fs::canonical(*compiler, error);
             context.kind             = error ? CompilerKind::unknown : detectCompiler(resolved);
         }
-        if (context.kind == CompilerKind::unknown && nativeExecutable(*compiler)) {
+        if (context.kind == CompilerKind::unknown && conventionalName(*compiler) && nativeExecutable(*compiler)) {
             versionText  = compilerVersionText(store, *compiler);
             context.kind = compilerFromVersion(*versionText);
         }

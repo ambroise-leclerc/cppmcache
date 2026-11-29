@@ -366,6 +366,10 @@ cmake --install build --prefix ~/.local
   file system whose server clock runs behind the client's by more than that, a file rewritten
   with the same size within the delay could keep a stale digest. Keep the clocks synchronised, as
   NTP does; ccache's direct mode makes the same assumption.
+- A compiler named `c++` or `cc` that no link leads to a known name is recognised by what it
+  prints for `--version`, which is part of the key. A program of that name that only wraps a
+  compiler and adds options of its own, chosen by its environment, would not be seen: the key
+  would not follow those options. A script is always passed through.
 - No eviction: the size of the local cache is not bounded.
 - The remote cache has no TLS, no authentication and no compression, and it speaks HTTP, not the
   gRPC interface of the Remote Execution API. Uploads are synchronous: a miss waits for them.

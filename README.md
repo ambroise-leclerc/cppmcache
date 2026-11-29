@@ -93,8 +93,8 @@ image (19.52 at the time of writing). Clang 22 has been tested by hand. These ar
 CMake writes with the Ninja generator. Anything cppmcache does not
 understand is passed to the compiler unchanged, so it never breaks a build it cannot cache, and
 `cppmcache -s` says why. A compiler is recognised by its name (`g++`, `clang++-21`, `cl`…), by the
-name a symbolic link leads to, or else, for a program of the machine such as a copy of a compiler
-under another name, by what it prints when asked for `--version`; that answer is part of the key. A
+name a symbolic link leads to, or else, for a program of the machine named `c++` or `cc` such as a
+copy of a compiler, by what it prints when asked for `--version`; that answer is part of the key. A
 compiler that is a script is passed through: its environment can change the compiler it runs or its
 options, which nothing in the key would show.
 

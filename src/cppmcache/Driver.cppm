@@ -64,6 +64,26 @@ CompilerKind compilerFromVersion(std::string_view text) {
     return CompilerKind::unknown;
 }
 
+// Whether a compiler goes by the conventional name of the system's compiler, `c++` or `cc`, which
+// says nothing of its family. Only such a compiler is asked for its version: another program may
+// not understand --version, and could do something else with it.
+bool conventionalName(const fs::path& compiler) {
+    std::string name = compiler.filename().string();
+    std::ranges::transform(name, name.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    if (name.ends_with(".exe")) {
+        name.resize(name.size() - 4);
+    }
+    // A version may follow, as in c++-14.
+    if (const auto dash = name.find('-'); dash != std::string::npos && dash > 0 && std::ranges::all_of(name.substr(dash + 1), [](char c) {
+                                              return (c >= '0' && c <= '9') || c == '.';
+                                          })) {
+        name.resize(dash);
+    }
+    return name == "c++" || name == "cc";
+}
+
 // Whether a file is a program of the machine (ELF, Mach-O or PE), not a script. A script that runs
 // a compiler can change its options or the compiler it runs with its environment, which neither its
 // file nor the compiler's version shows: it is passed through.
