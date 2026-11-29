@@ -93,9 +93,10 @@ image (19.52 at the time of writing). Clang 22 has been tested by hand. These ar
 CMake writes with the Ninja generator. Anything cppmcache does not
 understand is passed to the compiler unchanged, so it never breaks a build it cannot cache, and
 `cppmcache -s` says why. A compiler is recognised by its name (`g++`, `clang++-21`, `cl`…), by the
-name a symbolic link leads to, or else by what it prints when asked for `--version`: a `c++` that is
-a copy or a script is recognised too. Such a compiler is asked at every call, and its answer is part
-of the key, since a script can run another compiler without changing.
+name a symbolic link leads to, or else, for a program of the machine such as a copy of a compiler
+under another name, by what it prints when asked for `--version`; that answer is part of the key. A
+compiler that is a script is passed through: its environment can change the compiler it runs or its
+options, which nothing in the key would show.
 
 **With MSVC, Debug builds are not cached unless they use `/Z7`.** CMake's default, `/Zi`, writes to a
 PDB shared by the compilations of a target. Configure with

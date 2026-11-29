@@ -64,6 +64,29 @@ CompilerKind compilerFromVersion(std::string_view text) {
     return CompilerKind::unknown;
 }
 
+// Whether a file is a program of the machine (ELF, Mach-O or PE), not a script. A script that runs
+// a compiler can change its options or the compiler it runs with its environment, which neither its
+// file nor the compiler's version shows: it is passed through.
+bool nativeExecutable(const fs::path& path) {
+    std::ifstream       input{path, std::ios::binary};
+    std::array<char, 4> magic{};
+    if (!input.read(magic.data(), magic.size())) {
+        return false;
+    }
+    const std::string_view                       head{magic.data(), magic.size()};
+    static const std::array<std::string_view, 7> known{"\x7f"
+                                                       "ELF",
+                                                       "\xfe\xed\xfa\xce",
+                                                       "\xfe\xed\xfa\xcf",
+                                                       "\xce\xfa\xed\xfe",
+                                                       "\xcf\xfa\xed\xfe",
+                                                       "\xca\xfe\xba\xbe",
+                                                       "MZ"};
+    return std::ranges::any_of(known, [&](std::string_view prefix) {
+        return head.starts_with(prefix);
+    });
+}
+
 // Result of parsing a compilation command.
 struct Invocation {
     std::vector<std::string>           keyArguments;  // arguments that go into the key, output paths removed

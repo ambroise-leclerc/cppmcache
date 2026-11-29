@@ -1339,10 +1339,9 @@ int compileAndStore(Context& context) {
 
 export namespace cppmcache {
 
-// What a compiler whose name says nothing prints when asked for its version, standard output and
-// error together. It is asked at every call: such a compiler is often a script that runs another
-// one, which can change without the script changing, so neither its family nor its identity can be
-// told from the script's file.
+// What a compiler whose name says nothing, a copy of one under another name, prints when asked
+// for its version, standard output and error together. It is asked at every call, so that the key
+// follows the compiler even where its file says nothing of it.
 std::string compilerVersionText(Store& store, const fs::path& compiler) {
     const fs::path capturedOutput = store.temporaryFile(".out");
     const fs::path capturedError  = store.temporaryFile(".err");
@@ -1422,7 +1421,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             const fs::path  resolved = fs::canonical(*compiler, error);
             context.kind             = error ? CompilerKind::unknown : detectCompiler(resolved);
         }
-        if (context.kind == CompilerKind::unknown) {
+        if (context.kind == CompilerKind::unknown && nativeExecutable(*compiler)) {
             versionText  = compilerVersionText(store, *compiler);
             context.kind = compilerFromVersion(*versionText);
         }

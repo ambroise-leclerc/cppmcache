@@ -392,6 +392,16 @@ const speclab::Register versionProbe{
                                     "MSVC");
                       checks.expect(compilerFromVersion("ccache version 4.10\n") == CompilerKind::unknown, "another launcher");
                       checks.expect(compilerFromVersion("") == CompilerKind::unknown, "nothing printed");
+                      const auto directory = std::filesystem::temp_directory_path() / std::format("cppmcache-spec-{}", std::random_device{}());
+                      std::filesystem::create_directories(directory);
+                      std::ofstream{directory / "script", std::ios::binary} << "#!/bin/sh\nexec g++ \"$@\"\n";
+                      std::ofstream{directory / "elf", std::ios::binary} << "\x7f"
+                                                                            "ELF\x02\x01";
+                      std::ofstream{directory / "pe", std::ios::binary} << "MZ\x90\x01";
+                      checks.expect(!nativeExecutable(directory / "script"), "a script is not run to be recognised");
+                      checks.expect(nativeExecutable(directory / "elf") && nativeExecutable(directory / "pe"), "ELF and PE programs are");
+                      checks.expect(!nativeExecutable(directory / "absent"), "nor is a missing file");
+                      std::filesystem::remove_all(directory);
                       checks.raise();
                   })
             .Execute();

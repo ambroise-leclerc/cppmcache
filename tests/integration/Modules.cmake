@@ -322,24 +322,24 @@ if(FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
     endforeach()
 endif()
 
-# A compiler named `c++` that is not a link to a recognised name, here a script, is recognised by
-# its version output. RELEASED_BINARY: the test runs against the latest release, which predates this.
+# A compiler that is a script is passed through: its environment can change the compiler it runs or
+# its options, which nothing in the key would show. RELEASED_BINARY: the test runs against the
+# latest release, which predates this step.
 if(NOT FAMILY STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32 AND NOT RELEASED_BINARY)
-    message(STATUS "15. a compiler named c++ that is a script is recognised and cached")
+    message(STATUS "15. a compiler that is a script is passed through")
     file(MAKE_DIRECTORY "${WORK_DIR}/wrapper")
     file(WRITE "${WORK_DIR}/wrapper/c++" "#!/bin/sh\nexec \"${COMPILER}\" \"$@\"\n")
     file(CHMOD "${WORK_DIR}/wrapper/c++" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-    foreach(expected miss hit)
-        read_counter(${expected} before)
-        execute_process(
-            COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${WORK_DIR}/wrapper/c++" -DWRAPPED -c extra.cpp -o wrapper/extra.o
-            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
-        read_counter(${expected} after)
-        math(EXPR counted "${after} - ${before}")
-        if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
-            message(FATAL_ERROR "c++ script: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
-        endif()
-    endforeach()
+    read_counter(passthrough before)
+    execute_process(
+        COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${WORK_DIR}/wrapper/c++" -DWRAPPED -c extra.cpp -o wrapper/extra.o
+        WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    read_counter(passthrough after)
+    read_counter("passthrough:unsupported compiler" scripts)
+    math(EXPR counted "${after} - ${before}")
+    if(NOT status EQUAL 0 OR NOT counted EQUAL 1 OR NOT scripts EQUAL 1)
+        message(FATAL_ERROR "a script compiler: passed through once expected (code ${status}, ${before} -> ${after}):\n${output}")
+    endif()
 endif()
 
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
@@ -352,19 +352,21 @@ if(NOT RELEASED_BINARY)
         set(preprocess -E)
     endif()
     file(REMOVE "${WORK_DIR}/cppmcache.log")
+    read_counter(passthrough passed_before)
     execute_process(
         COMMAND ${ENVIRONMENT} "CPPMCACHE_LOG=${WORK_DIR}/cppmcache.log" "${CPPMCACHE}" "${COMPILER}" ${preprocess} plain.cpp
         WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_QUIET ERROR_VARIABLE output)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "preprocessing through cppmcache failed (code ${status}):\n${output}")
     endif()
-    read_counter(passthrough passed)
+    read_counter(passthrough passed_after)
+    math(EXPR passed "${passed_after} - ${passed_before}")
     read_counter("passthrough:unsupported option ${preprocess}" passed_preprocessing)
     if(NOT passed EQUAL 1 OR NOT passed_preprocessing EQUAL 1)
         message(FATAL_ERROR "passthrough counted ${passed} times, for preprocessing ${passed_preprocessing} times")
     endif()
     execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" -s OUTPUT_VARIABLE summary RESULT_VARIABLE status)
-    if(NOT status EQUAL 0 OR NOT summary MATCHES "Passed through, by reason:\n  unsupported option ${preprocess} +1\n")
+    if(NOT status EQUAL 0 OR NOT summary MATCHES "Passed through, by reason:\n(  [^\n]*\n)*  unsupported option ${preprocess} +1\n")
         message(FATAL_ERROR "the reason is missing from the statistics:\n${summary}")
     endif()
     if(FAMILY STREQUAL "msvc")
