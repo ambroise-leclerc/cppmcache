@@ -809,8 +809,13 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
         const fs::path candidate{path};
         return comparablePath(candidate.is_absolute() ? candidate : cwd / candidate);
     };
-    // Path of `file` relative to `directory`, if it lies under it.
+    // Path of `file` relative to `directory`, if it lies under it. Both are normal, so the text of
+    // the directory must begin the file's: that cheap test rules out most pairs, of which there are
+    // thousands with a large project.
     const auto under = [](const fs::path& file, const fs::path& directory) -> std::optional<fs::path> {
+        if (!file.native().starts_with(directory.native())) {
+            return std::nullopt;
+        }
         const fs::path relative = file.lexically_relative(directory);
         if (relative.empty() || relative == "." || *relative.begin() == "..") {
             return std::nullopt;
@@ -865,13 +870,15 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
                 continue;
             }
             foundUnderSearchPath = true;
+            // `name` lies strictly under a directory, so it holds no `.` or `..`: joined to a normal
+            // directory, it gives a normal path.
             for (std::size_t i = 0; i < k; ++i) {
-                if (const fs::path candidate = (ordered[i] / *name).lexically_normal(); candidate != file) {
+                if (const fs::path candidate = ordered[i] / *name; candidate != file) {
                     candidates.insert(candidate.generic_string());
                 }
             }
             for (const auto& directory : includerDirectories) {
-                if (const fs::path candidate = (directory / *name).lexically_normal(); candidate != file) {
+                if (const fs::path candidate = directory / *name; candidate != file) {
                     candidates.insert(candidate.generic_string());
                 }
             }
@@ -884,8 +891,9 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
                 if (name.empty() || name.is_absolute()) {
                     continue;
                 }
+                const bool climbs = *name.begin() == ".." || name == ".";
                 for (const auto& directory : projectDirectories) {
-                    if (const fs::path candidate = (directory / name).lexically_normal(); candidate != file) {
+                    if (const fs::path candidate = climbs ? (directory / name).lexically_normal() : directory / name; candidate != file) {
                         candidates.insert(candidate.generic_string());
                     }
                 }

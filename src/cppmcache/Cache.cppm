@@ -1000,10 +1000,16 @@ int compileAndStore(Context& context) {
     for (const auto& dependency : entry.dependencies) {
         bases.insert(comparablePath(absoluteNormal(context.cwd, dependency.path).parent_path()));
     }
-    std::vector<fs::path> checkedDirectories;
+    // The suffixes a tested name gives a place, computed once: there can be thousands of places.
+    std::vector<std::string> testedSuffixes;
+    for (const auto& name : tested) {
+        testedSuffixes.push_back("/" + fs::path{name}.generic_string());
+    }
+    std::unordered_set<std::string> checkedDirectories;
     for (const auto& place : watched) {
-        const bool exists = fs::exists(place, error);
-        if (exists && fs::last_write_time(place, error) >= started && !error) {
+        // One call tells both whether the place exists and when it last changed.
+        const auto modified = fs::last_write_time(place, error);
+        if (!error && modified >= started) {
             return uncacheable(std::format("changed during the compilation: {}", place.generic_string()));
         }
         // For a tested header, the nearest directory that still exists on the way to the place, and
@@ -1016,9 +1022,8 @@ int compileAndStore(Context& context) {
         fs::path   directory   = entryOnPath.parent_path();
         bool       climbed     = false;
         const auto generic     = entryOnPath.generic_string();
-        const bool probe       = std::ranges::any_of(tested, [&](const std::string& name) {
-            const std::string suffix = fs::path{name}.generic_string();
-            return generic.ends_with(suffix) && generic.size() > suffix.size() && generic[generic.size() - suffix.size() - 1] == '/';
+        const bool probe       = std::ranges::any_of(testedSuffixes, [&](const std::string& suffix) {
+            return generic.ends_with(suffix);
         });
         while (probe && !fs::is_directory(directory, error) && directory.has_relative_path() && !bases.contains(directory)) {
             entryOnPath = directory;
@@ -1034,10 +1039,9 @@ int compileAndStore(Context& context) {
             }
             continue;
         }
-        if (std::ranges::contains(checkedDirectories, directory)) {
+        if (!checkedDirectories.insert(directory.generic_string()).second) {
             continue;
         }
-        checkedDirectories.push_back(directory);
         if (fs::last_write_time(directory, error) >= started && !error) {
             return uncacheable(std::format("changed during the compilation: {}", directory.generic_string()));
         }
