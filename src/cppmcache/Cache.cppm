@@ -657,7 +657,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
 // Whether a manifest entry describes the current state of the files.
 bool entryMatches(Context& context, const ManifestEntry& entry) {
     if (!context.mappedDirectories.empty()) {
-        std::vector<std::string> paths;
+        std::vector<std::string> paths{context.invocation.source};
         for (const auto& dependency : entry.dependencies) {
             paths.push_back(dependency.path);
         }
