@@ -177,7 +177,7 @@ const speclab::Register uncacheableCommands{
                       checks.expect(bypassed(CompilerKind::gcc, {"-E", "a.cpp"}), "preprocessing only");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "@absent.rsp"}), "unreadable response file");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "-fmodule-mapper=|server"}), "mapper that is not a file");
-                      checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cppm", "--precompile", "-o", "a.pcm"}), "two-phase compilation");
+                      checks.expect(bypassed(CompilerKind::gcc, {"a.cppm", "--precompile", "-o", "a.pcm"}), "--precompile is Clang's");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodules"}), "Clang implicit modules");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodule-file=a.pcm"}), "-fmodule-file without a name");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fprebuilt-module-path=."}), "implicit BMI lookup");
@@ -434,5 +434,26 @@ const speclab::Register bmiInputs{"Driver: the sources of a Clang BMI, and debug
                                                 })
                                           .Execute();
                                   }};
+
+// Clang's two-phase compilation: --precompile writes the BMI as its output, then the BMI is
+// compiled to an object.
+const speclab::Register twoPhase{
+    "Driver: Clang's two-phase compilation",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-011")
+            .Then("both phases are recognised, with their default outputs",
+                  [] {
+                      const auto first  = parseCommand(CompilerKind::clang, {"--precompile", "-std=c++23", "src/a.cppm"});
+                      const auto second = parseCommand(CompilerKind::clang, {"-c", "a.pcm", "-fmodule-file=b=b.pcm"});
+                      Checks     checks;
+                      checks.expect(!first.passthrough && first.precompile && first.object == "a.pcm", "first phase, BMI named after the source");
+                      checks.expect(!second.passthrough && second.sourceIsBmi && second.source == "a.pcm" && second.object == "a.o",
+                                    "second phase, the BMI as the source");
+                      checks.expect(parseCommand(CompilerKind::gcc, {"-c", "a.pcm"}).passthrough.has_value(), "a .pcm source is Clang's");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
 
 }  // namespace
