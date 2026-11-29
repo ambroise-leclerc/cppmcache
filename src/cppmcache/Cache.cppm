@@ -414,7 +414,9 @@ struct Context {
         }
         if (kind == CompilerKind::msvc) {
             const auto native = [&](const std::string& path) {
-                return absoluteNormal(cwd, path).make_preferred().string();
+                // The report is UTF-8, whatever the code page of the process.
+                const std::u8string text = absoluteNormal(cwd, path).make_preferred().u8string();
+                return std::string{text.begin(), text.end()};
             };
             std::vector<std::string> includes;
             for (const auto& dependency : entry.dependencies) {
