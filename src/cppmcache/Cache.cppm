@@ -901,16 +901,23 @@ int compileAndStore(Context& context) {
         }
     }
 
-    // A `.dwo` or `.gcno` file is not written by every such command: GCC writes no `.dwo` without
-    // -g. The previous one is removed, so that one present afterwards is this compilation's, which
-    // no comparison of dates can tell on a file system with coarse times.
+    // A `.dwo` or `.gcno` file is not written by every such command: Clang writes no `.dwo` without
+    // -g. The previous one is set aside while the compiler runs, so that one present afterwards is
+    // this compilation's, which no comparison of dates can tell on a file system with coarse times.
+    // It is put back if the compiler wrote none, as it would have stayed without the cache.
+    std::vector<std::pair<fs::path, fs::path>> setAside;
     for (const auto& [wanted, logical] : {
              std::pair{   invocation.splitDwarf,  "dwo"},
              std::pair{invocation.coverageNotes, "gcno"}
     }) {
-        if (wanted) {
-            std::error_code ignored;
-            fs::remove(*context.outputPath(logical), ignored);
+        std::error_code error;
+        if (const fs::path path = *context.outputPath(logical); wanted && fs::exists(path, error)) {
+            fs::path aside = path;
+            aside         += ".cppmcache-previous";
+            fs::rename(path, aside, error);
+            if (!error) {
+                setAside.emplace_back(path, aside);
+            }
         }
     }
 
@@ -918,6 +925,24 @@ int compileAndStore(Context& context) {
     context.phase("prepare");
     const int exitCode = executeCaptured(commandLine, capturedOutput, capturedError);
     context.phase("compile");
+    std::set<std::string> sidecarsWritten;
+    for (const auto& [wanted, logical] : {
+             std::pair{   invocation.splitDwarf,  "dwo"},
+             std::pair{invocation.coverageNotes, "gcno"}
+    }) {
+        std::error_code error;
+        if (wanted && fs::exists(*context.outputPath(logical), error)) {
+            sidecarsWritten.insert(logical);
+        }
+    }
+    for (const auto& [path, aside] : setAside) {
+        std::error_code error;
+        if (fs::exists(path, error)) {
+            fs::remove(aside, error);
+        } else {
+            fs::rename(aside, path, error);
+        }
+    }
     const std::string standardOutput = readFile(capturedOutput).value_or("");
     const std::string standardError  = readFile(capturedError).value_or("");
     const auto        depText        = readFile(depfile);
@@ -1165,14 +1190,9 @@ int compileAndStore(Context& context) {
         return uncacheable("produced BMI not found");
     }
     // A `.dwo` or `.gcno` file that the compilation did not write is left out, and not restored.
-    for (const auto& [wanted, logical] : {
-             std::pair{   invocation.splitDwarf,  "dwo"},
-             std::pair{invocation.coverageNotes, "gcno"}
-    }) {
-        const auto      path = context.outputPath(logical);
-        std::error_code ignored;
-        if (wanted && fs::exists(*path, ignored) && !addOutput(logical)) {
-            return uncacheable(std::format("produced .{} file not readable", logical), path->generic_string());
+    for (const auto& logical : sidecarsWritten) {
+        if (!addOutput(logical)) {
+            return uncacheable(std::format("produced .{} file not readable", logical), context.outputPath(logical)->generic_string());
         }
     }
 
