@@ -724,7 +724,9 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
             } else if (option.starts_with("D") && option.size() > 1) {
                 invocation.macroDefinitions.emplace_back(option.substr(1));
             }
-            invocation.keyArguments.push_back(std::format("/{}", option));
+            // clang-cl reads `-g` as Clang's option and `/g` as a file: its options keep the spelling
+            // they were given, which the probe of the search path passes on.
+            invocation.keyArguments.push_back(clangCl ? argument : std::format("/{}", option));
         }
     }
 
@@ -1377,7 +1379,7 @@ std::vector<std::string> parseModuleFileInputs(std::string_view text) {
 bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& keyArguments, const fs::path& cwd = {}) {
     if (msvcSyntax(kind)) {
         return std::ranges::any_of(keyArguments, [](const std::string& argument) {
-            return argument == "/Z7" || argument == "/Zi" || argument == "/FC";
+            return argument == "/Z7" || argument == "-Z7" || argument == "/Zi" || argument == "/FC" || argument == "-FC";
         });
     }
     bool        debugInformation = false;
