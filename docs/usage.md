@@ -164,6 +164,19 @@ cmake -S . -B build -G Ninja -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
 Without that policy, the option is part of `CMAKE_CXX_FLAGS_DEBUG` and
 `CMAKE_CXX_FLAGS_RELWITHDEBINFO`: replace `/Zi` with `/Z7` there.
 
+## Date and time macros
+
+A unit that uses `__DATE__`, `__TIME__` or `__TIMESTAMP__` produces a different object at every
+compilation, so it is compiled and not stored. The source, the headers it reads and the macros
+defined on the command line are searched for them as the preprocessor reads them: a name inside a
+comment, a string literal or a longer identifier does not count. Such units are counted under
+`date or time macro in the source`, `in a header` or `in a macro definition`.
+
+A macro built by token pasting is found when the paste is written in a macro body
+(`#define D(x) __DA ## x`), or when two pieces of the name are handed to one
+(`CAT(__DA, TE__)`). A name spelt from three pieces or more, each handed to a paste as an
+argument, is not found.
+
 ## Reading the statistics
 
 Every compilation has one outcome, and the same word names it in the statistics and in the log:
@@ -275,7 +288,7 @@ cmake --install build --prefix ~/.local
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
 - Not cached: coverage and profiling builds, `-gsplit-dwarf`, header units, `-MMD`, Clang's
-  two-phase `--precompile`, units that use `__DATE__` or `__TIME__`, units that read a
+  two-phase `--precompile`, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with

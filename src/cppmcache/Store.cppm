@@ -123,7 +123,9 @@ std::optional<std::string> readFile(const fs::path& path) {
 // the compilation date. Two BMIs with the same digest are interchangeable for an importer.
 struct FileInfo {
     Digest digest;
-    bool   timeMacros = false;  // the content mentions one of the preprocessor's date and time macros
+    // The content uses one of the preprocessor's date and time macros, outside comments and literals,
+    // or writes a part of one where token pasting could complete it.
+    bool timeMacros = false;
     // The header names the content tests with `__has_include` or `__has_include_next`, spelt as
     // written between the quotes or angle brackets. A header that is absent leaves no trace among
     // the files a compilation read, so these names are what tells the cache where one could appear.
@@ -148,13 +150,35 @@ struct HeaderProbes {
     bool                     computed = false;
     bool                     joins    = false;
     std::vector<std::string> pieces;
+    bool                     timeMacros = false;  // see FileInfo::timeMacros
 };
+
+// The macros whose value changes from one compilation to the next: an output that uses one is never
+// the same twice, and is not stored.
+constexpr std::array<std::string_view, 3> timeMacroNames{"__DATE__", "__TIME__", "__TIMESTAMP__"};
 
 // The header names of `__has_include` and `__has_include_next` tests in `content`, found on the
 // preprocessing tokens rather than on the text: lines are spliced, comments are spaces, literals and
 // header names are single tokens. A mention that only asks whether the operator exists (`#ifdef`,
 // `#ifndef`, `defined`) or defines a fallback for it tests nothing. Any other use that is not a call
 // with a literal header name, such as a macro operand or an alias, is reported as computed.
+//
+// The same tokens tell whether the content uses a date or time macro: as an identifier, not inside
+// a comment, a string literal or a longer identifier.
+// Whether an identifier is a date or time macro, or a part of one that a paste could complete: at
+// least four characters long, beginning or ending with the double underscore. Any two pieces that
+// spell such a macro include one of those. Shorter parts, such as `__T` (a macro of Windows'
+// <tchar.h>) or `D`, are too common to count; a macro spelt from three or more pieces of a
+// macro's arguments is therefore missed, as it was by the textual search this replaces.
+bool timeMacroPiece(std::string_view identifier) {
+    if (identifier.size() < 4 || !(identifier.starts_with("__") || identifier.ends_with("__"))) {
+        return false;
+    }
+    return std::ranges::any_of(timeMacroNames, [&](std::string_view name) {
+        return name.contains(identifier);
+    });
+}
+
 HeaderProbes scanHeaderProbes(std::string_view raw) {
     // Split in two so that scanning this file finds nothing.
     constexpr std::string_view operatorName = "__has_"
@@ -164,7 +188,9 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
 
     // Line splicing comes before tokenisation: a backslash ending a line can fall inside the
     // operator's name or its operand. GCC and Clang also splice when spaces follow the backslash.
-    std::string content;
+    // Where a splice was removed is kept: inside a raw string literal the compiler undoes it.
+    std::string              content;
+    std::vector<std::size_t> splices;
     content.reserve(raw.size());
     for (std::size_t i = 0; i < raw.size(); ++i) {
         if (raw[i] == '\\') {
@@ -176,6 +202,7 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
                 ++next;
             }
             if (next < raw.size() && raw[next] == '\n') {
+                splices.push_back(content.size());
                 i = next;
                 continue;
             }
@@ -270,6 +297,13 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
                     break;
                 }
                 const std::size_t last = close + (open - end - 1) + 2;
+                // A splice inside a raw string is not one: where the literal ends, and what follows
+                // it, are then unknown. Such a file is taken to test anything and use the macros.
+                if (const auto splice = std::ranges::upper_bound(splices, i); splice != splices.end() && *splice < last) {
+                    probes.computed   = true;
+                    probes.timeMacros = true;
+                    break;
+                }
                 push(Kind::literal, i, last);
                 i = last;
             } else if (end < content.size() && prefix && (content[end] == '"' || content[end] == '\'')) {
@@ -357,6 +391,9 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
         const std::string_view name      = directive && line.size() > 1 && line[1].kind == Kind::identifier ? line[1].text : std::string_view{};
 
         for (std::size_t k = 0; k < line.size(); ++k) {
+            if (line[k].kind == Kind::identifier && timeMacroPiece(line[k].text)) {
+                probes.timeMacros = true;
+            }
             if (line[k].kind != Kind::identifier || (line[k].text != operatorName && line[k].text != nextName)) {
                 continue;
             }
@@ -446,6 +483,9 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
             for (const auto& operand : operands) {
                 spelt += *operand;
             }
+            if (std::ranges::contains(timeMacroNames, spelt)) {
+                probes.timeMacros = true;
+            }
             if (spelt == operatorName || spelt == nextName) {
                 probes.computed = true;
             } else {
@@ -465,18 +505,13 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
     } else {
         info.digest = raw ? *raw : digestOf(content);
     }
-    // The names are split in two so that this file does not itself trigger the detection.
-    info.timeMacros = content.contains("__DA"
-                                       "TE__")
-                      || content.contains("__TI"
-                                          "ME__")
-                      || content.contains("__TIME"
-                                          "STAMP__");
     info.binary = content.contains('\0');
     if (info.binary) {
         // A BMI, or data for `#embed`, is not preprocessed, and tokenising megabytes of it would cost
         // more than the compilation it saves. A textual file with a stray NUL byte would be, and a
-        // line splice or a paste can hide the operator in it: what it tests is unknown.
+        // line splice or a paste can hide the operator in it: what it tests is unknown. Whether it
+        // uses a date macro does not matter: a BMI holds what its interface expanded them to, and a
+        // compilation that reads any other binary file is not stored.
         info.computedProbe = true;
         return info;
     }
@@ -486,6 +521,7 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
     info.quotedProbes  = std::move(probes.quoted);
     info.pasteJoin     = probes.joins;
     info.pastePieces   = std::move(probes.pieces);
+    info.timeMacros    = probes.timeMacros;
     return info;
 }
 
@@ -610,7 +646,7 @@ public:
         const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count();
         stamp.settled          = fs::file_time_type::clock::now() - modified > settleDelay(nanoseconds);
         const std::string key =
-            KeyHasher{}.field("9").field(stamp.absolute.generic_string()).field(std::to_string(stamp.size)).field(std::to_string(nanoseconds)).finishHex();
+            KeyHasher{}.field("10").field(stamp.absolute.generic_string()).field(std::to_string(stamp.size)).field(std::to_string(nanoseconds)).finishHex();
         stamp.memo = shard("stat", key);
         return stamp;
     }
