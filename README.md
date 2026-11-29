@@ -76,7 +76,8 @@ CPMAddPackage("gh:ambroise-leclerc/cppmcache#<commit>")
 cppmcache_enable(my_library my_executable)
 ```
 
-`cppmcache -s` shows the statistics, `-z` zeroes them and `-C` clears the cache.
+`cppmcache -s` shows the statistics, with the reasons why compilations were not cached, the most
+frequent first; `-z` zeroes them and `-C` clears the cache ([statistics](docs/usage.md#reading-the-statistics)).
 
 ## Supported compilers
 

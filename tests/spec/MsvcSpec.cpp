@@ -80,7 +80,7 @@ const speclab::Register msvcModuleCommand{"MSVC driver: module command written b
                                                                                                      "-c",
                                                                                                      "C:\\src\\a.cppm"});
                                                             Checks           checks;
-                                                            checks.expect(invocation.bypass.empty(), "cacheable command");
+                                                            checks.expect(!invocation.passthrough, "cacheable command");
                                                             checks.expect(invocation.source == "C:\\src\\a.cppm", "source");
                                                             checks.expect(invocation.object == "o\\a.obj", "object");
                                                             checks.expect(invocation.moduleOutput == "o\\a.ifc", "BMI produced");
@@ -129,7 +129,7 @@ const speclab::Register msvcUncacheable{"MSVC driver: commands passed through un
                                                 .Then("what is not a simple compilation is not cached",
                                                       [] {
                                                           const auto bypassed = [](Arguments arguments) {
-                                                              return !parseMsvc(arguments).bypass.empty();
+                                                              return parseMsvc(arguments).passthrough.has_value();
                                                           };
                                                           Checks checks;
                                                           checks.expect(bypassed({"a.cpp", "/Fea.exe"}), "linking");

@@ -195,6 +195,39 @@ int execute(const std::vector<std::string>& arguments) {
 #endif
 }
 
+// Runs the command with the standard streams of this process, waits for it and returns its exit
+// code. Unlike execute(), this process is still there afterwards: it can tell how long the command took.
+int executeAndWait(const std::vector<std::string>& arguments) {
+#ifdef _WIN32
+    return execute(arguments);
+#else
+    // fork() and execvp(), as execute() does, rather than posix_spawnp(): execvp runs an executable
+    // script without a `#!` line through the shell, and a compiler wrapper may be one.
+    auto        argv  = toArgv(arguments);
+    const pid_t child = ::fork();
+    if (child == 0) {
+        ::execvp(argv.front(), argv.data());
+        // This process has a single thread, so the child may still use the standard streams.
+        std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(errno));
+        ::_exit(127);
+    }
+    if (child < 0) {
+        std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(errno));
+        return 127;
+    }
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return 127;
+        }
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
+#endif
+}
+
 // Runs the command with its outputs redirected to two files; returns its exit code.
 int executeCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError) {
 #ifdef _WIN32

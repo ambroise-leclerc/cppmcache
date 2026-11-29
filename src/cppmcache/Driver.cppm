@@ -59,7 +59,7 @@ struct Invocation {
     std::map<std::string, std::string> moduleFiles;         // Clang, MSVC: -fmodule-file=name=path, /reference name=path
     std::vector<std::string>           includeDirectories;  // directories named by -I, -iquote, -isystem, -idirafter, /I…, in order
     std::vector<std::string>           macroDefinitions;    // values of -D and /D, as written: NAME, NAME=VALUE
-    std::string                        bypass;              // reason why the command is not cacheable, empty otherwise
+    std::optional<Reason>              passthrough;         // why the command is passed to the compiler uncached, if it is
     // With -fdeps-format=, GCC no longer writes the `name.c++-module` rules in the dependency file.
     bool makeModuleRules = true;
     // GCC, -fmodule-only: the command writes the BMI of the module it provides and no object file.
@@ -177,9 +177,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     bool                     explicitLanguage = false;
     std::vector<std::string> sources;
 
-    const auto bypass = [&](std::string reason) {
-        if (invocation.bypass.empty()) {
-            invocation.bypass = std::move(reason);
+    const auto bypass = [&](std::string category, std::string detail = {}) {
+        if (!invocation.passthrough) {
+            invocation.passthrough = Reason{std::move(category), std::move(detail)};
         }
     };
 
@@ -204,7 +204,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             continue;
         }
         if (enablesTrigraphs(argument)) {
-            bypass(std::format("trigraphs enabled by {}", argument));
+            bypass("trigraphs enabled", argument);
             continue;
         }
         // An option handed to the preprocessor unseen could define a macro or turn trigraphs on
@@ -226,20 +226,25 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             }
             continue;
         }
-        if (bypassExact.contains(argument)) {
-            bypass(std::format("unsupported option: {}", argument));
+        if (bypassExact.contains(argument) || (clang && clangBypassExact.contains(argument))) {
+            bypass(std::format("unsupported option {}", argument));
             continue;
         }
-        if (std::ranges::any_of(bypassPrefix, [&](std::string_view prefix) {
-                return argument.starts_with(prefix);
-            })) {
-            bypass(std::format("unsupported option: {}", argument));
+        // An option recognised by its prefix is counted under the prefix: its value is often a path.
+        const auto prefixed = [&](std::span<const std::string_view> prefixes) -> std::optional<std::string_view> {
+            for (const auto prefix : prefixes) {
+                if (argument.starts_with(prefix)) {
+                    return prefix;
+                }
+            }
+            return std::nullopt;
+        };
+        if (const auto found = prefixed(bypassPrefix)) {
+            bypass(std::format("unsupported option {}*", *found), argument);
             continue;
         }
-        if (clang && (clangBypassExact.contains(argument) || std::ranges::any_of(clangBypassPrefix, [&](std::string_view prefix) {
-                          return argument.starts_with(prefix);
-                      }))) {
-            bypass(std::format("unsupported option: {}", argument));
+        if (const auto found = prefixed(clangBypassPrefix); clang && found) {
+            bypass(std::format("unsupported option {}*", *found), argument);
             continue;
         }
         if (argument == "-c") {
@@ -311,12 +316,12 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             }
             invocation.keyArguments.push_back(argument);
         } else if (argument.front() == '@') {
-            bypass(std::format("unreadable response file: {}", argument));
+            bypass("unreadable response file", argument);
         } else if (explicitLanguage || sourceExtensions.contains(fs::path{argument}.extension().string())) {
             sources.push_back(argument);
             invocation.keyArguments.push_back(argument);
         } else {
-            bypass(std::format("unrecognised argument: {}", argument));
+            bypass("unrecognised argument", argument);
         }
     }
 
@@ -324,11 +329,11 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         bypass("not a compilation (-c missing)");
     }
     if (sources.size() != 1) {
-        bypass(std::format("{} source files", sources.size()));
+        bypass(sources.empty() ? "no source file" : "several source files", std::format("{} source files", sources.size()));
     } else {
         invocation.source = sources.front();
     }
-    if (invocation.bypass.empty()) {
+    if (!invocation.passthrough) {
         if (invocation.object.empty()) {
             invocation.object = fs::path{invocation.source}.filename().replace_extension(".o").string();
         }
@@ -342,7 +347,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             invocation.depTarget = invocation.object;
         }
         if (!invocation.moduleMap.empty() && (invocation.moduleMap.find_first_of("|<=?") != std::string::npos || invocation.moduleMap.empty())) {
-            bypass("-fmodule-mapper is not a file");
+            bypass("-fmodule-mapper is not a file", invocation.moduleMap);
         }
     }
     return invocation;
@@ -376,9 +381,9 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
     bool                     compileOnly = false;
     std::vector<std::string> sources;
 
-    const auto bypass = [&](std::string reason) {
-        if (invocation.bypass.empty()) {
-            invocation.bypass = std::move(reason);
+    const auto bypass = [&](std::string category, std::string detail = {}) {
+        if (!invocation.passthrough) {
+            invocation.passthrough = Reason{std::move(category), std::move(detail)};
         }
     };
 
@@ -388,11 +393,11 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
             continue;
         }
         if (argument.front() == '@') {
-            bypass(std::format("unreadable response file: {}", argument));
+            bypass("unreadable response file", argument);
             continue;
         }
         if (enablesTrigraphs(argument)) {
-            bypass(std::format("trigraphs enabled by {}", argument));
+            bypass("trigraphs enabled", argument);
             continue;
         }
         if (argument.front() != '/' && argument.front() != '-') {
@@ -417,10 +422,13 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
             return value.empty() ? next() : std::string{value};
         };
 
-        if (bypassExact.contains(option) || std::ranges::any_of(bypassPrefix, [&](std::string_view prefix) {
-                return option.starts_with(prefix);
-            })) {
-            bypass(std::format("unsupported option: {}", argument));
+        const auto prefix = std::ranges::find_if(bypassPrefix, [&](std::string_view candidate) {
+            return option.starts_with(candidate);
+        });
+        if (bypassExact.contains(option)) {
+            bypass(std::format("unsupported option /{}", option));
+        } else if (prefix != bypassPrefix.end()) {
+            bypass(std::format("unsupported option /{}*", *prefix), argument);
         } else if (option == "c") {
             compileOnly = true;
             invocation.keyArguments.emplace_back("/c");
@@ -477,11 +485,11 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
         bypass("not a compilation (/c missing)");
     }
     if (sources.size() != 1) {
-        bypass(std::format("{} source files", sources.size()));
+        bypass(sources.empty() ? "no source file" : "several source files", std::format("{} source files", sources.size()));
     } else {
         invocation.source = sources.front();
     }
-    if (invocation.bypass.empty()) {
+    if (!invocation.passthrough) {
         // Both separators are valid on Windows; the name is taken apart by hand so that the result
         // does not depend on the platform cppmcache itself runs on.
         const auto  separator   = invocation.source.find_last_of("/\\");

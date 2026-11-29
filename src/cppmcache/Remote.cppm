@@ -64,12 +64,9 @@ public:
         return true;
     }
 
-    // Number of requests that failed, and the message of the last failure.
-    int errors() const {
+    // The message of every request that failed, in order.
+    const std::vector<std::string>& errors() const {
         return errors_;
-    }
-    const std::string& lastError() const {
-        return lastError_;
     }
 
 private:
@@ -78,8 +75,7 @@ private:
     }
 
     void fail(std::string message) {
-        ++errors_;
-        lastError_ = std::move(message);
+        errors_.push_back(std::move(message));
     }
 
     void disconnect() {
@@ -163,12 +159,11 @@ private:
         return std::nullopt;
     }
 
-    HttpUrl                url_;
-    int                    timeout_;
-    transport::Connection* connection_  = nullptr;
-    bool                   unreachable_ = false;
-    int                    errors_      = 0;
-    std::string            lastError_;
+    HttpUrl                  url_;
+    int                      timeout_;
+    transport::Connection*   connection_  = nullptr;
+    bool                     unreachable_ = false;
+    std::vector<std::string> errors_;
 };
 
 }  // namespace cppmcache
