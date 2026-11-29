@@ -189,6 +189,29 @@ std::mt19937_64& randomEngine() {
     return engine;
 }
 
+// Directories supplied by the environment are project directories too. An empty component denotes
+// the working directory, as it does for GCC and Clang.
+std::vector<std::string> environmentIncludeDirectories() {
+    std::vector<std::string> directories;
+#ifdef _WIN32
+    constexpr char separator = ';';
+#else
+    constexpr char separator = ':';
+#endif
+    for (const char* name : {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"}) {
+        if (const auto value = environment(name)) {
+            if (value->empty()) {
+                directories.emplace_back(".");
+                continue;
+            }
+            for (const auto part : std::views::split(std::string_view{*value}, separator)) {
+                directories.emplace_back(part.empty() ? "." : std::string{part.begin(), part.end()});
+            }
+        }
+    }
+    return directories;
+}
+
 // Everything that is common to lookup and storage for a given call.
 struct Context {
     Store&                    store;
@@ -338,26 +361,19 @@ struct Context {
         return std::nullopt;
     }
 
-    // Whether a file lies in a system directory of the search path, which -MMD leaves out: one that
-    // the command does not name with -I or -iquote, nor CPATH. A directory both names is the
-    // project's, and so is a file under one of the project's directories or beside the source, so
-    // that no header of the project is ever left out.
+    // Whether a file lies in a system directory that -MMD leaves out. GCC decides by how a header
+    // was found, which the dependency file does not say: only the compiler's own directories count,
+    // those of the search path that neither the command nor the environment names. A header under a
+    // directory the command names, -isystem ones included, or beside the source, is always listed,
+    // which can only add a dependency.
     bool systemHeader(const std::string& path) const {
         if (!searchPath) {
             return false;
         }
-        std::vector<fs::path> user;
-        for (const auto& directory : invocation.userIncludeDirectories) {
-            user.push_back(comparablePath(absoluteNormal(cwd, directory)));
-        }
-#ifdef _WIN32
-        constexpr char separator = ';';
-#else
-        constexpr char separator = ':';
-#endif
-        if (const auto cpath = environment("CPATH")) {
-            for (const auto part : std::views::split(std::string_view{*cpath}, separator)) {
-                user.push_back(comparablePath(absoluteNormal(cwd, part.empty() ? std::string{"."} : std::string{part.begin(), part.end()})));
+        std::vector<fs::path> named{comparablePath(sourceAbsolute.parent_path())};
+        for (const auto& list : {invocation.includeDirectories, environmentIncludeDirectories()}) {
+            for (const auto& directory : list) {
+                named.push_back(comparablePath(absoluteNormal(cwd, directory)));
             }
         }
         const fs::path file   = comparablePath(absoluteNormal(cwd, path));
@@ -365,16 +381,13 @@ struct Context {
             const fs::path relative = file.lexically_relative(directory);
             return !relative.empty() && *relative.begin() != "..";
         };
-        // A file under one of the project's directories is the project's, even where that directory
-        // lies inside a system one, as `-isystem vendor -I vendor/project` makes it.
-        user.push_back(comparablePath(sourceAbsolute.parent_path()));
-        if (std::ranges::any_of(user, inside)) {
+        if (std::ranges::any_of(named, inside)) {
             return false;
         }
         for (const auto& list : {std::cref(searchPath->quote), std::cref(searchPath->angle)}) {
             for (const auto& directory : list.get()) {
                 const fs::path system = comparablePath(absoluteNormal(cwd, directory));
-                if (!std::ranges::contains(user, system) && inside(system)) {
+                if (!std::ranges::contains(named, system) && inside(system)) {
                     return true;
                 }
             }
@@ -466,28 +479,6 @@ std::optional<std::string> remoteManifest(Context& context) {
     return std::nullopt;
 }
 
-// Directories supplied by the environment are project directories too. An empty component denotes
-// the working directory, as it does for GCC and Clang.
-std::vector<std::string> environmentIncludeDirectories() {
-    std::vector<std::string> directories;
-#ifdef _WIN32
-    constexpr char separator = ';';
-#else
-    constexpr char separator = ':';
-#endif
-    for (const char* name : {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"}) {
-        if (const auto value = environment(name)) {
-            if (value->empty()) {
-                directories.emplace_back(".");
-                continue;
-            }
-            for (const auto part : std::views::split(std::string_view{*value}, separator)) {
-                directories.emplace_back(part.empty() ? "." : std::string{part.begin(), part.end()});
-            }
-        }
-    }
-    return directories;
-}
 
 // Finds out where the compiler looks for included files. GCC and Clang are asked, with -v, and the
 // answer is memoised for the compiler and the options; MSVC's search path follows from the command.

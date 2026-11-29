@@ -212,9 +212,12 @@ with it.
 - `-MP` is cached too: the dependency file written on a hit has an empty rule for every header, as
   the compiler's does.
 - `-MMD` is cached. An entry must record every header, so the compiler is run with `-MD`, and
-  cppmcache writes the dependency file the command asked for, without the headers of the system
-  directories: those of the search path that the command does not name with `-I` or `-iquote`, nor
-  `CPATH`. GCC also leaves out a project header included from a system header; cppmcache lists it.
+  cppmcache writes the dependency file the command asked for, without the headers of the
+  compiler's own directories: those of its search path that neither the command nor the
+  environment names. GCC decides by how a header was found, which cppmcache cannot see, so it lists
+  more than GCC would: the headers of `-isystem` directories, and a project header included from a
+  system header. A file of the compiler's directories included by an absolute path would be left
+  out.
   When the result cannot be stored, the dependency file is the compiler's, with every header.
 - `-MG` is valid only with `-M` or `-MM`, which preprocess without compiling: nothing to cache.
 
