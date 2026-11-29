@@ -1030,25 +1030,75 @@ relocateArguments(CompilerKind kind, const std::vector<std::string>& arguments, 
     return relocated;
 }
 
+// Options whose value, `old=new`, makes the outputs record `new` where a path begins with `old`.
+// GCC and Clang split the value at its first `=`.
+constexpr std::array<std::string_view, 5>
+    prefixMapOptions{"-fdebug-prefix-map=", "-ffile-prefix-map=", "-fmacro-prefix-map=", "-fprofile-prefix-map=", "-fcoverage-prefix-map="};
+
+// The option of `argument` among the prefix maps, if it is one.
+std::optional<std::string_view> prefixMapOption(std::string_view argument) {
+    for (const auto option : prefixMapOptions) {
+        if (argument.starts_with(option)) {
+            return option;
+        }
+    }
+    return std::nullopt;
+}
+
 // Whether the outputs of a command embed the working directory, which then has to stay in the key
-// even when the paths of the command are relocatable: debug information records it.
-bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& keyArguments) {
+// even when the paths of the command are relocatable: debug information records it, unless a prefix
+// map rewrites it or Clang is told another compilation directory.
+bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& keyArguments, const fs::path& cwd = {}) {
     if (kind == CompilerKind::msvc) {
         return std::ranges::any_of(keyArguments, [](const std::string& argument) {
             return argument == "/Z7" || argument == "/FC";
         });
     }
     bool debugInformation = false;
-    bool prefixMap        = false;
+    bool rewritten        = false;
     for (const auto& argument : keyArguments) {
         if (argument.starts_with("-g") && argument != "-g0" && !argument.starts_with("-gcc-toolchain")) {
             debugInformation = true;
         }
-        if (argument.starts_with("-fdebug-prefix-map=") || argument.starts_with("-ffile-prefix-map=")) {
-            prefixMap = true;
+        // A map covers the working directory only if the directory it replaces contains it: one for
+        // the sources alone leaves the recorded working directory as it is.
+        if (const auto option = prefixMapOption(argument); option && *option != "-fmacro-prefix-map=") {
+            const std::string_view value = std::string_view{argument}.substr(option->size());
+            const fs::path         old{value.substr(0, value.find('='))};
+            if (old.is_absolute()) {
+                const fs::path relative = comparablePath(cwd).lexically_relative(comparablePath(old));
+                rewritten               = rewritten || (!relative.empty() && *relative.begin() != "..");
+            }
+        }
+        for (const std::string_view option : {"-fdebug-compilation-dir=", "-ffile-compilation-dir="}) {
+            if (argument.starts_with(option) && !fs::path{argument.substr(option.size())}.is_absolute()) {
+                rewritten = true;
+            }
         }
     }
-    return debugInformation && !prefixMap;
+    return debugInformation && !rewritten;
+}
+
+// The form of the prefix maps in the key. The command keeps them as written, since the compiler
+// must match them against the absolute paths it records; in the key, a directory under `base` that
+// a map replaces is written relative to the working directory, so that two checkouts with the same
+// layout share their entries. ccache leaves these options out of its hash in the same case.
+std::vector<std::string> relocatePrefixMaps(std::vector<std::string> keyArguments, const fs::path& cwd, const fs::path& base) {
+    for (auto& argument : keyArguments) {
+        const auto option = prefixMapOption(argument);
+        if (!option) {
+            continue;
+        }
+        const std::string_view value  = std::string_view{argument}.substr(option->size());
+        const auto             equals = value.find('=');
+        if (equals == std::string_view::npos) {
+            continue;
+        }
+        if (const auto relative = relocatablePath(value.substr(0, equals), cwd, base)) {
+            argument = std::format("{}{}{}", *option, *relative, value.substr(equals));
+        }
+    }
+    return keyArguments;
 }
 
 // Reads the report MSVC writes with /sourceDependencies: the headers included, the module

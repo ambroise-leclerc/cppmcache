@@ -1324,8 +1324,11 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         {  "cppmcache.format", std::string{formatVersion}},
     };
     // The working directory stays out of a relocatable key unless the outputs record it.
-    if (context.baseDirectory.empty() || embedsWorkingDirectory(context.kind, invocation.keyArguments)) {
+    if (context.baseDirectory.empty() || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
+    }
+    if (!context.baseDirectory.empty()) {
+        context.invocation.keyArguments = relocatePrefixMaps(invocation.keyArguments, context.cwd, context.baseDirectory);
     }
     std::ranges::sort(extraFiles);
     for (const auto& file : extraFiles) {

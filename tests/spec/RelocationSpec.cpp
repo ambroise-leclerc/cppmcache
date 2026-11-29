@@ -160,7 +160,16 @@ const speclab::Register workingDirectory{
                       checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-c", "a.cpp"}), "-g");
                       checks.expect(embedsWorkingDirectory(CompilerKind::clang, {"-ggdb3", "-c", "a.cpp"}), "-ggdb3");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g0", "-c", "a.cpp"}), "-g0 disables it");
-                      checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=/a=.", "-c", "a.cpp"}), "a prefix map removes it");
+                      checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=" + root + "=.", "-c", "a.cpp"}, cwd),
+                                    "a prefix map of a directory that contains it removes it");
+                      checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-ffile-prefix-map=" + root + "/build=.", "-c", "a.cpp"}, cwd),
+                                    "a prefix map of the working directory itself removes it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=" + root + "/src=src", "-c", "a.cpp"}, cwd),
+                                    "a prefix map of the sources alone leaves it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fmacro-prefix-map=" + root + "=.", "-c", "a.cpp"}, cwd),
+                                    "a map of __FILE__ alone leaves it");
+                      checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-g", "-fdebug-compilation-dir=.", "-c", "a.cpp"}, cwd),
+                                    "a relative compilation directory removes it");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-gcc-toolchain", "/usr", "-c", "a.cpp"}),
                                     "-gcc-toolchain is not a debug option");
                       checks.expect(embedsWorkingDirectory(CompilerKind::msvc, {"/Z7", "/c", "a.cpp"}), "/Z7");
@@ -169,6 +178,32 @@ const speclab::Register workingDirectory{
                   })
             .Execute();
     }};
+
+const speclab::Register prefixMaps{"Relocation: prefix maps in the key", "unit,relocation", [] {
+                                       return speclab::Test("RELOC-007")
+                                           .Then("a directory under the base that a map replaces is written relative to the working directory",
+                                                 [] {
+                                                     const Arguments relocated = relocatePrefixMaps({"-g",
+                                                                                                     "-fdebug-prefix-map=" + root + "=.",
+                                                                                                     "-ffile-prefix-map=" + root + "/src=src",
+                                                                                                     "-fmacro-prefix-map=" + outside + "=sdk",
+                                                                                                     "-fprofile-prefix-map=" + root + "=a=b",
+                                                                                                     "-ffile-prefix-map=noequals",
+                                                                                                     "-I" + root + "/include"},
+                                                                                                    cwd,
+                                                                                                    base);
+                                                     const Arguments expected{"-g",
+                                                                              "-fdebug-prefix-map=..=.",
+                                                                              "-ffile-prefix-map=../src=src",
+                                                                              "-fmacro-prefix-map=" + outside + "=sdk",
+                                                                              "-fprofile-prefix-map=..=a=b",
+                                                                              "-ffile-prefix-map=noequals",
+                                                                              "-I" + root + "/include"};
+                                                     Assertions::assertTrue(relocated == expected,
+                                                                            "prefix maps relocated, other options and outside directories unchanged");
+                                                 })
+                                           .Execute();
+                                   }};
 
 const speclab::Register responseQuoting{"Arguments: writing an MSVC response file", "unit,args,msvc", [] {
                                             return speclab::Test("ARGS-004")
