@@ -201,16 +201,18 @@ int executeAndWait(const std::vector<std::string>& arguments) {
 #ifdef _WIN32
     return execute(arguments);
 #else
-    auto  argv  = toArgv(arguments);
-    pid_t child = 0;
-    #ifdef __APPLE__
-    char** const environment = *_NSGetEnviron();
-    #else
-    char** const environment = environ;
-    #endif
-    const int spawned = ::posix_spawnp(&child, argv.front(), nullptr, nullptr, argv.data(), environment);
-    if (spawned != 0) {
-        std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(spawned));
+    // fork() and execvp(), as execute() does, rather than posix_spawnp(): execvp runs an executable
+    // script without a `#!` line through the shell, and a compiler wrapper may be one.
+    auto        argv  = toArgv(arguments);
+    const pid_t child = ::fork();
+    if (child == 0) {
+        ::execvp(argv.front(), argv.data());
+        // This process has a single thread, so the child may still use the standard streams.
+        std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(errno));
+        ::_exit(127);
+    }
+    if (child < 0) {
+        std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(errno));
         return 127;
     }
     int status = 0;
