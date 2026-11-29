@@ -383,4 +383,32 @@ const speclab::Register fileMemos{"Storage: a digest is memoised only for a sett
                                           .Execute();
                                   }};
 
+// Binary content is not tokenised: a BMI is never searched for tests, and the scan of one costs more
+// than a hit saves. What a binary file tests is unknown, since a stray NUL byte does not stop a
+// compiler from preprocessing a header.
+const speclab::Register binaryProbes{"Storage: binary content is not scanned for __has_include", "unit,store,shadow", [] {
+                                         return speclab::Test<Sandbox>("STORE-012")
+                                             .Then("what a binary file tests is unknown, and a textual one is still scanned",
+                                                   [](Sandbox& sandbox) {
+                                                       fs::create_directories(sandbox.root);
+                                                       const fs::path binary  = sandbox.root / "data.bin";
+                                                       const fs::path textual = sandbox.root / "text.h";
+                                                       std::string    binaryText{"BMI"};
+                                                       binaryText.push_back('\0');
+                                                       std::ofstream{binary, std::ios::binary} << binaryText;
+                                                       std::ofstream{textual, std::ios::binary} << "#if __has_"
+                                                                                                   "include(<a.h>)\n#endif\n";
+                                                       const auto binaryInfo  = sandbox.store.fileInfo(binary);
+                                                       const auto textualInfo = sandbox.store.fileInfo(textual);
+                                                       Checks     checks;
+                                                       checks.expect(binaryInfo && binaryInfo->binary && binaryInfo->computedProbe,
+                                                                     "a binary file tests something unknown");
+                                                       checks.expect(textualInfo && !textualInfo->binary && !textualInfo->computedProbe
+                                                                         && textualInfo->probedHeaders == std::vector<std::string>{"a.h"},
+                                                                     "a textual file is scanned");
+                                                       checks.raise();
+                                                   })
+                                             .Execute();
+                                     }};
+
 }  // namespace

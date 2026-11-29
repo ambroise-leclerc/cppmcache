@@ -458,12 +458,19 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
                                           "ME__")
                       || content.contains("__TIME"
                                           "STAMP__");
+    info.binary = content.contains('\0');
+    if (info.binary) {
+        // A BMI, or data for `#embed`, is not preprocessed, and tokenising megabytes of it would cost
+        // more than the compilation it saves. A textual file with a stray NUL byte would be, and a
+        // line splice or a paste can hide the operator in it: what it tests is unknown.
+        info.computedProbe = true;
+        return info;
+    }
     auto probes        = scanHeaderProbes(content);
     info.probedHeaders = std::move(probes.names);
     info.computedProbe = probes.computed;
     info.quotedProbes  = std::move(probes.quoted);
     info.pasteJoin     = probes.joins;
-    info.binary        = content.contains('\0');
     info.pastePieces   = std::move(probes.pieces);
     return info;
 }

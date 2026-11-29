@@ -539,6 +539,9 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
         if (!info) {
             return refuse(std::format("unreadable file: {}", file.generic_string()));
         }
+        if (info->binary) {
+            return refuse(std::format("binary content in a dependency that is not a BMI: {}", file.generic_string()));
+        }
         if (info->computedProbe) {
             return refuse(std::format("__has_include with a computed operand in {}", file.generic_string()));
         }
