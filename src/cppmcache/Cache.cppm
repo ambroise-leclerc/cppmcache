@@ -1226,6 +1226,14 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (sourceInfo->timeMacros) {
         return bypass("date or time macro in the source");
     }
+    // A macro defined on the command line is read like a `#define` line of a file.
+    for (const auto& definition : invocation.macroDefinitions) {
+        if (const auto equals = definition.find_first_of(msvc ? "=#" : "="); equals != std::string::npos) {
+            if (scanHeaderProbes(std::format("#define X {}\n", definition.substr(equals + 1))).timeMacros) {
+                return bypass("date or time macro in a macro definition", definition);
+            }
+        }
+    }
     context.sourceDigest = sourceInfo->digest;
 
     context.modules.files = invocation.moduleFiles;

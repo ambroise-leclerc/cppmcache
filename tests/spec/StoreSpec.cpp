@@ -77,8 +77,7 @@ const speclab::Register fileDigests{"Storage: digest of a file and timestamp mac
                                                    [](Sandbox& sandbox) {
                                                        fs::create_directories(sandbox.root);
                                                        std::ofstream{sandbox.root / "plain.h", std::ios::binary} << "int f();\n";
-                                                       std::ofstream{sandbox.root / "dated.h", std::ios::binary} << "const char* d = __DA"
-                                                                                                                    "TE__;\n";  // name split: see Store.cppm
+                                                       std::ofstream{sandbox.root / "dated.h", std::ios::binary} << "const char* d = __DATE__;\n";
                                                    })
                                             .Then("the digest follows the content and the macro is reported",
                                                   [](Sandbox& sandbox) {
@@ -382,6 +381,39 @@ const speclab::Register fileMemos{"Storage: a digest is memoised only for a sett
                                                 })
                                           .Execute();
                                   }};
+
+// The date and time macros are found on tokens: a comment, a string literal or a longer identifier
+// that contains one of their names does not use it, and must not keep the unit out of the cache.
+// That this file and Store.cppm write those names in literals is itself part of the test.
+const speclab::Register timeMacroTokens{"Storage: date and time macros are found on tokens, not on the text", "unit,store", [] {
+                                            return speclab::Test("STORE-016")
+                                                .Then("uses are found, mentions are not",
+                                                      [] {
+                                                          const auto uses = [](std::string_view content) {
+                                                              return infoOf(content).timeMacros;
+                                                          };
+                                                          Checks checks;
+                                                          checks.expect(uses("const char* d = __DATE__;\n"), "an expression");
+                                                          checks.expect(uses("#define BUILT __TIME__\n"), "a macro body");
+                                                          checks.expect(uses("auto t = __TIMESTAMP__;\n"), "the third macro");
+                                                          checks.expect(uses("auto d = __DA\\\nTE__;\n"), "a name split by a line splice");
+                                                          checks.expect(uses("#define D(x) __DA ## x\n"), "a paste that completes a name");
+                                                          checks.expect(uses("#define C(a, b) a ## b\nauto d = C(__DA, TE__);\n"),
+                                                                        "two pieces handed to a paste");
+                                                          checks.expect(!uses("// built on __DATE__\nint x;\n"), "a line comment");
+                                                          checks.expect(!uses("/* __TIME__ */ int x;\n"), "a block comment");
+                                                          checks.expect(!uses("const char* s = \"__TIMESTAMP__\";\n"), "a string literal");
+                                                          checks.expect(!uses("const char* s = R\"(__DATE__)\";\n"), "a raw string literal");
+                                                          checks.expect(!uses("int my__DATE__x;\n"), "a longer identifier");
+                                                          checks.expect(uses("#define D __D ## AT ## E__\n"), "a name pasted from short pieces in a body");
+                                                          checks.expect(!uses("#define __CONCAT(x, y) x ## y\n"), "a paste of parameters alone");
+                                                          checks.expect(!uses("#define R(name) __ ## name\n"), "glibc's pastes of a double underscore");
+                                                          checks.expect(!uses("#define _T(x) __T(x)\n#define __T(x) L ## x\n"),
+                                                                        "Windows' __T is too short to be a piece");
+                                                          checks.raise();
+                                                      })
+                                                .Execute();
+                                        }};
 
 // Binary content is not tokenised: a BMI is never searched for tests, and the scan of one costs more
 // than a hit saves. What a binary file tests is unknown, since a stray NUL byte does not stop a
