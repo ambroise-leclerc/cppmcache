@@ -512,17 +512,16 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             sources.push_back(argument);
             invocation.keyArguments.push_back(argument);
         } else if (gcc && headerExtensions.contains(fs::path{argument}.extension().string())) {
-            // A header is a source only for -fmodule-header, which may come later.
+            // A header is a source only for -fmodule-header, which may come later. It keeps its place
+            // in the key: -x applies to the inputs that follow it.
             headers.push_back(argument);
+            invocation.keyArguments.push_back(argument);
         } else {
             bypass("unrecognised argument", argument);
         }
     }
     if (invocation.headerUnit) {
-        for (const auto& header : headers) {
-            sources.push_back(header);
-            invocation.keyArguments.push_back(header);
-        }
+        std::ranges::copy(headers, std::back_inserter(sources));
     } else if (!headers.empty()) {
         bypass("unrecognised argument", headers.front());
     }
