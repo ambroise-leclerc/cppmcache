@@ -364,6 +364,35 @@ if(NOT FAMILY STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32 AND NOT RELEASED_BINARY)
     endif()
 endif()
 
+# Clang's two-phase compilation: --precompile writes the BMI, which is then compiled to an object.
+# RELEASED_BINARY: the test runs against the latest release, which predates this step.
+if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
+    message(STATUS "16. Clang's two-phase compilation is cached, both phases")
+    foreach(expected miss hit)
+        file(REMOVE_RECURSE "${WORK_DIR}/phases")
+        file(MAKE_DIRECTORY "${WORK_DIR}/phases")
+        foreach(phase "--precompile;api.cppm;-o;phases/api.pcm" "-c;phases/api.pcm;-o;phases/api.o"
+                      "-c;api_impl.cpp;-fmodule-file=api=phases/api.pcm;-o;phases/api_impl.o"
+                      "-c;main.cpp;-fmodule-file=api=phases/api.pcm;-o;phases/main.o")
+            read_counter(${expected} before)
+            execute_process(
+                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${BASE_FLAGS} ${phase}
+                WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+            read_counter(${expected} after)
+            math(EXPR counted "${after} - ${before}")
+            if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+                message(FATAL_ERROR "two phases, ${phase}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+            endif()
+        endforeach()
+        execute_process(COMMAND "${COMPILER}" -o phases/probe phases/api.o phases/api_impl.o phases/main.o
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status ERROR_VARIABLE output)
+        execute_process(COMMAND "${WORK_DIR}/phases/probe" OUTPUT_VARIABLE printed OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT status EQUAL 0 OR NOT printed STREQUAL "4 63")
+            message(FATAL_ERROR "two phases (${expected}): the program printed '${printed}':\n${output}")
+        endif()
+    endforeach()
+endif()
+
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(NOT RELEASED_BINARY)
     message(STATUS "10. a passed-through compilation is counted with its reason, and logged with the time")

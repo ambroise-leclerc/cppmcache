@@ -178,6 +178,14 @@ cmake -S . -B build -G Ninja -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
 Without that policy, the option is part of `CMAKE_CXX_FLAGS_DEBUG` and
 `CMAKE_CXX_FLAGS_RELWITHDEBINFO`: replace `/Zi` with `/Z7` there.
 
+## Clang's two-phase compilation
+
+Clang can compile a module interface in two steps: `--precompile` writes its BMI, then
+`-c api.pcm` compiles that BMI to an object. Both are cached. The first is like any compilation,
+its output being the BMI. The second reads the BMI it compiles and those of the command, and Clang
+writes no dependency file for it; it also reads the sources the BMIs were compiled from, so those,
+as `clang -module-file-info` lists them, are its dependencies.
+
 ## A module in several targets
 
 Two targets that list the same module interface compile it twice, each into its own BMI. The key of
@@ -333,9 +341,14 @@ cmake --install build --prefix ~/.local
 
 - Without `CPPMCACHE_BASEDIR`, absolute paths and the working directory are part of the key:
   nothing is shared between two checkouts of the same project.
-- With Clang and MSVC, a module is shared across locations only when its BMI comes from the cache.
-  One that is recompiled elsewhere outside the launcher is a different file, and its importers miss.
-  With GCC this does not matter: the interface digest ignores what a BMI says about its location.
+- With Clang, modules are not shared between checkouts. A Clang BMI records the absolute paths of
+  its sources, which its importers read with debug information, and the second phase of a
+  two-phase compilation with or without it: one made in another checkout would lead them there. A
+  command that writes a Clang BMI keeps the working directory in its key, and its importers, keyed
+  on the BMI, follow. Units that import no module are shared as before.
+- With MSVC, a module is shared across locations only when its BMI comes from the cache. One that
+  is recompiled elsewhere outside the launcher is a different file, and its importers miss. With
+  GCC this does not matter: the interface digest ignores what a BMI says about its location.
 - Early cutoff depends on the compiler producing an identical BMI. With GCC, moving a declaration
   of an interface changes its BMI; with Clang, so does any edit that changes the length of the file,
   and with MSVC even a comment edited in place
@@ -347,8 +360,7 @@ cmake --install build --prefix ~/.local
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
 - Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
-  options but `-fprofile-arcs`), header units, Clang's
-  two-phase `--precompile`, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
+  options but `-fprofile-arcs`), header units, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with

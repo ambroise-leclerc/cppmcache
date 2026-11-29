@@ -84,7 +84,7 @@ frequent first; `-z` zeroes them and `-C` clears the cache ([statistics](docs/us
 | Compiler               | Platform       | Module commands cached                                         |
 |------------------------|----------------|----------------------------------------------------------------|
 | GCC 16                 | Linux          | `-fmodules`, `-fmodule-mapper=<file>`                          |
-| Clang 20+              | Linux, macOS   | `-fmodule-output=`, `-fmodule-file=name=path` (one-phase)      |
+| Clang 20+              | Linux, macOS   | `-fmodule-output=`, `-fmodule-file=name=path`, `--precompile`  |
 | MSVC 19.40+            | Windows        | `/interface`, `/ifcOutput`, `/reference name=path`             |
 
 CI builds and tests cppmcache, and runs its integration tests through it, with GCC 16.1, Clang 21
@@ -159,7 +159,7 @@ The full description is in [docs/design.md](docs/design.md).
 - With GCC, a module that imports other modules and is listed in several targets is compiled once
   per target: its BMI records where the BMIs it imports are ([why](docs/usage.md#a-module-in-several-targets)).
 - Not cached: profiling builds other than coverage, header units, precompiled headers, MSVC's `/Zi`
-  (`/Z7` is), Clang's two-phase `--precompile`, and linking.
+  (`/Z7` is), and linking.
 
 The complete list is in [docs/usage.md](docs/usage.md#known-limitations).
 

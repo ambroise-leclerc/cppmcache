@@ -635,7 +635,11 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     }
     // The headers the source and those files tested for, found or not: one that was absent can
     // appear, and change the result of the test, without any file read before having changed.
-    std::vector<fs::path> scanned{context.sourceAbsolute};
+    // A BMI given as the source, in the second phase of a two-phase compilation, is not preprocessed.
+    std::vector<fs::path> scanned;
+    if (!context.invocation.sourceIsBmi) {
+        scanned.push_back(context.sourceAbsolute);
+    }
     for (const auto& header : headers) {
         scanned.push_back(absoluteNormal(context.cwd, header));
     }
@@ -972,7 +976,7 @@ int compileAndStore(Context& context) {
     if (msvc && ownDepfile) {
         depfile = store.temporaryFile(".json");
         commandLine.insert(commandLine.end(), {"/sourceDependencies", depfile.string()});
-    } else if (ownDepfile) {
+    } else if (ownDepfile && !invocation.sourceIsBmi) {
         depfile = store.temporaryFile(".d");
         commandLine.insert(commandLine.end(), {"-MD", "-MF", depfile.string()});
     }
@@ -1083,11 +1087,15 @@ int compileAndStore(Context& context) {
     }
     const std::string standardOutput = readFile(capturedOutput).value_or("");
     const std::string standardError  = readFile(capturedError).value_or("");
-    const auto        depText        = readFile(depfile);
-    std::error_code   error;
+    // The second phase of a two-phase compilation reads the BMI it compiles and those of the
+    // command, and Clang writes no dependency file for it: the BMIs are the inputs, as for any
+    // Clang command.
+    const bool      noReport = invocation.sourceIsBmi && ownDepfile;
+    const auto      depText  = noReport ? std::optional<std::string>{std::string{}} : readFile(depfile);
+    std::error_code error;
     fs::remove(capturedOutput, error);
     fs::remove(capturedError, error);
-    if (ownDepfile) {
+    if (ownDepfile && !noReport) {
         fs::remove(depfile, error);
     }
     emit(std::cout, standardOutput);
@@ -1210,10 +1218,17 @@ int compileAndStore(Context& context) {
     }
     std::ranges::sort(entry.imports, {}, &ManifestEntry::Import::name);
     // With debug information, Clang reads the sources of the modules it imports, and the object
-    // depends on them: they are dependencies, although no dependency file names them.
-    if (context.kind == CompilerKind::clang && requestsDebugInformation(invocation.keyArguments)) {
+    // depends on them: they are dependencies, although no dependency file names them. So are those
+    // of the BMI the second phase of a two-phase compilation compiles, with or without it.
+    if (context.kind == CompilerKind::clang && (requestsDebugInformation(invocation.keyArguments) || invocation.sourceIsBmi)) {
+        std::vector<fs::path> bmis;
+        if (invocation.sourceIsBmi) {
+            bmis.push_back(context.sourceAbsolute);
+        }
         for (const auto& import : entry.imports) {
-            const auto bmi    = absoluteNormal(context.cwd, context.modules.files.at(import.name));
+            bmis.push_back(absoluteNormal(context.cwd, context.modules.files.at(import.name)));
+        }
+        for (const auto& bmi : bmis) {
             const auto inputs = bmiInputFiles(context, bmi);
             if (!inputs) {
                 return uncacheable("the sources of an imported BMI are unknown", bmi.generic_string());
@@ -1638,7 +1653,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         context.platform.emplace_back("cppmcache.bmi-sources", "1");
     }
     // The working directory stays out of a relocatable key unless the outputs record it.
-    if (context.baseDirectory.empty() || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
+    // A Clang BMI records the absolute paths of its sources, which its importers and the second
+    // phase of a two-phase compilation read: one made in another checkout would lead them there.
+    const bool clangBmi = context.kind == CompilerKind::clang && (!invocation.moduleOutput.empty() || invocation.precompile);
+    if (context.baseDirectory.empty() || clangBmi || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
     }
     if (!context.baseDirectory.empty()) {

@@ -127,6 +127,12 @@ struct Invocation {
     bool moduleOnly = false;
     // -MP: the dependency file has an empty rule for each prerequisite.
     bool phonyTargets = false;
+    // Clang, --precompile: the first phase of a two-phase compilation, which writes the BMI as its
+    // output and no object file.
+    bool precompile = false;
+    // Clang: the source is a BMI, which the second phase of a two-phase compilation turns into an
+    // object. Clang writes no dependency file for it, and reads nothing but the BMIs of the command.
+    bool sourceIsBmi = false;
     // -MMD: the dependency file leaves out the headers of the system directories.
     bool systemHeadersOmitted = false;
     // Directories named by -I and -iquote, which hold the project's headers rather than the system's.
@@ -199,7 +205,6 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     static const std::set<std::string_view>       clangBypassExact{"-fmodules",
                                                              "-fimplicit-modules",
                                                              "-fimplicit-module-maps",
-                                                             "--precompile",
                                                              "-Xclang",
                                                              "-include-pch",
                                                              "-emit-pch",
@@ -256,6 +261,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     bool                     compileOnly      = false;
     bool                     wantsDepfile     = false;
     bool                     explicitLanguage = false;
+    std::string              language;  // the value of -x
     std::vector<std::string> sources;
 
     const auto bypass = [&](std::string category, std::string detail = {}) {
@@ -350,8 +356,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             bypass(std::format("unsupported option {}*", *found), argument);
             continue;
         }
-        if (argument == "-c") {
-            compileOnly = true;
+        if (argument == "-c" || (clang && argument == "--precompile")) {
+            compileOnly           = true;
+            invocation.precompile = invocation.precompile || argument == "--precompile";
             invocation.keyArguments.push_back(argument);
         } else if (argument == "-MD") {
             wantsDepfile = true;
@@ -398,6 +405,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             if (i + 1 < arguments.size()) {
                 if (argument == "-x") {
                     explicitLanguage = true;
+                    language         = arguments[i + 1];
                 }
                 if (std::ranges::contains(includeOptions, std::string_view{argument})) {
                     invocation.includeDirectories.push_back(arguments[i + 1]);
@@ -427,6 +435,10 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             invocation.keyArguments.push_back(argument);
         } else if (argument.front() == '@') {
             bypass("unreadable response file", argument);
+        } else if (clang && fs::path{argument}.extension() == ".pcm") {
+            sources.push_back(argument);
+            invocation.sourceIsBmi = true;
+            invocation.keyArguments.push_back(argument);
         } else if (explicitLanguage || sourceExtensions.contains(fs::path{argument}.extension().string())) {
             sources.push_back(argument);
             invocation.keyArguments.push_back(argument);
@@ -438,6 +450,17 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     if (!compileOnly) {
         bypass("not a compilation (-c missing)");
     }
+    // --precompile writes a BMI only for a module interface; for another source Clang prints the
+    // preprocessed text, and writes nothing that could be cached.
+    static const std::set<std::string_view> interfaceExtensions{".cppm", ".ccm", ".cxxm", ".c++m", ".ixx", ".mpp", ".mxx"};
+    if (invocation.precompile && sources.size() == 1 && language != "c++-module"
+        && !interfaceExtensions.contains(fs::path{sources.front()}.extension().string())) {
+        bypass("--precompile of a source that is not a module interface", sources.front());
+    }
+    // Clang writes no dependency file when it compiles a BMI, and leaves one that is there as it is.
+    if (invocation.sourceIsBmi && wantsDepfile) {
+        bypass("dependency file requested for a BMI, which Clang does not write");
+    }
     if (sources.size() != 1) {
         bypass(sources.empty() ? "no source file" : "several source files", std::format("{} source files", sources.size()));
     } else {
@@ -445,7 +468,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     }
     if (!invocation.passthrough) {
         if (invocation.object.empty()) {
-            invocation.object = fs::path{invocation.source}.filename().replace_extension(".o").string();
+            invocation.object = fs::path{invocation.source}.filename().replace_extension(invocation.precompile ? ".pcm" : ".o").string();
         }
         if (wantsDepfile && invocation.depfile.empty()) {
             invocation.depfile = fs::path{invocation.object}.replace_extension(".d").string();
@@ -919,7 +942,8 @@ std::vector<std::string> searchPathProbe(const Invocation& invocation, const std
             cplusplus = invocation.keyArguments[++i].starts_with("c++");
             continue;
         }
-        if (argument == "-c" || argument == invocation.source || argument.starts_with("-fmodule") || argument.starts_with("-fdeps-format")) {
+        if (argument == "-c" || argument == "--precompile" || argument == invocation.source || argument.starts_with("-fmodule")
+            || argument.starts_with("-fdeps-format")) {
             continue;
         }
         probe.push_back(argument);
