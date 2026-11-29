@@ -116,6 +116,35 @@ builds no tests, installs nothing and leaves the importing project's settings al
 written with `import std;`, the importing project must open CMake's gate for it, by setting
 `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` before its own `project()` call.
 
+## Caching the `std` module with GCC
+
+With Clang and MSVC, CMake builds the `std` module in a target of its own, which uses the compiler
+launcher like any other. With GCC it declares `std` as an imported target, whose BMI is compiled
+for each consumer by a target CMake synthesises (`__CMAKE__CXX23@synth_<hash>`), with
+`-fmodule-only`. The Ninja generator never applies the launcher to those compilations:
+`cmNinjaTargetGenerator::WriteCxxModuleBmiBuildStatement()` does not set the `LAUNCHER` variable
+the rule expects, up to CMake's current development branch
+([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338)). The same holds for every module of an
+imported target, such as an installed library that exports modules. The `std` module is the
+longest compilation of a small project (about 4 s with GCC 16.1), and every unit waits for it.
+
+`RULE_LAUNCH_COMPILE` does reach those compilations. Setting it in the top-level `CMakeLists.txt`,
+or in a file passed with `-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=<file>`, caches them too:
+
+```cmake
+set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE /path/to/cppmcache)
+```
+
+On this repository with GCC 16.1, a clean build from a populated cache then takes 0.8 s instead of
+4.7 s (medians of three rounds on a 12-core Ryzen 9 3900X). Two things to know:
+
+- CMake documents `RULE_LAUNCH_COMPILE` as meant for its own use by CTest; it may change.
+- It also prefixes the dependency scans (`-E`), which cppmcache passes straight to the compiler
+  and counts as "run directly".
+
+It can be combined with `CMAKE_CXX_COMPILER_LAUNCHER=cppmcache`: cppmcache named twice in a row
+runs once.
+
 ## Reading the log
 
 `CPPMCACHE_LOG=<file>` makes every call append one tab-separated line to that file: the outcome
@@ -192,8 +221,8 @@ cmake --install build --prefix ~/.local
   compilations. That is CMake's default for Debug builds; `/Z7`
   (`-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`) is cached. Precompiled headers and `/MP` are
   not cached either.
-- The BMI of `std` is built by a CMake target that does not use the launcher, so it is rebuilt in
-  every fresh build directory.
+- With GCC, CMake compiles the BMI of `std` without the launcher, so it is rebuilt in every fresh
+  build directory unless the workaround [below](#caching-the-std-module-with-gcc) is used.
 - The digest of a file is memoised once the file is 50 ms old by the local clock (two seconds on
   file systems with coarse times; see [design.md](design.md#hashing-files)). On a network
   file system whose server clock runs behind the client's by more than that, a file rewritten

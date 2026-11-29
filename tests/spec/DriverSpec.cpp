@@ -113,6 +113,40 @@ const speclab::Register gccModuleCommand{"GCC driver: module command written by 
                                                  .Execute();
                                          }};
 
+// CMake compiles the modules of an imported target, `std` with GCC among them, into a BMI alone.
+const speclab::Register gccModuleOnly{"GCC driver: a BMI-only compilation", "unit,driver,gcc", [] {
+                                          return speclab::Test("DRIVER-007")
+                                              .Then("-fmodule-only is cacheable, kept in the key, and asks for no object",
+                                                    [] {
+                                                        const Invocation invocation = parseCommand(CompilerKind::gcc,
+                                                                                                   {"-std=gnu++23",
+                                                                                                    "-fmodule-only",
+                                                                                                    "-MD",
+                                                                                                    "-MT",
+                                                                                                    "s/std.bmi",
+                                                                                                    "-MF",
+                                                                                                    "s/std.bmi.d",
+                                                                                                    "-fmodules-ts",
+                                                                                                    "-fmodule-mapper=s/std.bmi.modmap",
+                                                                                                    "-fdeps-format=p1689r5",
+                                                                                                    "-x",
+                                                                                                    "c++",
+                                                                                                    "-o",
+                                                                                                    "s/std.bmi",
+                                                                                                    "-c",
+                                                                                                    "/gcc/include/bits/std.cc"});
+                                                        Checks           checks;
+                                                        checks.expect(invocation.bypass.empty(), "cacheable command");
+                                                        checks.expect(invocation.moduleOnly, "BMI only");
+                                                        checks.expect(std::ranges::contains(invocation.keyArguments, std::string{"-fmodule-only"}),
+                                                                      "-fmodule-only is in the key");
+                                                        checks.expect(!parseCommand(CompilerKind::clang, {"-fmodule-only", "-c", "a.cppm"}).moduleOnly,
+                                                                      "a GCC option only");
+                                                        checks.raise();
+                                                    })
+                                              .Execute();
+                                      }};
+
 const speclab::Register defaultOutputs{"Driver: default output names", "unit,driver", [] {
                                            return speclab::Test("DRIVER-003")
                                                .Then("the object and the dependency file take the name of the source",

@@ -62,6 +62,9 @@ struct Invocation {
     std::string                        bypass;              // reason why the command is not cacheable, empty otherwise
     // With -fdeps-format=, GCC no longer writes the `name.c++-module` rules in the dependency file.
     bool makeModuleRules = true;
+    // GCC, -fmodule-only: the command writes the BMI of the module it provides and no object file.
+    // CMake compiles that way the modules of an imported target, `std` among them.
+    bool moduleOnly = false;
 };
 
 // Whether an option turns on trigraph replacement, which happens before lines are spliced: `??/` at
@@ -142,7 +145,6 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                         "-fbranch-probabilities",
                                                         "-fstack-usage",
                                                         "-fcallgraph-info",
-                                                        "-fmodule-only",
                                                         "-wrapper",
                                                         "-",
                                                         "-fcompare-debug",
@@ -276,6 +278,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             }
             invocation.moduleMap = argument.substr(std::string_view{"-fmodule-mapper="}.size());
             invocation.keyArguments.emplace_back("-fmodule-mapper=<modmap>");
+        } else if (gcc && argument == "-fmodule-only") {
+            invocation.moduleOnly = true;
+            invocation.keyArguments.push_back(argument);
         } else if (gcc && argument.starts_with("-fdeps-format=")) {
             invocation.makeModuleRules = false;
             invocation.keyArguments.push_back(argument);

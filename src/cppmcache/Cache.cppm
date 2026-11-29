@@ -263,7 +263,9 @@ struct Context {
 
     Command fullCommand(const ManifestEntry& entry) const {
         Command full = command;
-        full.outputPaths.emplace_back("obj");
+        if (!invocation.moduleOnly) {
+            full.outputPaths.emplace_back("obj");
+        }
         for (const auto& name : entry.provides) {
             full.outputPaths.push_back("bmi/" + name);
         }
@@ -1074,7 +1076,10 @@ int compileAndStore(Context& context) {
         result.outputFiles.push_back({std::move(logical), digest});
         return true;
     };
-    if (!addOutput("obj")) {
+    if (invocation.moduleOnly && entry.provides.empty()) {
+        return uncacheable("-fmodule-only and no module provided");
+    }
+    if (!invocation.moduleOnly && !addOutput("obj")) {
         return uncacheable("object file not found");
     }
     for (const auto& name : entry.provides) {
@@ -1118,6 +1123,12 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     std::size_t              first = 0;
     std::vector<std::string> extraFiles;
     while (first < commandLine.size()) {
+        // cppmcache named again, as when both CMAKE_CXX_COMPILER_LAUNCHER and RULE_LAUNCH_COMPILE
+        // name it: the second one is skipped rather than taken for an unknown compiler.
+        if (fs::path{commandLine[first]}.stem() == "cppmcache") {
+            ++first;
+            continue;
+        }
         const auto setting = parseSetting(commandLine[first]);
         if (!setting) {
             break;

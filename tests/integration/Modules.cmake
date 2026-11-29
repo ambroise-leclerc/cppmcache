@@ -5,7 +5,10 @@
 # by a real compiler. Checks hits, misses, early cutoff and that the outputs are identical.
 #
 #   cmake -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DFAMILY=gcc|clang|msvc -DVARIANT=plain|cmake
-#         -DWORK_DIR=<directory> -P Modules.cmake
+#         -DWORK_DIR=<directory> [-DRELEASED_BINARY=ON] -P Modules.cmake
+#
+# RELEASED_BINARY leaves out the steps added since the latest release, for the jobs that test the
+# released binary installed by the action.
 #
 # The "cmake" variant reproduces the form of the commands CMake writes for scanned units:
 # -fmodules-ts and -fdeps-format options for GCC, module options in a response file for Clang and
@@ -123,5 +126,31 @@ foreach(attempt 1 2)
         message(FATAL_ERROR "the compilation error was not relayed (code ${status}):\n${errors}")
     endif()
 endforeach()
+
+# CMake compiles the modules of an imported target, `std` with GCC among them, into a BMI alone.
+# RELEASED_BINARY: the test runs against the latest release, which predates this step.
+if(FAMILY STREQUAL "gcc" AND NOT RELEASED_BINARY)
+    message(STATUS "9. a BMI-only compilation (-fmodule-only) is cached, and restores no object")
+    compile_arguments(api.cppm bmionly/api.gcm bmionly arguments)
+    foreach(expected miss hit)
+        file(REMOVE "${WORK_DIR}/bmionly/api.gcm")
+        read_counter(${expected} before)
+        execute_process(
+            COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" -fmodule-only ${arguments}
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+        read_counter(${expected} after)
+        math(EXPR counted "${after} - ${before}")
+        if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+            message(FATAL_ERROR "-fmodule-only: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+        endif()
+        if(NOT EXISTS "${WORK_DIR}/bmionly/api.gcm")
+            message(FATAL_ERROR "-fmodule-only: no BMI after the ${expected}")
+        endif()
+        file(SHA256 "${WORK_DIR}/bmionly/api.gcm" bmi_only_${expected})
+    endforeach()
+    if(NOT bmi_only_hit STREQUAL bmi_only_miss)
+        message(FATAL_ERROR "-fmodule-only: the restored BMI differs from the compiled one")
+    endif()
+endif()
 
 message(STATUS "${FAMILY} integration test (${VARIANT}) passed")
