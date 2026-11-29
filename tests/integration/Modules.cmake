@@ -79,6 +79,38 @@ write_api("int a;")
 compile_all(hit hit hit)
 expect_output("4 63")
 
+# What each compiler puts in a BMI decides which edits of an interface keep its importers cached:
+# docs/design.md, "Early cutoff". A word of a comment replaced by another of the same length changes
+# no line and no offset.
+message(STATUS "5b. a comment of the interface edited in place: the consumer stays cached")
+file(READ "${WORK_DIR}/api.cppm" original_api)
+string(REPLACE "export module api;\n" "export module api;\n// note: word\n" commented_api "${original_api}")
+file(WRITE "${WORK_DIR}/api.cppm" "${commented_api}")
+compile(api.cppm out/api.${OBJ} miss)
+compile(main.cpp out/main.${OBJ} any)
+string(REPLACE "// note: word" "// note: WORD" edited_api "${commented_api}")
+file(WRITE "${WORK_DIR}/api.cppm" "${edited_api}")
+compile(api.cppm out/api.${OBJ} miss)
+read_counter(hit hits_before)
+compile(main.cpp out/main.${OBJ} any)
+read_counter(hit hits_after)
+if(hits_after GREATER hits_before)
+    set(cutoff hit)
+else()
+    set(cutoff miss)
+endif()
+# MSVC changes its IFC on any edit of the interface source, as CI measured with MSVC 19.52: the
+# step holds it to that, so that a change of behaviour is noticed.
+set(expected_cutoff hit)
+if(FAMILY STREQUAL "msvc")
+    set(expected_cutoff miss)
+endif()
+if(NOT cutoff STREQUAL expected_cutoff)
+    message(FATAL_ERROR "a comment edited in place: the consumer was a ${cutoff}, ${expected_cutoff} expected")
+endif()
+file(WRITE "${WORK_DIR}/api.cppm" "${original_api}")
+compile_all(hit hit hit)
+
 message(STATUS "6. another output directory: the key does not depend on the output paths")
 compile(api.cppm elsewhere/api.${OBJ} hit BMI_DIR elsewhere/bmi)
 compile(main.cpp elsewhere/main.${OBJ} hit BMI_DIR elsewhere/bmi)
