@@ -592,14 +592,13 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
     // Options whose value is the following argument.
     static const std::set<std::string_view> separateValue{"I", "D", "U", "FI", "external:I", "imsvc", "wd", "we", "wo"};
     // Options that add an output, change what is compiled, or look files up implicitly.
-    static const std::set<std::string_view> bypassExact{"E",
+    static const std::set<std::string_view>       bypassExact{"E",
                                                         "EP",
                                                         "P",
                                                         "Zi",
                                                         "ZI",
                                                         "Zs",
                                                         "link",
-                                                        "exportHeader",
                                                         "translateInclude",
                                                         "scanDependencies",
                                                         "ifcSearchDir",
@@ -608,8 +607,7 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
                                                         "help",
                                                         "HELP",
                                                         "ifcOnly"};
-    static const std::array<std::string_view, 13>
-        bypassPrefix{"FA", "Fa", "FR", "Fr", "Fe", "Fm", "Fi", "doc", "headerUnit", "sourceDependencies:", "analyze", "clr", "Fx"};
+    static const std::array<std::string_view, 12> bypassPrefix{"FA", "Fa", "FR", "Fr", "Fe", "Fm", "Fi", "doc", "sourceDependencies:", "analyze", "clr", "Fx"};
 
     Invocation               invocation;
     bool                     compileOnly = false;
@@ -737,6 +735,22 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
             }
             invocation.moduleOutput = next();
             invocation.keyArguments.emplace_back("/ifcOutput=<bmi>");
+        } else if (!clangCl && option == "exportHeader") {
+            // The source is a header, compiled into a header unit whose BMI is the /ifcOutput.
+            invocation.headerUnit = true;
+            invocation.keyArguments.emplace_back("/exportHeader");
+        } else if (!clangCl && (option == "headerUnit" || option == "headerUnit:quote" || option == "headerUnit:angle")) {
+            // A header unit, given as header=BMI: designated by the header as written.
+            const std::string value  = next();
+            const auto        equals = value.rfind('=');
+            if (equals == std::string::npos || equals == 0 || equals + 1 == value.size()) {
+                bypass("/headerUnit without a header", value);
+                continue;
+            }
+            const std::string name       = value.substr(0, equals);
+            invocation.moduleFiles[name] = value.substr(equals + 1);
+            invocation.unnamedModuleFiles.push_back(name);
+            invocation.keyArguments.push_back(std::format("/{}={}=<bmi>", option, name));
         } else if (option == "reference") {
             // Only the named form is accepted: the key designates a module by its name.
             const std::string value  = next();
@@ -865,7 +879,9 @@ struct DepInfo {
     std::vector<std::string> prerequisites;        // files read to produce the object, in order
     std::vector<std::string> provides;             // modules provided by the translation unit
     std::vector<std::string> imports;              // modules imported directly
-    bool                     headerUnits = false;  // the unit imports header units
+    bool                     headerUnits = false;  // the unit imports header units that cannot be followed
+    // MSVC: the header units imported, as (header, BMI) pairs, when the report says which BMI.
+    std::vector<std::pair<std::string, std::string>> headerUnitImports;
 };
 
 namespace detail {
@@ -1576,7 +1592,8 @@ std::string jsonString(std::string_view text) {
 std::string renderSourceDependencies(std::string_view                                        source,
                                      const std::vector<std::string>&                         includes,
                                      std::string_view                                        providedModule,
-                                     const std::vector<std::pair<std::string, std::string>>& imports) {
+                                     const std::vector<std::pair<std::string, std::string>>& imports,
+                                     const std::vector<std::pair<std::string, std::string>>& headerUnits = {}) {
     std::string out = std::format(
         "{{\n    \"Version\": \"1.2\",\n    \"Data\": {{\n        \"Source\": {},\n        \"ProvidedModule\": {},\n        \"Includes\": [",
         detail::jsonString(source),
@@ -1592,7 +1609,14 @@ std::string renderSourceDependencies(std::string_view                           
                            detail::jsonString(imports[i].second));
     }
     out += imports.empty() ? "],\n" : "\n        ],\n";
-    out += "        \"ImportedHeaderUnits\": []\n    }\n}\n";
+    out += "        \"ImportedHeaderUnits\": [";
+    for (std::size_t i = 0; i < headerUnits.size(); ++i) {
+        out += std::format("{}\n            {{\n                \"Header\": {},\n                \"BMI\": {}\n            }}",
+                           i == 0 ? "" : ",",
+                           detail::jsonString(headerUnits[i].first),
+                           detail::jsonString(headerUnits[i].second));
+    }
+    out += headerUnits.empty() ? "]\n    }\n}\n" : "\n        ]\n    }\n}\n";
     return out;
 }
 
@@ -1627,7 +1651,17 @@ std::optional<DepInfo> parseSourceDependencies(std::string_view text) {
         }
     }
     if (const auto* units = data->find("ImportedHeaderUnits"); units != nullptr) {
-        info.headerUnits = !units->items.empty();
+        // Recent toolsets write objects {"Header", "BMI"}; older ones wrote the headers alone, which
+        // do not say which BMI was read: `headerUnits` then says that some cannot be followed.
+        for (const auto& unit : units->items) {
+            const auto* header = unit.kind == JsonValue::Kind::object ? unit.find("Header") : nullptr;
+            const auto* bmi    = unit.kind == JsonValue::Kind::object ? unit.find("BMI") : nullptr;
+            if (header != nullptr && bmi != nullptr && header->kind == JsonValue::Kind::string && bmi->kind == JsonValue::Kind::string) {
+                info.headerUnitImports.emplace_back(header->text, bmi->text);
+            } else {
+                info.headerUnits = true;
+            }
+        }
     }
     return info;
 }

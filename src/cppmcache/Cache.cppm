@@ -438,10 +438,16 @@ struct Context {
                 includes.push_back(native(dependency.path));
             }
             std::vector<std::pair<std::string, std::string>> imported;
+            std::vector<std::pair<std::string, std::string>> units;
             for (const auto& import : entry.imports) {
-                imported.emplace_back(import.name, native(modules.files.at(import.name)));
+                // A header unit is named by its header, the path MSVC reports it under.
+                if (std::ranges::contains(invocation.unnamedModuleFiles, import.name)) {
+                    units.emplace_back(native(import.name), native(modules.files.at(import.name)));
+                } else {
+                    imported.emplace_back(import.name, native(modules.files.at(import.name)));
+                }
             }
-            return writeText(cwd / invocation.depfile, renderSourceDependencies(native(invocation.source), includes, entry.reportedModule, imported));
+            return writeText(cwd / invocation.depfile, renderSourceDependencies(native(invocation.source), includes, entry.reportedModule, imported, units));
         }
         std::vector<std::string> prerequisites{invocation.source};
         for (const auto& dependency : entry.dependencies) {
@@ -1314,6 +1320,31 @@ int compileAndStore(Context& context) {
             if (!std::ranges::contains(importNames, name)) {
                 importNames.push_back(name);
             }
+        }
+    }
+    // MSVC's header units, named in its report by their header and BMI: the BMI is one of the
+    // command's /headerUnit, and the header, which MSVC looked up in the search path, is a
+    // dependency, so that one that comes to shadow it is seen.
+    for (const auto& [header, bmi] : deps.headerUnitImports) {
+        const fs::path bmiPath = comparablePath(absoluteNormal(context.cwd, bmi));
+        const auto     found   = std::ranges::find_if(context.modules.files, [&](const auto& module) {
+            return comparablePath(absoluteNormal(context.cwd, module.second)) == bmiPath;
+        });
+        if (found == context.modules.files.end()) {
+            return uncacheable("header unit absent from the command", header);
+        }
+        if (!std::ranges::contains(importNames, found->first)) {
+            importNames.push_back(found->first);
+        }
+        const std::string stored = context.storedPath(header);
+        if (!std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
+                return dependency.path == stored;
+            })) {
+            const auto info = store.fileInfo(absoluteNormal(context.cwd, header));
+            if (!info) {
+                return uncacheable("header of an imported header unit not found", header);
+            }
+            entry.dependencies.push_back({stored, info->digest});
         }
     }
     const auto& directImports = context.kind == CompilerKind::clang ? listedImports : deps.imports;
