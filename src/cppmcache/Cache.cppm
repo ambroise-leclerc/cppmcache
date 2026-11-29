@@ -1229,6 +1229,9 @@ int compileAndStore(Context& context) {
                 if (!inputInfo) {
                     return uncacheable("unreadable source of an imported BMI", input);
                 }
+                if (fs::last_write_time(absoluteNormal(context.cwd, input), error) >= started) {
+                    return uncacheable("input changed during the compilation", input);
+                }
                 entry.dependencies.push_back({stored, inputInfo->digest});
             }
         }
@@ -1629,6 +1632,11 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         {"cppmcache.compiler",           compilerIdentity},
         {  "cppmcache.format", std::string{formatVersion}},
     };
+    // Entries made before the sources of imported BMIs were recorded must not match a command that
+    // needs them: such a command gets keys of its own.
+    if (context.kind == CompilerKind::clang && !invocation.moduleFiles.empty() && requestsDebugInformation(invocation.keyArguments)) {
+        context.platform.emplace_back("cppmcache.bmi-sources", "1");
+    }
     // The working directory stays out of a relocatable key unless the outputs record it.
     if (context.baseDirectory.empty() || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
