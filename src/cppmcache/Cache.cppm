@@ -256,11 +256,13 @@ struct Context {
         // the modules it imports in turn from there, not from its own module map. A BMI compiled in
         // one target therefore points to the BMIs of that target: restored into another target, it
         // would make its importers read files that may not exist, or be stale. Where a unit provides
-        // a module, the paths of its imports are part of its action.
+        // a module, the paths of its imports are part of its action, as the module map spells them
+        // and GCC records them: relative ones are the same in every checkout, absolute ones are not,
+        // even under the relocation base.
         if (kind == CompilerKind::gcc && !entry.provides.empty()) {
             for (const auto& import : entry.imports) {
                 if (const auto found = modules.files.find(import.name); found != modules.files.end()) {
-                    tree.add("bmi-path/" + import.name, digestOf(treePath(found->second)));
+                    tree.add("bmi-path/" + import.name, digestOf(found->second));
                 }
             }
         }
