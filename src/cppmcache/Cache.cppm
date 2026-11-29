@@ -133,9 +133,10 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
 
 namespace cppmcache {
 
-// "7": entries made before tested headers were recorded among the known shadows would match
-// without them once such a header is removed, and are not read.
-constexpr std::string_view formatVersion      = "7";
+// "8": entries made before date and time macros were found by token pasting, in macro definitions
+// of the command line and after a splice in a raw string could serve an object that uses one, and
+// are not read. ("7": entries made before tested headers were recorded among the known shadows.)
+constexpr std::string_view formatVersion      = "8";
 constexpr std::size_t      maxManifestEntries = 32;
 
 // Environment variables that influence the compiler's output.
