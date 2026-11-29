@@ -135,9 +135,12 @@ struct Invocation {
     std::optional<Reason>              passthrough;         // why the command is passed to the compiler uncached, if it is
     // With -fdeps-format=, GCC no longer writes the `name.c++-module` rules in the dependency file.
     bool makeModuleRules = true;
-    // GCC, -fmodule-header: the command compiles a header into a header unit, whose BMI it writes,
-    // and no object file.
+    // -fmodule-header: the command compiles a header into a header unit, whose BMI it writes, and no
+    // object file.
     bool headerUnit = false;
+    // Clang: BMIs given with -fmodule-file=<path> and no name, as header units are. They are keyed
+    // by their path.
+    std::vector<std::string> unnamedModuleFiles;
     // GCC, -fmodule-only: the command writes the BMI of the module it provides and no object file.
     // CMake compiles that way the modules of an imported target, `std` among them.
     bool moduleOnly = false;
@@ -225,7 +228,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                           "--sysroot",    "-gcc-toolchain",
                                                           "-mllvm"};
     // Clang-specific options that fall outside the model: implicit modules, additional outputs.
-    static const std::set<std::string_view>       clangBypassExact{"-fmodules",
+    static const std::set<std::string_view> clangBypassExact{"-fmodules",
                                                              "-fimplicit-modules",
                                                              "-fimplicit-module-maps",
                                                              "--serialize-diagnostics",
@@ -235,13 +238,8 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                              "-working-directory",
                                                              "-fmodule-output",
                                                              "-ftime-trace"};
-    static const std::array<std::string_view, 7>  clangBypassPrefix{"-fprebuilt-module-path",
-                                                                   "-fmodule-map-file",
-                                                                   "-fmodules-cache-path",
-                                                                   "-ftime-trace=",
-                                                                   "-fmodule-header",
-                                                                   "-working-directory=",
-                                                                   "-fthinlto-index"};
+    static const std::array<std::string_view, 6>
+        clangBypassPrefix{"-fprebuilt-module-path", "-fmodule-map-file", "-fmodules-cache-path", "-ftime-trace=", "-working-directory=", "-fthinlto-index"};
     static const std::set<std::string_view>       bypassExact{"-E",
                                                         "-S",
                                                         "-M",
@@ -440,9 +438,16 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             invocation.moduleOutput = argument.substr(std::string_view{"-fmodule-output="}.size());
             invocation.keyArguments.emplace_back("-fmodule-output=<bmi>");
         } else if (clang && argument.starts_with("-fmodule-file=")) {
-            // Only the named form is accepted: the key designates a module by its name.
+            // The named form designates a module by its name. Without a name, Clang loads the file
+            // whatever it holds, as it does a header unit: it is designated by its path.
             const std::string_view value  = std::string_view{argument}.substr(std::string_view{"-fmodule-file="}.size());
             const auto             equals = value.find('=');
+            if (equals == std::string_view::npos && !value.empty()) {
+                invocation.moduleFiles[std::string{value}] = value;
+                invocation.unnamedModuleFiles.emplace_back(value);
+                invocation.keyArguments.push_back(argument);
+                continue;
+            }
             if (equals == std::string_view::npos || equals == 0 || equals + 1 == value.size()) {
                 bypass("-fmodule-file without a module name");
                 continue;
@@ -456,9 +461,13 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             }
             invocation.moduleMap = argument.substr(std::string_view{"-fmodule-mapper="}.size());
             invocation.keyArguments.emplace_back("-fmodule-mapper=<modmap>");
-        } else if (gcc && (argument == "-fmodule-header" || argument.starts_with("-fmodule-header="))) {
+        } else if ((gcc || clang) && (argument == "-fmodule-header" || argument.starts_with("-fmodule-header="))) {
+            // Clang writes the BMI as the output of the command, as --precompile does; GCC writes
+            // it where the module map says.
             invocation.headerUnit = true;
-            invocation.moduleOnly = true;
+            invocation.moduleOnly = gcc;
+            invocation.precompile = invocation.precompile || clang;
+            compileOnly           = compileOnly || clang;
             invocation.keyArguments.push_back(argument);
         } else if (gcc && argument == "-fmodule-only") {
             invocation.moduleOnly = true;
@@ -511,7 +520,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         } else if (explicitLanguage || sourceExtensions.contains(fs::path{argument}.extension().string())) {
             sources.push_back(argument);
             invocation.keyArguments.push_back(argument);
-        } else if (gcc && headerExtensions.contains(fs::path{argument}.extension().string())) {
+        } else if ((gcc || clang) && headerExtensions.contains(fs::path{argument}.extension().string())) {
             // A header is a source only for -fmodule-header, which may come later. It keeps its place
             // in the key: -x applies to the inputs that follow it.
             headers.push_back(argument);
@@ -532,7 +541,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     // --precompile writes a BMI only for a module interface; for another source Clang prints the
     // preprocessed text, and writes nothing that could be cached.
     static const std::set<std::string_view> interfaceExtensions{".cppm", ".ccm", ".cxxm", ".c++m", ".ixx", ".mpp", ".mxx"};
-    if (invocation.precompile && sources.size() == 1 && language != "c++-module"
+    if (invocation.precompile && !invocation.headerUnit && sources.size() == 1 && language != "c++-module"
         && !interfaceExtensions.contains(fs::path{sources.front()}.extension().string())) {
         bypass("--precompile of a source that is not a module interface", sources.front());
     }
@@ -543,7 +552,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     // A Clang precompiled header records the dates of the headers it holds, and Clang refuses it
     // when they differ: restored from the cache into a new checkout, it would make every unit that
     // uses it fail. Only one made with -fno-pch-timestamp is cached.
-    invocation.writesPrecompiledHeader = emitsPrecompiledHeader || language.ends_with("-header");
+    invocation.writesPrecompiledHeader = emitsPrecompiledHeader || (language.ends_with("-header") && !invocation.headerUnit);
     if (clang && invocation.writesPrecompiledHeader && timestampedPrecompiledHeader) {
         bypass("Clang precompiled header without -fno-pch-timestamp");
     }

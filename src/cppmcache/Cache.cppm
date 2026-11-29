@@ -1370,13 +1370,19 @@ int compileAndStore(Context& context) {
     // With debug information, Clang reads the sources of the modules it imports, and the object
     // depends on them: they are dependencies, although no dependency file names them. So are those
     // of the BMI the second phase of a two-phase compilation compiles, with or without it.
-    if (context.kind == CompilerKind::clang && (requestsDebugInformation(invocation.keyArguments) || invocation.sourceIsBmi)) {
+    // A BMI given by its path, as a header unit is, is found by its header, which Clang looks up in
+    // the search path: its sources are dependencies too, so that a header that comes to shadow it is
+    // seen.
+    const bool debug = requestsDebugInformation(invocation.keyArguments);
+    if (context.kind == CompilerKind::clang && (debug || invocation.sourceIsBmi || !invocation.unnamedModuleFiles.empty())) {
         std::vector<fs::path> bmis;
         if (invocation.sourceIsBmi) {
             bmis.push_back(context.sourceAbsolute);
         }
         for (const auto& import : entry.imports) {
-            bmis.push_back(absoluteNormal(context.cwd, context.modules.files.at(import.name)));
+            if (debug || invocation.sourceIsBmi || std::ranges::contains(invocation.unnamedModuleFiles, import.name)) {
+                bmis.push_back(absoluteNormal(context.cwd, context.modules.files.at(import.name)));
+            }
         }
         for (const auto& bmi : bmis) {
             const auto inputs = bmiInputFiles(context, bmi);

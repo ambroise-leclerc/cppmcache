@@ -181,7 +181,7 @@ const speclab::Register uncacheableCommands{
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "-fmodule-mapper=|server"}), "mapper that is not a file");
                       checks.expect(bypassed(CompilerKind::gcc, {"a.cppm", "--precompile", "-o", "a.pcm"}), "--precompile is Clang's");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodules"}), "Clang implicit modules");
-                      checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodule-file=a.pcm"}), "-fmodule-file without a name");
+                      checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodule-file=a="}), "-fmodule-file with a name and no file");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fprebuilt-module-path=."}), "implicit BMI lookup");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-Xclang", "-emit-module-interface"}), "-Xclang");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "-trigraphs"}), "trigraphs requested");
@@ -499,7 +499,7 @@ const speclab::Register precompiledHeaders{
 // GCC's header units: -fmodule-header compiles a header into a BMI, named in the module map by the
 // header's path, which is not a module name.
 const speclab::Register headerUnits{
-    "Driver: GCC's header units",
+    "Driver: header units",
     "unit,driver",
     [] {
         return speclab::Test("DRIVER-013")
@@ -510,7 +510,13 @@ const speclab::Register headerUnits{
                       checks.expect(!unit.passthrough && unit.headerUnit && unit.moduleOnly && unit.source == "foo.h", "-fmodule-header");
                       checks.expect(parseCommand(CompilerKind::gcc, {"-c", "foo.h"}).passthrough.has_value(),
                                     "a header compiled otherwise, into a precompiled header");
-                      checks.expect(parseCommand(CompilerKind::clang, {"-fmodule-header", "-c", "foo.h"}).passthrough.has_value(), "Clang's header units");
+                      const auto clangUnit = parseCommand(CompilerKind::clang, {"-std=c++23", "-fmodule-header=user", "foo.h", "-o", "foo.pcm"});
+                      checks.expect(!clangUnit.passthrough && clangUnit.headerUnit && clangUnit.precompile && clangUnit.object == "foo.pcm",
+                                    "Clang's header unit, written as the output");
+                      const auto clangImporter = parseCommand(CompilerKind::clang, {"-fmodule-file=units/foo.pcm", "-c", "m.cpp"});
+                      checks.expect(!clangImporter.passthrough && clangImporter.unnamedModuleFiles == Arguments{"units/foo.pcm"}
+                                        && clangImporter.moduleFiles.contains("units/foo.pcm"),
+                                    "a BMI given by its path is keyed by it");
                       checks.expect(isHeaderUnitName("./foo.h") && isHeaderUnitName("/usr/include/c++/16/vector") && isHeaderUnitName("C:/inc/a.h"),
                                     "header unit names");
                       checks.expect(!isHeaderUnitName("api") && !isHeaderUnitName("mdux.core") && !isHeaderUnitName("api:part"), "module names");
