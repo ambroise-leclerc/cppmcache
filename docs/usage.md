@@ -186,6 +186,31 @@ its output being the BMI. The second reads the BMI it compiles and those of the 
 writes no dependency file for it; it also reads the sources the BMIs were compiled from, so those,
 as `clang -module-file-info` lists them, are its dependencies.
 
+## Precompiled headers
+
+GCC and Clang precompiled headers are cached, as CMake's `target_precompile_headers()` writes
+them.
+
+- A unit that uses one does not name it, nor the headers it holds, in its dependency file: GCC
+  takes `p.h.gch` in place of a header named by `-include p.h`, Clang takes the file named by
+  `-include-pch`, or `p.h.pch` beside `p.h`. cppmcache watches the places where the compiler would
+  find one, as for a shadowing header, and a precompiled header found there is a dependency of the
+  unit: a change of its header, which changes it, recompiles the unit.
+- GCC writes a different precompiled header at every compilation, so its users miss whenever it is
+  compiled again, and hit when it comes from the cache.
+- Clang records the dates of the headers in a precompiled header and refuses it when they differ,
+  so one restored into another checkout would break every unit that uses it. A Clang precompiled
+  header is cached only when it is made with `-Xclang -fno-pch-timestamp`; otherwise it is passed
+  through, counted under `Clang precompiled header without -fno-pch-timestamp`, and its users are
+  still cached. With CMake, add the option to the targets that precompile headers.
+- Clang refuses a precompiled header whose headers have changed: those headers, as
+  `clang -module-file-info` lists them, are dependencies of a Clang unit that uses one. A change
+  of their dates alone, which Clang also refuses when the precompiled header has timestamps, is not
+  seen.
+- A precompiled header records the absolute paths of its headers: it is not shared between
+  checkouts.
+- MSVC's `/Yc` and `/Yu` are passed through.
+
 ## A module in several targets
 
 Two targets that list the same module interface compile it twice, each into its own BMI. The key of
@@ -366,8 +391,8 @@ cmake --install build --prefix ~/.local
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
   `-Xpreprocessor`, units that depend on a binary file other than a BMI, such as data read with
   `#embed`, and linking.
-- With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)). Precompiled headers are
-  not cached either. `/MP` is cached when the command has a single source, where it changes
+- With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)), nor precompiled headers
+  (`/Yc`, `/Yu`). `/MP` is cached when the command has a single source, where it changes
   nothing; a command with several sources is passed through. A `/sourceDependencies` report the
   command asks for is read like the one cppmcache asks for otherwise, and written on a hit, with
   absolute paths as MSVC writes them.
