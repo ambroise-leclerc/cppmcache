@@ -81,12 +81,20 @@ if(NOT FAMILY STREQUAL "msvc")
     endif()
 endif()
 
-if(FAMILY STREQUAL "gcc")
-    # What a build does for a module that is not compiled through the launcher, such as CMake's `std`
-    # with GCC. Only GCC is held to this: the interface digest ignores what its BMI says about the
-    # location, whereas a Clang BMI recompiled elsewhere is a different file. With Clang and MSVC a
-    # module is shared across locations when it comes from the cache, which the steps above cover. The direct command names the source by a relative path, as cppmcache itself would: an
-    # absolute one would be recorded in the BMI, and the BMI would then differ for a good reason.
+# What a build does for a module that is not compiled through the launcher, such as CMake's `std`
+# with GCC. Only GCC is held to this: the interface digest ignores what its BMI says about the
+# location, whereas a Clang or MSVC BMI recompiled elsewhere is a different file (with MSVC 19.52,
+# CI saw main.cpp miss). With Clang and MSVC a
+# module is shared across locations when it comes from the cache, which the steps above cover; for
+# them the step reports what happens. The direct command names the source by a relative path, as
+# cppmcache itself would: an absolute one would be recorded in the BMI, and the BMI would then differ
+# for a good reason.
+block()
+    if(FAMILY STREQUAL "gcc")
+        set(expected hit)
+    else()
+        set(expected any)
+    endif()
     message(STATUS "2b. the module is recompiled in the second checkout without the cache: its consumers stay cached")
     set(absolute_prefix "${SOURCE_PREFIX}")
     set(SOURCE_PREFIX "")
@@ -98,10 +106,14 @@ if(FAMILY STREQUAL "gcc")
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "direct compilation failed:\n${errors}")
     endif()
-    compile(main.cpp out/main.${OBJ} hit)
-    compile(api_impl.cpp out/api_impl.${OBJ} hit)
+    read_counter(hit hits_before)
+    compile(main.cpp out/main.${OBJ} ${expected})
+    compile(api_impl.cpp out/api_impl.${OBJ} ${expected})
+    read_counter(hit hits_after)
+    math(EXPR hits "${hits_after} - ${hits_before}")
+    message(STATUS "   ${FAMILY}: ${hits} of the 2 consumers stayed cached")
     expect_output("4 42")
-endif()
+endblock()
 
 message(STATUS "3. a unit changed in the second checkout compiles against the module restored from the first")
 file(APPEND "${WORK_DIR}/main.cpp" "// changed in the second checkout\n")
@@ -129,6 +141,32 @@ if(NOT FAMILY STREQUAL "msvc")
     compile(api.cppm out/api.${OBJ} miss)
     compile(api_impl.cpp out/api_impl.${OBJ} miss)
     compile(api_impl.cpp out/api_impl.${OBJ} hit)
+
+    # A prefix map of the checkout removes its location from the debug information. The map names
+    # the absolute directory of each checkout, but leaves the key in its relocated form.
+    message(STATUS "7. with debug information and a prefix map of the checkout, two checkouts share their entries")
+    use_checkout(sixth)
+    list(APPEND BASE_FLAGS "-ffile-prefix-map=${WORK_DIR}=.")
+    compile(api.cppm out/api.${OBJ} miss)
+    compile(api_impl.cpp out/api_impl.${OBJ} miss)
+    use_checkout(seventh/deeper)
+    list(APPEND BASE_FLAGS "-ffile-prefix-map=${WORK_DIR}=.")
+    compile(api.cppm out/api.${OBJ} hit)
+    compile(api_impl.cpp out/api_impl.${OBJ} hit)
+    file(STRINGS "${WORK_DIR}/out/api_impl.${OBJ}" located REGEX "sixth")
+    if(located)
+        message(FATAL_ERROR "the object restored in the second checkout names the first one: ${located}")
+    endif()
+
+    message(STATUS "8. a prefix map that does not cover the working directory keeps it in the key")
+    use_checkout(eighth)
+    list(APPEND BASE_FLAGS "-ffile-prefix-map=${WORK_DIR}/include=include")
+    compile(api.cppm out/api.${OBJ} miss)
+    compile(api_impl.cpp out/api_impl.${OBJ} miss)
+    use_checkout(ninth)
+    list(APPEND BASE_FLAGS "-ffile-prefix-map=${WORK_DIR}/include=include")
+    compile(api.cppm out/api.${OBJ} miss)
+    compile(api_impl.cpp out/api_impl.${OBJ} miss)
 endif()
 
 message(STATUS "relocation integration test (${FAMILY}) passed")

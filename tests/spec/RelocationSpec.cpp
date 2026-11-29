@@ -160,11 +160,84 @@ const speclab::Register workingDirectory{
                       checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-c", "a.cpp"}), "-g");
                       checks.expect(embedsWorkingDirectory(CompilerKind::clang, {"-ggdb3", "-c", "a.cpp"}), "-ggdb3");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g0", "-c", "a.cpp"}), "-g0 disables it");
-                      checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=/a=.", "-c", "a.cpp"}), "a prefix map removes it");
+                      checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=" + root + "=.", "-c", "a.cpp"}, cwd),
+                                    "a prefix map of a directory that contains it removes it");
+                      checks.expect(!embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-ffile-prefix-map=" + root + "/build=.", "-c", "a.cpp"}, cwd),
+                                    "a prefix map of the working directory itself removes it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=" + root + "/src=src", "-c", "a.cpp"}, cwd),
+                                    "a prefix map of the sources alone leaves it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fmacro-prefix-map=" + root + "=.", "-c", "a.cpp"}, cwd),
+                                    "a map of __FILE__ alone leaves it");
+                      checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-g", "-fdebug-compilation-dir=.", "-c", "a.cpp"}, cwd),
+                                    "a relative compilation directory removes it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::clang, {"-g", "-fcoverage-prefix-map=" + root + "=.", "-c", "a.cpp"}, cwd),
+                                    "a coverage map does not rewrite the debug information");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-ffile-prefix-map=" + root + "/bui=.", "-c", "a.cpp"}, cwd),
+                                    "a map that ends inside a component of the working directory leaves it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=" + root + "=foo=bar", "-c", "a.cpp"}, cwd),
+                                    "a map with two '=', which GCC and Clang split differently, leaves it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc,
+                                                           {"-g", "-fdebug-prefix-map=" + root + "=.", "-fdebug-prefix-map=" + outside + "=x", "-c", "a.cpp"},
+                                                           cwd),
+                                    "several maps, of which another may apply, leave it");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-gcc-toolchain", "/usr", "-c", "a.cpp"}),
                                     "-gcc-toolchain is not a debug option");
                       checks.expect(embedsWorkingDirectory(CompilerKind::msvc, {"/Z7", "/c", "a.cpp"}), "/Z7");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::msvc, {"/O2", "/c", "a.cpp"}), "MSVC without debug information");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
+const speclab::Register prefixMaps{"Relocation: prefix maps in the key", "unit,relocation", [] {
+                                       return speclab::Test("RELOC-007")
+                                           .Then("a directory under the base that a map replaces is written relative to the working directory",
+                                                 [] {
+                                                     const Arguments relocated = relocatePrefixMaps({"-g",
+                                                                                                     "-fdebug-prefix-map=" + root + "=.",
+                                                                                                     "-ffile-prefix-map=" + root + "/src=src",
+                                                                                                     "-fmacro-prefix-map=" + outside + "=sdk",
+                                                                                                     "-fprofile-prefix-map=" + root + "=a=b",
+                                                                                                     "-ffile-prefix-map=" + root + "/=.",
+                                                                                                     "-ffile-prefix-map=" + root + "/build/../src=src",
+                                                                                                     "-ffile-prefix-map=noequals",
+                                                                                                     "-ffile-prefix-map=..=.",
+                                                                                                     "-I" + root + "/include"},
+                                                                                                    cwd,
+                                                                                                    base);
+                                                     const Arguments expected{"-g",
+                                                                              "-fdebug-prefix-map=<cwd>/..=.",
+                                                                              "-ffile-prefix-map=<cwd>/../src=src",
+                                                                              "-fmacro-prefix-map=" + outside + "=sdk",
+                                                                              "-fprofile-prefix-map=" + root + "=a=b",
+                                                                              "-ffile-prefix-map=<cwd>/../=.",
+                                                                              "-ffile-prefix-map=" + root + "/build/../src=src",
+                                                                              "-ffile-prefix-map=noequals",
+                                                                              "-ffile-prefix-map=..=.",
+                                                                              "-I" + root + "/include"};
+                                                     Assertions::assertTrue(relocated == expected,
+                                                                            "prefix maps relocated, other options and outside directories unchanged");
+                                                 })
+                                           .Execute();
+                                   }};
+
+const speclab::Register mapsBeyond{
+    "Relocation: a prefix map rewrites the paths its text begins",
+    "unit,relocation",
+    [] {
+        return speclab::Test("RELOC-008")
+            .Then("a path outside the directory whose text begins with it is told apart",
+                  [] {
+                      std::vector<std::string> relocated;
+                      static_cast<void>(
+                          relocatePrefixMaps({"-ffile-prefix-map=" + root + "=.", "-ffile-prefix-map=" + outside + "=sdk"}, cwd, base, &relocated));
+                      Checks checks;
+                      checks.expect(relocated == std::vector<std::string>{root}, "only the map under the base is listed");
+                      checks.expect(mapsOutside(root, root + "-other/x.h"), "a sibling whose name extends the directory");
+                      checks.expect(!mapsOutside(root, root + "/src/x.h"), "a path under the directory");
+                      checks.expect(!mapsOutside(root, root), "the directory itself");
+                      checks.expect(!mapsOutside(root + "/", root + "-other/x.h"), "a map with a trailing separator");
+                      checks.expect(!mapsOutside(root, outside + "/x.h"), "an unrelated path");
                       checks.raise();
                   })
             .Execute();

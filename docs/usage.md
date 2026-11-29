@@ -70,13 +70,27 @@ export CPPMCACHE_BASEDIR=$PWD        # the directory that holds both the sources
   with**, so its outputs do not record the location either. Diagnostics then show relative paths.
 - Paths outside it, such as system headers, stay absolute: they must be the same wherever the cache
   is shared. Paths inside macro definitions are never rewritten.
-- The working directory leaves the key, unless the command produces debug information without a
-  `-fdebug-prefix-map`, because the object then records it.
+- The working directory leaves the key, unless the object records it: with debug information, and
+  no `-fdebug-prefix-map=` or `-ffile-prefix-map=` whose old directory contains the working
+  directory, nor a relative `-fdebug-compilation-dir=` (Clang).
+- A prefix map names the checkout by its absolute path. In the key, the directory it replaces is
+  written relative to the working directory when it lies under the base, as other paths are, so
+  `-ffile-prefix-map=$PWD=.` gives the same key in every checkout. The compiler still receives the
+  map as written. This applies to `-fdebug-prefix-map=`, `-ffile-prefix-map=`,
+  `-fmacro-prefix-map=`, `-fprofile-prefix-map=` and `-fcoverage-prefix-map=`, given once each
+  with a single `=`: GCC and Clang read other forms differently, and they are left as written.
+- The compiler compares the text of a map's directory, so a map of `/src/a` also rewrites
+  `/src/ab/x.h`. A compilation that reads such a file is not stored. A path that only a `#line`
+  directive names is not checked: a source that names the absolute path of another checkout in
+  one would be served the object of that checkout.
+- The build tree may lie outside the base directory, provided it keeps the same position relative
+  to it in every checkout: the paths under the base are written relative to the working directory.
 - Two machines also need the same compiler identity. The default one includes the date of the
   executable; `CPPMCACHE_COMPILERCHECK=content` uses its content instead.
 
 Measured on this repository, built by CMake from one directory and then from another with the same
-cache: 37 misses, then 37 hits.
+cache: 37 misses, then 37 hits. Every such measurement so far used two directories of one machine;
+sharing between two machines through a remote cache has not been measured yet.
 
 ## Sharing a cache between machines
 
