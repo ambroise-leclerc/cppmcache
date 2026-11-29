@@ -174,7 +174,6 @@ const speclab::Register uncacheableCommands{
                       Checks checks;
                       checks.expect(bypassed(CompilerKind::gcc, {"a.cpp", "-o", "a"}), "linking");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "b.cpp"}), "several sources");
-                      checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "--coverage"}), "coverage");
                       checks.expect(bypassed(CompilerKind::gcc, {"-E", "a.cpp"}), "preprocessing only");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "@absent.rsp"}), "unreadable response file");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "-fmodule-mapper=|server"}), "mapper that is not a file");
@@ -323,5 +322,45 @@ const speclab::Register depfileDriveLetters{"Dependencies: Windows drive letters
                                                           })
                                                     .Execute();
                                             }};
+
+// Coverage and split debug information write a file beside the object, which is cached with it.
+// -MP only changes the dependency file, which cppmcache writes on a hit.
+const speclab::Register besideObject{
+    "Driver: coverage, split debug information and -MP are cached",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-008")
+            .Then("each is recognised, and the file beside the object is named after it",
+                  [] {
+                      const auto parse = [](CompilerKind kind, Arguments arguments) {
+                          return parseCommand(kind, arguments);
+                      };
+                      const auto coverage  = parse(CompilerKind::gcc, {"-c", "a.cpp", "-o", "obj/a.cpp.o", "--coverage"});
+                      const auto notes     = parse(CompilerKind::gcc, {"-c", "a.cpp", "-ftest-coverage"});
+                      const auto arcs      = parse(CompilerKind::clang, {"-c", "a.cpp", "-fprofile-arcs"});
+                      const auto split     = parse(CompilerKind::gcc, {"-c", "a.cpp", "-g", "-gsplit-dwarf"});
+                      const auto single    = parse(CompilerKind::clang, {"-c", "a.cpp", "-g", "-gsplit-dwarf=single"});
+                      const auto phony     = parse(CompilerKind::gcc, {"-c", "a.cpp", "-MD", "-MP"});
+                      const auto generated = parse(CompilerKind::gcc, {"-c", "a.cpp", "-fprofile-generate"});
+                      Checks     checks;
+                      checks.expect(!coverage.passthrough && coverage.coverageNotes && coverage.coverageData, "--coverage");
+                      checks.expect(!notes.passthrough && notes.coverageNotes && !notes.coverageData, "-ftest-coverage");
+                      checks.expect(!arcs.passthrough && !arcs.coverageNotes && arcs.coverageData, "-fprofile-arcs");
+                      checks.expect(!split.passthrough && split.splitDwarf, "-gsplit-dwarf");
+                      checks.expect(!single.passthrough && !single.splitDwarf && single.splitDwarfSingle, "Clang's single-file form writes no .dwo");
+                      checks.expect(!phony.passthrough && phony.phonyTargets, "-MP");
+                      checks.expect(generated.passthrough.has_value(), "other profiling options are still passed through");
+                      checks.expect(std::ranges::contains(coverage.keyArguments, std::string{"--coverage"}), "coverage in the key");
+                      checks.expect(!std::ranges::contains(phony.keyArguments, std::string{"-MP"}), "-MP is not in the key");
+                      checks.expect(cppmcache::besideObject("obj/a.cpp.o", ".gcno") == std::filesystem::path{"obj/a.cpp.gcno"}.string(),
+                                    "notes named after the object");
+                      checks.expect(cppmcache::besideObject("obj/c", ".dwo") == std::filesystem::path{"obj/c.dwo"}.string(), "an object without extension");
+                      const std::string rendered = renderDepfile("a.o", {"a.cpp", "a.h", "b.h"}, {}, {}, true);
+                      checks.expect(rendered.ends_with("\na.h:\nb.h:\n") && !rendered.contains("a.cpp:\n"),
+                                    "-MP: an empty rule per header, none for the source");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
 
 }  // namespace

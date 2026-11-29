@@ -183,6 +183,12 @@ void writeText(const fs::path& path, std::string_view text) {
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
 }
 
+// A generator seeded once per process, for names that must not collide with existing files.
+std::mt19937_64& randomEngine() {
+    static std::mt19937_64 engine{(static_cast<std::uint64_t>(std::random_device{}()) << 32) ^ std::random_device{}()};
+    return engine;
+}
+
 // Everything that is common to lookup and storage for a given call.
 struct Context {
     Store&                    store;
@@ -298,6 +304,12 @@ struct Context {
         if (!invocation.moduleOnly) {
             full.outputPaths.emplace_back("obj");
         }
+        if (invocation.splitDwarf) {
+            full.outputPaths.emplace_back("dwo");
+        }
+        if (invocation.coverageNotes) {
+            full.outputPaths.emplace_back("gcno");
+        }
         for (const auto& name : entry.provides) {
             full.outputPaths.push_back("bmi/" + name);
         }
@@ -311,6 +323,9 @@ struct Context {
     std::optional<fs::path> outputPath(std::string_view logical) const {
         if (logical == "obj") {
             return cwd / invocation.object;
+        }
+        if (logical == "dwo" || logical == "gcno") {
+            return cwd / besideObject(invocation.object, logical == "dwo" ? ".dwo" : ".gcno");
         }
         if (logical == "bmi" && !invocation.moduleOutput.empty()) {
             return absoluteNormal(cwd, invocation.moduleOutput);
@@ -356,7 +371,7 @@ struct Context {
                 }
             }
         }
-        writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct));
+        writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct, invocation.phonyTargets));
     }
 };
 
@@ -892,10 +907,64 @@ int compileAndStore(Context& context) {
         }
     }
 
+    // A `.dwo` or `.gcno` file is not written by every such command: Clang writes no `.dwo` without
+    // -g. The previous one is set aside while the compiler runs, so that one present afterwards is
+    // this compilation's, which no comparison of dates can tell on a file system with coarse times.
+    // It is put back if the compiler wrote none, as it would have stayed without the cache.
+    // Anything but a regular file, such as a symbolic link or a directory, is left alone for the
+    // compiler to handle as it would without the cache, and so is a file that cannot be moved: the
+    // result is then not stored.
+    std::vector<std::pair<fs::path, fs::path>> setAside;
+    std::optional<Reason>                      sidecarUnknown;
+    for (const auto& [wanted, logical] : {
+             std::pair{   invocation.splitDwarf,  "dwo"},
+             std::pair{invocation.coverageNotes, "gcno"}
+    }) {
+        std::error_code error;
+        const fs::path  path = *context.outputPath(logical);
+        if (!wanted || !fs::exists(fs::symlink_status(path, error))) {
+            continue;
+        }
+        if (!fs::is_regular_file(fs::symlink_status(path, error))) {
+            sidecarUnknown = Reason{std::format("existing .{} path is not a regular file", logical), path.generic_string()};
+            continue;
+        }
+        // A name of its own, so that no file of the user is replaced.
+        fs::path aside;
+        do {
+            aside  = path;
+            aside += std::format(".cppmcache-{:016x}", std::uniform_int_distribution<std::uint64_t>{}(randomEngine()));
+        } while (fs::exists(fs::symlink_status(aside, error)));
+        fs::rename(path, aside, error);
+        if (error) {
+            sidecarUnknown = Reason{std::format("existing .{} file cannot be set aside", logical), path.generic_string()};
+        } else {
+            setAside.emplace_back(path, aside);
+        }
+    }
+
     const auto started = fs::file_time_type::clock::now();
     context.phase("prepare");
     const int exitCode = executeCaptured(commandLine, capturedOutput, capturedError);
     context.phase("compile");
+    std::set<std::string> sidecarsWritten;
+    for (const auto& [wanted, logical] : {
+             std::pair{   invocation.splitDwarf,  "dwo"},
+             std::pair{invocation.coverageNotes, "gcno"}
+    }) {
+        std::error_code error;
+        if (wanted && fs::exists(*context.outputPath(logical), error)) {
+            sidecarsWritten.insert(logical);
+        }
+    }
+    for (const auto& [path, aside] : setAside) {
+        std::error_code error;
+        if (fs::exists(path, error)) {
+            fs::remove(aside, error);
+        } else {
+            fs::rename(aside, path, error);
+        }
+    }
     const std::string standardOutput = readFile(capturedOutput).value_or("");
     const std::string standardError  = readFile(capturedError).value_or("");
     const auto        depText        = readFile(depfile);
@@ -920,6 +989,9 @@ int compileAndStore(Context& context) {
         context.log("uncacheable", reason.text());
         return exitCode;
     };
+    if (sidecarUnknown) {
+        return uncacheable(sidecarUnknown->category, sidecarUnknown->detail);
+    }
     if (!depText) {
         return uncacheable("dependency file missing");
     }
@@ -1141,6 +1213,12 @@ int compileAndStore(Context& context) {
     }
     if (!invocation.moduleOutput.empty() && !addOutput("bmi")) {
         return uncacheable("produced BMI not found");
+    }
+    // A `.dwo` or `.gcno` file that the compilation did not write is left out, and not restored.
+    for (const auto& logical : sidecarsWritten) {
+        if (!addOutput(logical)) {
+            return uncacheable(std::format("produced .{} file not readable", logical), context.outputPath(logical)->generic_string());
+        }
     }
 
     const auto [action, actionDigest] = context.action(entry);
@@ -1375,6 +1453,16 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
 
     context.command.arguments.push_back(compilerReal.filename().string());
     std::ranges::copy(invocation.keyArguments, std::back_inserter(context.command.arguments));
+    // The object records the name of its `.dwo` file, which follows the object's path, and with
+    // coverage the absolute path of its `.gcda` file, while the `.gcno` file records the working
+    // directory: those paths are part of the key.
+    if (invocation.splitDwarf || invocation.splitDwarfSingle) {
+        context.command.arguments.push_back("<object>=" + invocation.object);
+    }
+    if (invocation.coverageData || invocation.coverageNotes) {
+        context.command.arguments.push_back("<absolute object>=" + absoluteNormal(context.cwd, invocation.object).generic_string());
+        context.command.arguments.push_back("<working directory>=" + context.cwd.generic_string());
+    }
     for (const char* name : hashedEnvironment) {
         if (const auto value = environment(name)) {
             context.command.environment.emplace_back(name, *value);

@@ -65,7 +65,26 @@ struct Invocation {
     // GCC, -fmodule-only: the command writes the BMI of the module it provides and no object file.
     // CMake compiles that way the modules of an imported target, `std` among them.
     bool moduleOnly = false;
+    // -MP: the dependency file has an empty rule for each prerequisite.
+    bool phonyTargets = false;
+    // -gsplit-dwarf: the debug information goes to a `.dwo` file named after the object, whose
+    // name the object records.
+    bool splitDwarf = false;
+    // -gsplit-dwarf=single (Clang): the debug information stays in the object, which names itself
+    // as its `.dwo` file.
+    bool splitDwarfSingle = false;
+    // --coverage, -ftest-coverage: the compiler writes a `.gcno` file named after the object.
+    bool coverageNotes = false;
+    // --coverage, -fprofile-arcs: the object records the absolute path of its `.gcda` file, which
+    // is named after the object.
+    bool coverageData = false;
 };
+
+// Path of a file the compiler writes beside the object, named after it: `obj/a.cpp.o` gives
+// `obj/a.cpp.dwo` and `obj/a.cpp.gcno`.
+std::string besideObject(std::string_view object, std::string_view extension) {
+    return fs::path{object}.replace_extension(extension).string();
+}
 
 // Whether an option turns on trigraph replacement, which happens before lines are spliced: `??/` at
 // the end of a line then splices it, and the scan of `__has_include` tests, which does not replace
@@ -135,13 +154,8 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                         "-M",
                                                         "-MM",
                                                         "-MMD",
-                                                        "-MP",
                                                         "-MG",
                                                         "-MJ",
-                                                        "--coverage",
-                                                        "-coverage",
-                                                        "-gsplit-dwarf",
-                                                        "-ftest-coverage",
                                                         "-fbranch-probabilities",
                                                         "-fstack-usage",
                                                         "-fcallgraph-info",
@@ -224,6 +238,23 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                 invocation.macroDefinitions.push_back(argument.substr(std::string_view{"--define-macro="}.size()));
                 invocation.keyArguments.push_back(argument);
             }
+            continue;
+        }
+        // Coverage and split debug information write files beside the object, which are cached with it.
+        if (argument == "--coverage" || argument == "-coverage" || argument == "-ftest-coverage" || argument == "-fprofile-arcs") {
+            invocation.coverageNotes = invocation.coverageNotes || argument != "-fprofile-arcs";
+            invocation.coverageData  = invocation.coverageData || argument != "-ftest-coverage";
+            invocation.keyArguments.push_back(argument);
+            continue;
+        }
+        if (argument == "-gsplit-dwarf" || (clang && (argument == "-gsplit-dwarf=split" || argument == "-gsplit-dwarf=single"))) {
+            invocation.splitDwarf       = argument != "-gsplit-dwarf=single";
+            invocation.splitDwarfSingle = argument == "-gsplit-dwarf=single";
+            invocation.keyArguments.push_back(argument);
+            continue;
+        }
+        if (argument == "-MP") {
+            invocation.phonyTargets = true;
             continue;
         }
         if (bypassExact.contains(argument) || (clang && clangBypassExact.contains(argument))) {
@@ -674,7 +705,8 @@ DepInfo parseDepfile(std::string_view text) {
 std::string renderDepfile(std::string_view                                        target,
                           const std::vector<std::string>&                         prerequisites,
                           const std::vector<std::pair<std::string, std::string>>& providedFiles,
-                          const std::vector<std::string>&                         imports) {
+                          const std::vector<std::string>&                         imports,
+                          bool                                                    phonyTargets = false) {
     const std::string escapedTarget = detail::makeEscape(target);
     // Like GCC, a unit that provides a module declares its BMIs as targets alongside the object.
     std::string out = escapedTarget;
@@ -695,6 +727,13 @@ std::string renderDepfile(std::string_view                                      
     }
     for (const auto& name : imports) {
         out += std::format("CXX_IMPORTS += {}{}\n", name, detail::moduleSuffix);
+    }
+    // -MP, as GCC writes it: an empty rule for every prerequisite but the first, the source, so
+    // that a removed header does not stop make.
+    if (phonyTargets) {
+        for (const auto& prerequisite : prerequisites | std::views::drop(1)) {
+            out += std::format("{}:\n", detail::makeEscape(prerequisite));
+        }
     }
     return out;
 }
