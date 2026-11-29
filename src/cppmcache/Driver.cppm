@@ -135,6 +135,10 @@ struct Invocation {
     std::optional<Reason>              passthrough;         // why the command is passed to the compiler uncached, if it is
     // With -fdeps-format=, GCC no longer writes the `name.c++-module` rules in the dependency file.
     bool makeModuleRules = true;
+    // MSVC: the command makes (/Yc) or uses (/Yu) the precompiled header that /Fp names.
+    bool        createsMsvcPch = false;
+    bool        usesMsvcPch    = false;
+    std::string msvcPch;
     // -fmodule-header: the command compiles a header into a header unit, whose BMI it writes, and no
     // object file.
     bool headerUnit = false;
@@ -604,8 +608,8 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
                                                         "help",
                                                         "HELP",
                                                         "ifcOnly"};
-    static const std::array<std::string_view, 16>
-        bypassPrefix{"Yc", "Yu", "Fp", "FA", "Fa", "FR", "Fr", "Fe", "Fm", "Fi", "doc", "headerUnit", "sourceDependencies:", "analyze", "clr", "Fx"};
+    static const std::array<std::string_view, 13>
+        bypassPrefix{"FA", "Fa", "FR", "Fr", "Fe", "Fm", "Fi", "doc", "headerUnit", "sourceDependencies:", "analyze", "clr", "Fx"};
 
     Invocation               invocation;
     bool                     compileOnly = false;
@@ -669,6 +673,10 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
                 invocation.includeDirectories.push_back(arguments[i + 1]);
             }
             static const std::set<std::string_view> clangClBypass{"interface", "internalPartition", "ifcOutput", "reference", "sourceDependencies", "Xclang"};
+            if (option.starts_with("Yc") || option.starts_with("Yu")) {
+                bypass("unsupported option /Y* for clang-cl", argument);
+                continue;
+            }
             if (clangClBypass.contains(option) || option.starts_with("clang:")) {
                 bypass(std::format("unsupported option /{}{} for clang-cl",
                                    option.starts_with("clang:") ? "clang:" : option,
@@ -713,6 +721,13 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
             }
         } else if (option.starts_with("Fo")) {
             invocation.object = joined("Fo");
+        } else if (!clangCl && (option.starts_with("Yc") || option.starts_with("Yu"))) {
+            // A precompiled header, made (/Yc) or used (/Yu), in the file /Fp names.
+            (option.starts_with("Yc") ? invocation.createsMsvcPch : invocation.usesMsvcPch) = true;
+            invocation.keyArguments.push_back(std::format("/{}", option));
+        } else if (!clangCl && option.starts_with("Fp")) {
+            // An output with /Yc, an input with /Yu: its path stays out of the key.
+            invocation.msvcPch = joined("Fp");
         } else if (option.starts_with("Fd")) {
             // The PDB name only matters with /Zi, which is not cached.
             static_cast<void>(joined("Fd"));
@@ -764,6 +779,18 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
 
     if (!compileOnly) {
         bypass("not a compilation (/c missing)");
+    }
+    if (invocation.createsMsvcPch && invocation.usesMsvcPch) {
+        bypass("both /Yc and /Yu");
+    }
+    if ((invocation.createsMsvcPch || invocation.usesMsvcPch) && invocation.msvcPch.empty()) {
+        bypass("precompiled header without /Fp");
+    }
+    if (invocation.msvcPch.ends_with('/') || invocation.msvcPch.ends_with('\\')) {
+        bypass("/Fp naming a directory", invocation.msvcPch);
+    }
+    if (!invocation.createsMsvcPch && !invocation.usesMsvcPch) {
+        invocation.msvcPch.clear();
     }
     if (sources.size() != 1) {
         bypass(sources.empty() ? "no source file" : "several source files", std::format("{} source files", sources.size()));

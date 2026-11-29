@@ -354,6 +354,9 @@ struct Context {
         if (invocation.coverageNotes) {
             full.outputPaths.emplace_back("gcno");
         }
+        if (invocation.createsMsvcPch) {
+            full.outputPaths.emplace_back("pch");
+        }
         for (const auto& name : entry.provides) {
             full.outputPaths.push_back("bmi/" + name);
         }
@@ -367,6 +370,9 @@ struct Context {
     std::optional<fs::path> outputPath(std::string_view logical) const {
         if (logical == "obj") {
             return cwd / invocation.object;
+        }
+        if (logical == "pch" && invocation.createsMsvcPch) {
+            return absoluteNormal(cwd, invocation.msvcPch);
         }
         if (logical == "dwo" || logical == "gcno") {
             return cwd / besideObject(invocation.object, logical == "dwo" ? ".dwo" : ".gcno");
@@ -628,6 +634,10 @@ std::vector<fs::path> precompiledHeaderCandidates(Context& context) {
     std::vector<fs::path> candidates;
     for (const auto& file : context.invocation.includedPrecompiledHeaders) {
         candidates.push_back(absoluteNormal(context.cwd, file));
+    }
+    // MSVC's, named by /Fp, when the command uses it.
+    if (context.invocation.usesMsvcPch) {
+        candidates.push_back(absoluteNormal(context.cwd, context.invocation.msvcPch));
     }
     if (context.invocation.forcedIncludes.empty() || !ensureSearchPath(context)) {
         return candidates;
@@ -1268,7 +1278,7 @@ int compileAndStore(Context& context) {
         // A BMI absent from the table is an indirect import: GCC finds it through the path recorded
         // in the BMI that imports it. It is therefore tied to its path, like a header.
         const bool binaryInterface = absolute.extension() == ".gcm" || absolute.extension() == ".bmi" || absolute.extension() == ".pcm"
-                                     || absolute.extension() == ".ifc" || absolute.extension() == ".gch";
+                                     || absolute.extension() == ".ifc" || absolute.extension() == ".gch" || absolute.extension() == ".pch";
         if (binaryInterface) {
             entry.dependencies.push_back({context.storedPath(prerequisite), info->digest});
             continue;
@@ -1553,6 +1563,9 @@ int compileAndStore(Context& context) {
     if (!invocation.moduleOutput.empty() && !addOutput("bmi")) {
         return uncacheable("produced BMI not found");
     }
+    if (invocation.createsMsvcPch && !addOutput("pch")) {
+        return uncacheable("produced precompiled header not found", invocation.msvcPch);
+    }
     // A `.dwo` or `.gcno` file that the compilation did not write is left out, and not restored.
     for (const auto& logical : sidecarsWritten) {
         if (!addOutput(logical)) {
@@ -1830,7 +1843,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // phase of a two-phase compilation read: one made in another checkout would lead them there.
     // A precompiled header records them too, and Clang checks them when it reads one.
     const bool clangBmi = (context.kind == CompilerKind::clang && (!invocation.moduleOutput.empty() || invocation.precompile))
-                          || invocation.writesPrecompiledHeader;
+                          || invocation.writesPrecompiledHeader || invocation.createsMsvcPch;
     if (context.baseDirectory.empty() || clangBmi || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
     }
