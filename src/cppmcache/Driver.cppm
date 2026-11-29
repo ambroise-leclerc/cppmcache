@@ -424,8 +424,8 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
                                                         "help",
                                                         "HELP",
                                                         "ifcOnly"};
-    static const std::array<std::string_view, 17>
-        bypassPrefix{"MP", "Yc", "Yu", "Fp", "FA", "Fa", "FR", "Fr", "Fe", "Fm", "Fi", "doc", "headerUnit", "sourceDependencies", "analyze", "clr", "Fx"};
+    static const std::array<std::string_view, 16>
+        bypassPrefix{"Yc", "Yu", "Fp", "FA", "Fa", "FR", "Fr", "Fe", "Fm", "Fi", "doc", "headerUnit", "sourceDependencies:", "analyze", "clr", "Fx"};
 
     Invocation               invocation;
     bool                     compileOnly = false;
@@ -482,6 +482,19 @@ Invocation parseMsvc(const std::vector<std::string>& arguments) {
         } else if (option == "c") {
             compileOnly = true;
             invocation.keyArguments.emplace_back("/c");
+        } else if (option.starts_with("MP") && std::ranges::all_of(option.substr(2), [](char c) {
+                       return c >= '0' && c <= '9';
+                   })) {
+            // /MP compiles several sources in parallel, and changes nothing for a single one: a
+            // command with several sources is passed through anyway. It stays in the key: with some
+            // options, such as /showIncludes, MSVC warns that it ignores it.
+            invocation.keyArguments.push_back(std::format("/{}", option));
+        } else if (option == "sourceDependencies") {
+            // The report the command asks for; cppmcache reads it, and writes it on a hit.
+            invocation.depfile = next();
+            if (invocation.depfile.ends_with('/') || invocation.depfile.ends_with('\\')) {
+                bypass("/sourceDependencies naming a directory", invocation.depfile);
+            }
         } else if (option.starts_with("Fo")) {
             invocation.object = joined("Fo");
         } else if (option.starts_with("Fd")) {
@@ -1197,6 +1210,51 @@ relocatePrefixMaps(std::vector<std::string> keyArguments, const fs::path& cwd, c
         }
     }
     return keyArguments;
+}
+
+namespace detail {
+
+std::string jsonString(std::string_view text) {
+    std::string quoted{'"'};
+    for (const char c : text) {
+        if (c == '"' || c == '\\') {
+            quoted.push_back('\\');
+            quoted.push_back(c);
+        } else if (static_cast<unsigned char>(c) < 0x20) {
+            quoted += std::format("\\u{:04x}", static_cast<unsigned>(c));
+        } else {
+            quoted.push_back(c);
+        }
+    }
+    quoted.push_back('"');
+    return quoted;
+}
+
+}  // namespace detail
+
+// Writes a report in the form of MSVC's /sourceDependencies, for a hit: the paths are absolute, as
+// MSVC writes them. `imports` are (module name, BMI path) pairs.
+std::string renderSourceDependencies(std::string_view                                        source,
+                                     const std::vector<std::string>&                         includes,
+                                     std::string_view                                        providedModule,
+                                     const std::vector<std::pair<std::string, std::string>>& imports) {
+    std::string out = std::format(
+        "{{\n    \"Version\": \"1.2\",\n    \"Data\": {{\n        \"Source\": {},\n        \"ProvidedModule\": {},\n        \"Includes\": [",
+        detail::jsonString(source),
+        detail::jsonString(providedModule));
+    for (std::size_t i = 0; i < includes.size(); ++i) {
+        out += std::format("{}\n            {}", i == 0 ? "" : ",", detail::jsonString(includes[i]));
+    }
+    out += includes.empty() ? "],\n        \"ImportedModules\": [" : "\n        ],\n        \"ImportedModules\": [";
+    for (std::size_t i = 0; i < imports.size(); ++i) {
+        out += std::format("{}\n            {{\n                \"Name\": {},\n                \"BMI\": {}\n            }}",
+                           i == 0 ? "" : ",",
+                           detail::jsonString(imports[i].first),
+                           detail::jsonString(imports[i].second));
+    }
+    out += imports.empty() ? "],\n" : "\n        ],\n";
+    out += "        \"ImportedHeaderUnits\": []\n    }\n}\n";
+    return out;
 }
 
 // Reads the report MSVC writes with /sourceDependencies: the headers included, the module

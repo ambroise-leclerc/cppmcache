@@ -44,6 +44,9 @@ struct ManifestEntry {
     // while exactly these exist there: one that appears can win an include or turn a test true, and
     // one that disappears can turn a test false without being a dependency.
     std::vector<std::string> knownShadows;
+    // MSVC: the module the unit provides, as /sourceDependencies names it. The BMI is the
+    // /ifcOutput of the command, so the name is needed only to write that report on a hit.
+    std::string reportedModule;
 
     friend bool operator==(const ManifestEntry&, const ManifestEntry&) = default;
 };
@@ -71,6 +74,9 @@ std::string encodeManifest(const std::vector<ManifestEntry>& entries) {
         for (const auto& path : entry.knownShadows) {
             writer.message(4, path);
         }
+        if (!entry.reportedModule.empty()) {
+            writer.message(5, entry.reportedModule);
+        }
         manifest.message(1, writer.take());
     }
     return manifest.take();
@@ -96,6 +102,10 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
             }
             if (field->number == 4) {
                 entry.knownShadows.emplace_back(field->data);
+                continue;
+            }
+            if (field->number == 5) {
+                entry.reportedModule = field->data;
                 continue;
             }
             std::string text;
@@ -401,6 +411,22 @@ struct Context {
     bool writeDepfile(const ManifestEntry& entry) const {
         if (invocation.depfile.empty()) {
             return true;
+        }
+        if (kind == CompilerKind::msvc) {
+            const auto native = [&](const std::string& path) {
+                // The report is UTF-8, whatever the code page of the process.
+                const std::u8string text = absoluteNormal(cwd, path).make_preferred().u8string();
+                return std::string{text.begin(), text.end()};
+            };
+            std::vector<std::string> includes;
+            for (const auto& dependency : entry.dependencies) {
+                includes.push_back(native(dependency.path));
+            }
+            std::vector<std::pair<std::string, std::string>> imported;
+            for (const auto& import : entry.imports) {
+                imported.emplace_back(import.name, native(modules.files.at(import.name)));
+            }
+            return writeText(cwd / invocation.depfile, renderSourceDependencies(native(invocation.source), includes, entry.reportedModule, imported));
         }
         std::vector<std::string> prerequisites{invocation.source};
         for (const auto& dependency : entry.dependencies) {
@@ -711,6 +737,11 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
 
 // Whether a manifest entry describes the current state of the files.
 bool entryMatches(Context& context, const ManifestEntry& entry) {
+    // An entry made before the name of the provided module was recorded cannot write the
+    // /sourceDependencies report of an interface.
+    if (context.kind == CompilerKind::msvc && !context.invocation.depfile.empty() && !context.invocation.moduleOutput.empty() && entry.reportedModule.empty()) {
+        return false;
+    }
     if (!context.mappedDirectories.empty()) {
         std::vector<std::string> paths{context.invocation.source};
         for (const auto& dependency : entry.dependencies) {
@@ -897,8 +928,8 @@ int compileAndStore(Context& context) {
     const bool               msvc        = context.kind == CompilerKind::msvc;
     std::vector<std::string> commandLine = context.compileCommand;
     fs::path                 depfile     = context.cwd / invocation.depfile;
-    const bool               ownDepfile  = msvc || invocation.depfile.empty();
-    if (msvc) {
+    const bool               ownDepfile  = invocation.depfile.empty();
+    if (msvc && ownDepfile) {
         depfile = store.temporaryFile(".json");
         commandLine.insert(commandLine.end(), {"/sourceDependencies", depfile.string()});
     } else if (ownDepfile) {
@@ -1050,10 +1081,14 @@ int compileAndStore(Context& context) {
         return uncacheable("the unit imports header units");
     }
     // MSVC names the provided module in its report, but the BMI is the /ifcOutput of the command.
-    DepInfo deps = *parsedDeps;
+    DepInfo     deps = *parsedDeps;
+    std::string reportedModule;
     if (msvc) {
         if (!deps.provides.empty() && invocation.moduleOutput.empty()) {
             return uncacheable("the unit provides a module but the command has no /ifcOutput");
+        }
+        if (!deps.provides.empty()) {
+            reportedModule = deps.provides.front();
         }
         deps.provides.clear();
     }
@@ -1064,7 +1099,8 @@ int compileAndStore(Context& context) {
     const fs::path moduleMapAbsolute = invocation.moduleMap.empty() ? fs::path{} : absoluteNormal(context.cwd, invocation.moduleMap);
 
     ManifestEntry entry;
-    entry.provides = deps.provides;
+    entry.provides       = deps.provides;
+    entry.reportedModule = reportedModule;
     for (const auto& [name, file] : context.modules.files) {
         const FileState after = stateOf(file);
         if (after.exists && after != before[name] && !std::ranges::contains(entry.provides, name)) {
@@ -1390,6 +1426,13 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     const Invocation& invocation = context.invocation;
     if (invocation.passthrough) {
         return bypass(invocation.passthrough->category, invocation.passthrough->detail);
+    }
+    // A /sourceDependencies naming a directory makes MSVC write a report named after the source in it.
+    if (msvc && !invocation.depfile.empty()) {
+        std::error_code error;
+        if (fs::is_directory(context.cwd / invocation.depfile, error)) {
+            return bypass("/sourceDependencies naming a directory", invocation.depfile);
+        }
     }
     // MSVC prepends the content of CL and appends that of _CL_ to every command line.
     if (msvc && (environment("CL") || environment("_CL_"))) {

@@ -142,13 +142,18 @@ const speclab::Register msvcUncacheable{"MSVC driver: commands passed through un
                                                           checks.expect(!bypassed({"/c", "a.cpp", "/Zc:trigraphs-"}), "trigraphs turned off");
                                                           checks.expect(bypassed({"/E", "a.cpp"}), "preprocessing only");
                                                           checks.expect(!bypassed({"/c", "a.cpp", "/EHsc"}), "/EHsc is not /E");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/MP"}), "/MP");
+                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MP"}), "/MP with a single source changes nothing");
+                                                          checks.expect(!bypassed({"/c", "a.cpp", "/MP4"}), "/MP with a number of processes");
+                                                          checks.expect(bypassed({"/c", "a.cpp", "b.cpp", "/MP"}), "/MP with several sources");
                                                           checks.expect(!bypassed({"/c", "a.cpp", "/MD"}), "/MD is not /MP");
                                                           checks.expect(bypassed({"/c", "a.cpp", "/reference", "a.ifc"}), "/reference without a module name");
                                                           checks.expect(bypassed({"/c", "a.cpp", "/ifcSearchDir", "."}), "implicit BMI lookup");
                                                           checks.expect(bypassed({"/c", "a.cpp", "/headerUnit", "a.h=a.ifc"}), "header units");
-                                                          checks.expect(bypassed({"/c", "a.cpp", "/sourceDependencies", "d.json"}),
-                                                                        "dependency report already requested");
+                                                          checks.expect(!bypassed({"/c", "a.cpp", "/sourceDependencies", "d.json"})
+                                                                            && parseMsvc({"/c", "a.cpp", "/sourceDependencies", "d.json"}).depfile == "d.json",
+                                                                        "a report requested by the command is read, and written on a hit");
+                                                          checks.expect(bypassed({"/c", "a.cpp", "/sourceDependencies:directives", "d.json"}),
+                                                                        "a scan of the dependencies");
                                                           checks.expect(bypassed({"/c", "a.cpp", "@missing.rsp"}), "unreadable response file");
                                                           checks.raise();
                                                       })
@@ -229,6 +234,17 @@ const speclab::Register sourceDependencies{
                       checks.expect(legacy && legacy->imports == Arguments{"m"} && legacy->headerUnits, "older report: bare names, header units flagged");
                       checks.expect(!parseSourceDependencies("{\"Version\": \"1.2\"}"), "a report without Data is refused");
                       checks.expect(!parseSourceDependencies("not json"), "malformed report refused");
+                      const auto rendered = parseSourceDependencies(renderSourceDependencies("c:\\src\\c.cppm",
+                                                                                             {
+                                                                                                 "c:\\src\\a \"b\".h"
+                      },
+                                                                                             "c",
+                                                                                             {{"a", "c:\\build\\a.ifc"}}));
+                      checks.expect(rendered && rendered->prerequisites == Arguments{"c:\\src\\a \"b\".h"} && rendered->provides == Arguments{"c"}
+                                        && rendered->imports == Arguments{"a"} && !rendered->headerUnits,
+                                    "a report written for a hit reads back");
+                      const auto empty = parseSourceDependencies(renderSourceDependencies("a.cpp", {}, "", {}));
+                      checks.expect(empty && empty->prerequisites.empty() && empty->provides.empty() && empty->imports.empty(), "an empty report reads back");
                       checks.raise();
                   })
             .Execute();
