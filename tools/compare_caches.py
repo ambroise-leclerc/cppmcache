@@ -208,7 +208,7 @@ class Launcher:
         return {
             "hits": raw.get("hit", 0),
             "misses": raw.get("miss", 0),
-            "uncached": raw.get("uncacheable", 0) + raw.get("passthrough", 0),
+            "uncached": raw.get("uncacheable", 0) + raw.get("passthrough", raw.get("bypass", 0)),
         }
 
 
