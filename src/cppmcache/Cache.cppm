@@ -735,6 +735,46 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     return present;
 }
 
+// The source files a Clang BMI was compiled from. With debug information, Clang reads those an
+// importer's code comes from, to record their digest in the object: the object depends on them
+// although their BMI may be unchanged, as after a comment edited in place. Asked of the compiler
+// with -module-file-info, which needs the BMIs the module imports, and memoised for the BMI's
+// content. Nothing if the compiler lists none.
+std::optional<std::vector<std::string>> bmiInputFiles(Context& context, const fs::path& bmi) {
+    const auto info = context.store.fileInfo(bmi);
+    if (!info) {
+        return std::nullopt;
+    }
+    const std::string key = KeyHasher{}.field("cppmcache-bmi-inputs").field(info->digest.hash).finishHex();
+    std::string       listing;
+    if (const auto memo = context.store.searchPathGet(key)) {
+        listing = *memo;
+    } else {
+        std::vector<std::string> commandLine{context.compileCommand.front(), "-module-file-info", bmi.string()};
+        for (const auto& [name, file] : context.modules.files) {
+            commandLine.push_back(std::format("-fmodule-file={}={}", name, absoluteNormal(context.cwd, file).string()));
+        }
+        const fs::path capturedOutput = context.store.temporaryFile(".out");
+        const fs::path capturedError  = context.store.temporaryFile(".err");
+        executeCaptured(commandLine, capturedOutput, capturedError);
+        for (const auto& input : parseModuleFileInputs(readFile(capturedOutput).value_or(""))) {
+            listing += "Input file: " + input + "\n";
+        }
+        std::error_code error;
+        fs::remove(capturedOutput, error);
+        fs::remove(capturedError, error);
+        if (listing.empty()) {
+            return std::nullopt;
+        }
+        context.store.searchPathPut(key, listing);
+    }
+    auto inputs = parseModuleFileInputs(listing);
+    if (inputs.empty()) {
+        return std::nullopt;
+    }
+    return inputs;
+}
+
 // Whether a manifest entry describes the current state of the files.
 bool entryMatches(Context& context, const ManifestEntry& entry) {
     // An entry made before the name of the provided module was recorded cannot write the
@@ -1169,6 +1209,30 @@ int compileAndStore(Context& context) {
         entry.imports.push_back({name, info->digest, std::ranges::contains(directImports, name)});
     }
     std::ranges::sort(entry.imports, {}, &ManifestEntry::Import::name);
+    // With debug information, Clang reads the sources of the modules it imports, and the object
+    // depends on them: they are dependencies, although no dependency file names them.
+    if (context.kind == CompilerKind::clang && requestsDebugInformation(invocation.keyArguments)) {
+        for (const auto& import : entry.imports) {
+            const auto bmi    = absoluteNormal(context.cwd, context.modules.files.at(import.name));
+            const auto inputs = bmiInputFiles(context, bmi);
+            if (!inputs) {
+                return uncacheable("the sources of an imported BMI are unknown", bmi.generic_string());
+            }
+            for (const auto& input : *inputs) {
+                const std::string stored = context.storedPath(absoluteNormal(context.cwd, input).generic_string());
+                if (std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
+                        return dependency.path == stored;
+                    })) {
+                    continue;
+                }
+                const auto inputInfo = store.fileInfo(absoluteNormal(context.cwd, input));
+                if (!inputInfo) {
+                    return uncacheable("unreadable source of an imported BMI", input);
+                }
+                entry.dependencies.push_back({stored, inputInfo->digest});
+            }
+        }
+    }
     if (fs::last_write_time(context.sourceAbsolute, error) >= started) {
         return uncacheable("input changed during the compilation", invocation.source);
     }

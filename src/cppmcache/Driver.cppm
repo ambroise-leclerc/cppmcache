@@ -1186,6 +1186,47 @@ bool mapsOutside(std::string_view directory, std::string_view path) {
     return path.size() > directory.size() && path[directory.size()] != '/';
 }
 
+// Whether a GCC or Clang command produces debug information.
+bool requestsDebugInformation(const std::vector<std::string>& keyArguments) {
+    bool debug = false;
+    for (const auto& argument : keyArguments) {
+        if (argument == "-g0") {
+            debug = false;
+        } else if (argument.starts_with("-g") && !argument.starts_with("-gcc-toolchain")) {
+            debug = true;
+        }
+    }
+    return debug;
+}
+
+// The source files a Clang BMI was compiled from, as `clang -module-file-info` lists them: one
+// `Input file: <path>` line each, with ` [System]` after a system header.
+std::vector<std::string> parseModuleFileInputs(std::string_view text) {
+    constexpr std::string_view prefix = "Input file: ";
+    constexpr std::string_view system = " [System]";
+    std::vector<std::string>   inputs;
+    for (const auto lineRange : std::views::split(text, '\n')) {
+        std::string_view line{lineRange.begin(), lineRange.end()};
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.remove_suffix(1);
+        }
+        while (!line.empty() && line.front() == ' ') {
+            line.remove_prefix(1);
+        }
+        if (!line.starts_with(prefix)) {
+            continue;
+        }
+        line.remove_prefix(prefix.size());
+        if (line.ends_with(system)) {
+            line.remove_suffix(system.size());
+        }
+        if (!line.empty() && !std::ranges::contains(inputs, line)) {
+            inputs.emplace_back(line);
+        }
+    }
+    return inputs;
+}
+
 // Whether the outputs of a command embed the working directory, which then has to stay in the key
 // even when the paths of the command are relocatable: debug information records it, unless a prefix
 // map rewrites it or Clang is told another compilation directory.

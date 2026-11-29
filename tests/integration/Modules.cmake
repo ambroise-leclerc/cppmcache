@@ -111,6 +111,28 @@ endif()
 file(WRITE "${WORK_DIR}/api.cppm" "${original_api}")
 compile_all(hit hit hit)
 
+# With debug information, Clang reads the sources of the modules a unit imports and records their
+# digest in the object: a comment edited in place leaves the BMI as it was, but not the object.
+# RELEASED_BINARY: the test runs against the latest release, which predates this step.
+if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
+    message(STATUS "5c. with -g, a comment of the interface edited in place recompiles the consumer")
+    block()
+        list(APPEND BASE_FLAGS -g)
+        file(READ "${WORK_DIR}/api.cppm" original_api)
+        compile(api.cppm debug/api.${OBJ} any BMI_DIR debug)
+        compile(main.cpp debug/main.${OBJ} any BMI_DIR debug)
+        string(REPLACE "export module api;\n" "export module api;\n// note: word\n" commented_api "${original_api}")
+        file(WRITE "${WORK_DIR}/api.cppm" "${commented_api}")
+        compile(api.cppm debug/api.${OBJ} miss BMI_DIR debug)
+        compile(main.cpp debug/main.${OBJ} miss BMI_DIR debug)
+        string(REPLACE "// note: word" "// note: WORD" edited_api "${commented_api}")
+        file(WRITE "${WORK_DIR}/api.cppm" "${edited_api}")
+        compile(api.cppm debug/api.${OBJ} miss BMI_DIR debug)
+        compile(main.cpp debug/main.${OBJ} miss BMI_DIR debug)
+        file(WRITE "${WORK_DIR}/api.cppm" "${original_api}")
+    endblock()
+endif()
+
 message(STATUS "6. another output directory: the key does not depend on the output paths")
 compile(api.cppm elsewhere/api.${OBJ} hit BMI_DIR elsewhere/bmi)
 compile(main.cpp elsewhere/main.${OBJ} hit BMI_DIR elsewhere/bmi)
