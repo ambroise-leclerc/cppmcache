@@ -145,6 +145,25 @@ On this repository with GCC 16.1, a clean build from a populated cache then take
 It can be combined with `CMAKE_CXX_COMPILER_LAUNCHER=cppmcache`: cppmcache named twice in a row
 runs once.
 
+## MSVC Debug builds
+
+CMake compiles MSVC's Debug and RelWithDebInfo configurations with `/Zi` by default. `/Zi` writes the
+debug information to a PDB that every compilation of the target updates in turn, through the
+`mspdbsrv` server: `/Fd` names one file per target, not per object. Restoring a cached copy of that
+file would replace what the other compilations wrote to it, so cppmcache passes these commands to
+the compiler, and `cppmcache -s` counts them under `unsupported option /Zi`.
+
+`/Z7` puts the debug information in each object instead, where the linker collects it into the
+program's PDB as before; cppmcache caches it. With CMake 3.25 or later and policy CMP0141 set to
+`NEW`, which `cmake_minimum_required(VERSION 3.25)` or later does, configure with:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
+```
+
+Without that policy, the option is part of `CMAKE_CXX_FLAGS_DEBUG` and
+`CMAKE_CXX_FLAGS_RELWITHDEBINFO`: replace `/Zi` with `/Z7` there.
+
 ## Reading the statistics
 
 Every compilation has one outcome, and the same word names it in the statistics and in the log:
@@ -262,10 +281,8 @@ cmake --install build --prefix ~/.local
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
   `-Xpreprocessor`, units that depend on a binary file other than a BMI, such as data read with
   `#embed`, and linking.
-- With MSVC, `/Zi` is not cached, because it writes debug information to a PDB shared between
-  compilations. That is CMake's default for Debug builds; `/Z7`
-  (`-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`) is cached. Precompiled headers and `/MP` are
-  not cached either.
+- With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)). Precompiled headers and
+  `/MP` are not cached either.
 - With GCC, CMake compiles the BMI of `std` without the launcher, so it is rebuilt in every fresh
   build directory unless the workaround [below](#caching-the-std-module-with-gcc) is used.
 - The digest of a file is memoised once the file is 50 ms old by the local clock (two seconds on
