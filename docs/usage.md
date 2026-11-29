@@ -204,7 +204,8 @@ beside the object, named after it (`obj/a.cpp.o` gives `obj/a.cpp.gcno`), is sto
 with it.
 
 - The object records the name of its `.dwo` file, so with `-gsplit-dwarf` the path of the object is
-  part of the key.
+  part of the key. A compilation that writes no `.dwo` file, as Clang without `-g` or on macOS,
+  stores none.
 - With coverage, the object records the absolute path of the `.gcda` file it writes at run time, and
   the `.gcno` file the working directory: both are part of the key, so coverage builds are not
   shared between checkouts.
