@@ -3,20 +3,29 @@
 # Copyright (C) 2026 Ambroise Leclerc
 """Compares the build times of a CMake project without a cache, with ccache and with cppmcache.
 
-The project is copied into the work folder, then built four times per launcher:
+The project is copied twice into the work folder, as two checkouts, then built in rounds. In each
+round every launcher runs the same scenarios, one launcher after the other, so that a slow spell
+of the machine falls on all of them rather than on one:
 
-  1. full build, empty cache;
-  2. full build from an empty build folder, populated cache;
-  3. incremental build after a comment is appended to a file (--edit);
-  4. incremental build after reverting to the original file.
+  1. cold: full build, empty cache;
+  2. warm: full build from an empty build folder, populated cache;
+  3. edit: incremental build after a comment is appended to a file (--edit);
+  4. revert: incremental build after reverting to the original file;
+  5. relocated: full build of the second checkout, populated cache;
+  6. remote-cold (cppmcache only): full build, empty local cache, empty remote cache;
+  7. remote-warm (cppmcache only): full build, empty local cache, remote cache populated by 6.
 
-Each scenario is measured only once: on a shared machine, differences of a few per cent are
-not significant. The report is written in English, because it is published in the CI job
-summary.
+The checkouts are <work>/trees/a and <work>/trees/b. CCACHE_BASEDIR and CPPMCACHE_BASEDIR are
+set to <work>/trees, so that the two checkouts can share entries; the dependencies fetched by CPM
+are kept outside it, in <work>/cpm, as they would be in a user's home directory. The remote scenarios use the test server of Bazel's HTTP caching protocol in
+tests/integration/CacheServer.py.
+
+Each cell of the report is the median of the rounds, with the lowest and highest times. The
+report is written in English, because it is published in the CI job summary.
 
 Example:
     tools/compare_caches.py --source . --work /tmp/bench --cppmcache build-gcc/cppmcache \\
-        --edit src/cppmcache/Hash.cppm --cmake-arg=-DCMAKE_CXX_COMPILER=g++
+        --edit src/cppmcache/Hash.cppm --runs 5 --cmake-arg=-DCMAKE_CXX_COMPILER=g++
 """
 
 from __future__ import annotations
@@ -25,6 +34,7 @@ import argparse
 import json
 import os
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -46,11 +56,32 @@ SCENARIOS = [
     ("warm", "Clean build, populated cache"),
     ("edit", "Incremental build after a trailing comment in `{edit}`"),
     ("revert", "Incremental build after reverting that edit"),
+    ("relocated", "Clean build of a second checkout, populated cache"),
+    ("remote-cold", "Clean build, empty local and remote caches"),
+    ("remote-warm", "Clean build, empty local cache, populated remote cache"),
 ]
+
+# Scenarios that only make sense for some launchers. Without a cache, a second checkout is just
+# another clean build; ccache is not measured against the test server, which speaks only Bazel's
+# protocol.
+APPLIES = {
+    "relocated": ("ccache", "cppmcache"),
+    "remote-cold": ("cppmcache",),
+    "remote-warm": ("cppmcache",),
+}
+
+# Extensions of the binary module interfaces written by GCC, Clang and MSVC.
+BMI_EXTENSIONS = (".gcm", ".pcm", ".ifc")
+
+CACHE_SERVER = Path(__file__).resolve().parent.parent / "tests" / "integration" / "CacheServer.py"
 
 
 class BuildFailed(Exception):
     """A configure or build step returned a non-zero status."""
+
+    def __init__(self, command: list[str], tail: list[str]) -> None:
+        super().__init__(" ".join(command))
+        self.tail = tail
 
 
 def run(command: list[str], *, env: dict[str, str], cwd: Path | None = None, log: Path) -> None:
@@ -62,7 +93,7 @@ def run(command: list[str], *, env: dict[str, str], cwd: Path | None = None, log
     if status.returncode != 0:
         tail = log.read_text(errors="replace").splitlines()[-40:]
         print(f"command failed ({status.returncode}): {' '.join(command)}\n" + "\n".join(tail), file=sys.stderr)
-        raise BuildFailed(" ".join(command))
+        raise BuildFailed(command, tail)
 
 
 def print_stats(tool: str, env: dict[str, str]) -> dict[str, int]:
@@ -74,6 +105,37 @@ def print_stats(tool: str, env: dict[str, str]) -> dict[str, int]:
         if value.strip().lstrip("-").isdigit():
             stats[name] = int(value)
     return stats
+
+
+def tool_version(tool: str) -> str:
+    """Version number from the first line of `<tool> --version`, such as "4.12.3"."""
+    output = subprocess.run([tool, "--version"], capture_output=True, text=True, check=False).stdout
+    words = output.splitlines()[0].split() if output else []
+    return words[-1] if words else "unknown"
+
+
+def count_bmis(build: Path) -> int:
+    """Number of binary module interfaces in a build folder."""
+    return sum(1 for path in build.rglob("*") if path.suffix in BMI_EXTENSIONS and path.is_file())
+
+
+class CacheServer:
+    """The test server of Bazel's HTTP caching protocol, started for the remote scenarios."""
+
+    def __init__(self) -> None:
+        self.process = subprocess.Popen([sys.executable, str(CACHE_SERVER), "--serve"], stdout=subprocess.PIPE, text=True)
+        assert self.process.stdout is not None
+        self.url = self.process.stdout.readline().strip()
+        if not self.url.startswith("http://"):
+            self.stop()
+            raise RuntimeError("the test cache server did not start")
+
+    def stop(self) -> None:
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
 
 
 class Launcher:
@@ -91,8 +153,10 @@ class Launcher:
         if name == "ccache":
             self.env["CCACHE_DIR"] = str(self.cache_dir)
             self.env["CCACHE_CONFIGPATH"] = str(work / "ccache.conf")
+            self.env["CCACHE_BASEDIR"] = str(work / "trees")
         elif name == "cppmcache":
             self.env["CPPMCACHE_DIR"] = str(self.cache_dir)
+            self.env["CPPMCACHE_BASEDIR"] = str(work / "trees")
 
     def reset_cache(self) -> None:
         shutil.rmtree(self.cache_dir, ignore_errors=True)
@@ -120,67 +184,162 @@ class Launcher:
         }
 
 
-def measure(launcher: Launcher, source: Path, work: Path, args: argparse.Namespace) -> dict[str, dict]:
-    build = work / f"build-{launcher.name}"
-    log = work / f"{launcher.name}.log"
-    log.unlink(missing_ok=True)
-    edited = source / args.edit
-    original = edited.read_bytes()
+def scenarios_for(launcher: str, skipped: list[str]) -> list[str]:
+    return [key for key, _ in SCENARIOS if key not in skipped and launcher in APPLIES.get(key, (launcher,))]
 
-    def configure() -> None:
+
+def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[str, dict]:
+    """One round of the scenarios for one launcher. A scenario that could not run is "failed"."""
+    checkouts = [work / "trees" / "a" / "source", work / "trees" / "b" / "source"]
+    log = work / f"{launcher.name}.log"
+    edited = checkouts[0] / args.edit
+    original = edited.read_bytes()
+    wanted = scenarios_for(launcher.name, args.skip_scenario)
+
+    def configure(checkout: Path) -> Path:
+        # The build folder sits next to the sources in both checkouts, so that relative paths agree.
+        build = checkout.parent / f"build-{launcher.name}"
         shutil.rmtree(build, ignore_errors=True)
-        command = ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={args.build_type}"]
+        command = ["cmake", "-S", str(checkout), "-B", str(build), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={args.build_type}"]
         if launcher.tool:
             command.append(f"-DCMAKE_CXX_COMPILER_LAUNCHER={launcher.tool}")
         run(command + args.cmake_arg, env=launcher.env, log=log)
+        return build
 
-    def timed_build() -> dict:
+    def timed_build(build: Path) -> dict:
         launcher.zero_stats()
         command = ["cmake", "--build", str(build)]
         if args.jobs:
             command += ["--parallel", str(args.jobs)]
         started = time.monotonic()
         run(command, env=launcher.env, log=log)
-        return {"seconds": round(time.monotonic() - started, 2), "stats": launcher.stats()}
+        return {"seconds": round(time.monotonic() - started, 2), "stats": launcher.stats(), "bmis": count_bmis(build)}
 
     # A launcher that breaks the build is a result, not an accident: the scenarios it could not
-    # complete are reported as failed and the comparison goes on.
-    results: dict[str, dict] = {key: {"failed": True} for key, _ in SCENARIOS}
+    # complete are reported as failed, with the end of the log of the first one, and the
+    # comparison goes on. The scenarios come in groups that depend on one another; a group that
+    # fails does not prevent the next one, which starts from a build folder of its own, except the
+    # first: without a populated cache the others measure nothing.
+    results: dict[str, dict] = {}
+
+    def group(keys: list[str], body) -> bool:
+        wanted_here = [key for key in keys if key in wanted]
+        if not wanted_here:
+            return True
+        try:
+            body(lambda key, measured: results.__setitem__(key, measured) if key in wanted else None)
+            return True
+        except BuildFailed as failure:
+            pending = [key for key in wanted_here if key not in results]
+            if pending:
+                results[pending[0]] = {"failed": True, "command": str(failure), "log": failure.tail}
+            for key in pending[1:]:
+                results[key] = {"failed": True}
+            return False
+
+    warm_build: list[Path] = []
+
+    def first(record) -> None:
+        build = configure(checkouts[0])
+        record("cold", timed_build(build))
+        build = configure(checkouts[0])
+        record("warm", timed_build(build))
+        warm_build.append(build)
+
+    def incremental(record) -> None:
+        # In the build folder the warm scenario left. The edited state is built even when its time is
+        # not reported, so that the revert has something to revert.
+        build = warm_build[0]
+        try:
+            edited.write_bytes(original + b"\n// cppmcache benchmark edit\n")
+            record("edit", timed_build(build))
+        finally:
+            edited.write_bytes(original)
+        record("revert", timed_build(build))
+
+    def relocated(record) -> None:
+        record("relocated", timed_build(configure(checkouts[1])))
+
+    def remote(record) -> None:
+        server = CacheServer()
+        launcher.env["CPPMCACHE_REMOTE"] = server.url
+        try:
+            # The first build populates the remote cache, whether or not it is reported.
+            launcher.reset_cache()
+            record("remote-cold", timed_build(configure(checkouts[0])))
+            launcher.reset_cache()
+            record("remote-warm", timed_build(configure(checkouts[0])))
+        finally:
+            del launcher.env["CPPMCACHE_REMOTE"]
+            server.stop()
+
     launcher.reset_cache()
     try:
-        configure()
-        results["cold"] = timed_build()
-        configure()
-        results["warm"] = timed_build()
-        edited.write_bytes(original + b"\n// cppmcache benchmark edit\n")
-        results["edit"] = timed_build()
-        edited.write_bytes(original)
-        results["revert"] = timed_build()
-    except BuildFailed:
-        pass
+        if group(["cold", "warm"], first):
+            group(["edit", "revert"], incremental)
+            group(["relocated"], relocated)
+            group(["remote-cold", "remote-warm"], remote)
+        else:
+            for key in wanted:
+                results.setdefault(key, {"failed": True})
     finally:
         edited.write_bytes(original)
     return results
 
 
-def cell(result: dict) -> str:
+def summarise(runs: list[dict]) -> dict:
+    """Median, lowest and highest time of the rounds of one cell, and their counters."""
+    completed = [run for run in runs if not run.get("failed")]
+    summary: dict = {"runs": runs}
+    if len(completed) < len(runs) or not runs:
+        summary["failed"] = True
+        return summary
+    seconds = [run["seconds"] for run in completed]
+    summary.update(median=round(statistics.median(seconds), 2), min=min(seconds), max=max(seconds))
+    stats = [run["stats"] for run in completed]
+    summary["stats"] = stats[0] if all(item == stats[0] for item in stats) else None
+    summary["stats_vary"] = summary["stats"] is None and stats[0] is not None
+    summary["bmis"] = completed[0]["bmis"]
+    return summary
+
+
+def count(number: int, singular: str, plural: str) -> str:
+    return f"{number} {singular if number == 1 else plural}"
+
+
+def cell(result: dict | None, rounds: int) -> str:
+    if result is None:
+        return "–"
     if result.get("failed"):
         return "build failed"
-    text = f"{result['seconds']:.1f} s"
-    stats = result["stats"]
+    text = f"{result['median']:.1f} s"
+    if rounds > 1:
+        text += f" ({result['min']:.1f}–{result['max']:.1f})"
+    if result.get("stats_vary"):
+        return text + ", counts vary"
+    stats = result.get("stats")
     if stats is None:
         return text
-    def count(number: int, singular: str, plural: str) -> str:
-        return f"{number} {singular if number == 1 else plural}"
-
     parts = [count(stats["hits"], "hit", "hits"), count(stats["misses"], "miss", "misses")]
     if stats["uncached"]:
         parts.append(f"{stats['uncached']} not cached")
-    return f"{text} ({', '.join(parts)})"
+    return f"{text}, {', '.join(parts)}"
+
+
+def bmi_notes(report: dict) -> list[str]:
+    """Launchers whose clean build from the cache left fewer BMIs than a clean build that compiles."""
+    notes = []
+    for name, results in report["results"].items():
+        cold, warm = results.get("cold"), results.get("warm")
+        if cold and warm and not cold.get("failed") and not warm.get("failed") and warm["bmis"] < cold["bmis"]:
+            notes.append(f"With {name}, the clean build served from the cache left {warm['bmis']} of the "
+                         f"{cold['bmis']} module interfaces (BMIs) a compiling build writes.")
+    return notes
 
 
 def markdown(report: dict) -> str:
     names = list(report["results"])
+    rounds = report["rounds"]
     titles = {"none": "No cache", "ccache": "ccache", "cppmcache": "cppmcache"}
     lines = [
         f"### Compiler cache comparison: {report['label']}",
@@ -189,15 +348,24 @@ def markdown(report: dict) -> str:
         "|---|" + "---:|" * len(names),
     ]
     for key, title in SCENARIOS:
-        row = [cell(report["results"][name][key]) for name in names]
+        row = [cell(report["results"][name].get(key), rounds) for name in names]
+        if all(text == "–" for text in row):
+            continue
         lines.append(f"| {title.format(edit=report['edit'])} | " + " | ".join(row) + " |")
+    if rounds > 1:
+        summary = (f"Wall-clock time of `cmake --build`, median of {rounds} rounds, with the lowest and highest "
+                   "time in brackets: a difference within those ranges is not significant.")
+    else:
+        summary = "Wall-clock time of `cmake --build`, one run per cell, so differences of a few per cent are noise."
     lines += [
         "",
-        "Wall-clock time of `cmake --build`, one run per cell, so differences of a few per cent are noise. "
-        "“Not cached” counts compilations the tool passed straight to the compiler. "
-        "“Build failed” means the build did not complete with that launcher.",
+        summary + " “Not cached” counts compilations the tool passed straight to the compiler. "
+        "“Build failed” means the build did not complete with that launcher; "
+        "“–” that the scenario does not apply.",
         "",
     ]
+    for note in bmi_notes(report):
+        lines += [note, ""]
     return "\n".join(lines)
 
 
@@ -209,13 +377,20 @@ def main() -> int:
     parser.add_argument("--ccache", default=shutil.which("ccache"), help="ccache executable (default: the one on the PATH)")
     parser.add_argument("--edit", required=True, help="source file to modify, relative to --source")
     parser.add_argument("--label", default="", help="report title (default: name of the source folder)")
+    parser.add_argument("--platform", default="", help="compiler and system in a few words, for summary tables")
     parser.add_argument("--build-type", default="Release")
     parser.add_argument("--jobs", type=int, default=0, help="number of parallel jobs (default: Ninja's)")
+    parser.add_argument("--runs", type=int, default=1, help="number of rounds of every scenario (default: 1)")
     parser.add_argument("--cmake-arg", action="append", default=[], help="additional argument for cmake, repeatable")
     parser.add_argument("--skip", action="append", default=[], choices=["none", "ccache"], help="launcher not to measure")
+    parser.add_argument("--skip-scenario", action="append", default=[], choices=[key for key, _ in SCENARIOS],
+                        help="scenario not to measure, repeatable; cold and warm always run, the others need them")
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--output-markdown", type=Path)
     args = parser.parse_args()
+    if args.runs < 1:
+        parser.error("--runs must be at least 1")
+    args.skip_scenario = [key for key in args.skip_scenario if key not in ("cold", "warm")]
     # The report contains non-ASCII punctuation; a Windows console defaults to a legacy code page.
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -225,13 +400,14 @@ def main() -> int:
     work.mkdir(parents=True)
     (work / "ccache.conf").write_text("")
 
-    # Copy of the sources: the script modifies a file, and all the launchers see the same paths.
-    source = work / "source"
-    shutil.copytree(args.source.resolve(), source, symlinks=True,
-                    ignore=shutil.ignore_patterns("build*", ".git", "out", "__pycache__"))
-    if not (source / args.edit).is_file():
+    # Two copies of the sources: the script modifies a file, all the launchers see the same paths,
+    # and the second copy stands for another checkout of the same commit.
+    ignored = shutil.ignore_patterns("build*", ".git", "out", "__pycache__")
+    for checkout in (work / "trees" / "a" / "source", work / "trees" / "b" / "source"):
+        shutil.copytree(args.source.resolve(), checkout, symlinks=True, ignore=ignored)
+    if not (work / "trees" / "a" / "source" / args.edit).is_file():
         sys.exit(f"--edit: {args.edit} is not a file of the project")
-    # The dependencies fetched by CPM are downloaded only once.
+    # The dependencies fetched by CPM are downloaded only once, outside the checkouts.
     os.environ.setdefault("CPM_SOURCE_CACHE", str(work / "cpm"))
 
     launchers = [Launcher("none", None, work)]
@@ -242,11 +418,22 @@ def main() -> int:
     launchers.append(Launcher("cppmcache", cppmcache, work))
     launchers = [launcher for launcher in launchers if launcher.name not in args.skip]
 
-    report = {"label": args.label or args.source.resolve().name, "edit": args.edit, "results": {}}
-    for launcher in launchers:
-        print(f"measuring {launcher.name}...", file=sys.stderr, flush=True)
-        report["results"][launcher.name] = measure(launcher, source, work, args)
+    rounds: dict[str, dict[str, list[dict]]] = {launcher.name: {} for launcher in launchers}
+    for number in range(1, args.runs + 1):
+        for launcher in launchers:
+            print(f"round {number} of {args.runs}: measuring {launcher.name}...", file=sys.stderr, flush=True)
+            for key, result in measure(launcher, work, args).items():
+                rounds[launcher.name].setdefault(key, []).append(result)
 
+    report = {
+        "label": args.label or args.source.resolve().name,
+        "platform": args.platform,
+        "ccache_version": tool_version(args.ccache) if args.ccache and "ccache" not in args.skip else None,
+        "cppmcache_version": tool_version(cppmcache),
+        "edit": args.edit,
+        "rounds": args.runs,
+        "results": {name: {key: summarise(runs) for key, runs in cells.items()} for name, cells in rounds.items()},
+    }
     text = markdown(report)
     print(text)
     if args.output_markdown:

@@ -75,13 +75,18 @@ the pull request which ones you ran yourself.
 - `integration.cpm-consumer` builds a small project that imports cppmcache with CPM. It guards the
   rule that cppmcache, as a subproject, sets nothing outside its own targets: keep new settings in
   `cppmcache_configure_target()` or behind `PROJECT_IS_TOP_LEVEL`.
-- A change to how keys are computed should come with numbers. `tools/compare_caches.py` builds a
-  project with no launcher, with ccache and with cppmcache:
+- A change to how keys are computed, or one meant to make cppmcache faster, should come with
+  numbers. `tools/compare_caches.py` builds a project with no launcher, with ccache and with
+  cppmcache, in rounds, and reports the median and range of each scenario:
 
   ```sh
   tools/compare_caches.py --source . --work /tmp/bench --cppmcache build-gcc/cppmcache \
-      --edit src/cppmcache/Hash.cppm --cmake-arg=-DCMAKE_CXX_COMPILER=g++
+      --edit src/cppmcache/Hash.cppm --runs 5 --cmake-arg=-DCMAKE_CXX_COMPILER=g++
   ```
+
+  No optimisation is accepted on a single run: state how many rounds the numbers summarise. The
+  tables of the README and of `docs/measurements.md` are written by `tools/publish_measurements.py`,
+  never by hand ([docs/measurements.md](docs/measurements.md#method)).
 
 ## Coding style
 
