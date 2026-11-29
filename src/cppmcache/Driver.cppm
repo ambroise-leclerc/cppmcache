@@ -1045,7 +1045,9 @@ std::vector<std::string> searchPathProbe(const Invocation& invocation, const std
                 probe.push_back(argument);
             }
         }
-        probe.insert(probe.end(), {"/E", "-v", cplusplus ? "/TP" : "/TC", emptySource});
+        // `--` ends the options: on macOS, the temporary file's path starts with /Users, which
+        // clang-cl would read as /U.
+        probe.insert(probe.end(), {"/E", "-v", cplusplus ? "/TP" : "/TC", "--", emptySource});
         return probe;
     }
     for (std::size_t i = 0; i < invocation.keyArguments.size(); ++i) {
