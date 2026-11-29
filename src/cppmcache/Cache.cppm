@@ -47,6 +47,8 @@ struct ManifestEntry {
     // MSVC: the module the unit provides, as /sourceDependencies names it. The BMI is the
     // /ifcOutput of the command, so the name is needed only to write that report on a hit.
     std::string reportedModule;
+    // MSVC: the header of each header unit imported, as its report names it, by module name.
+    std::vector<std::pair<std::string, std::string>> headerUnitHeaders;
 
     friend bool operator==(const ManifestEntry&, const ManifestEntry&) = default;
 };
@@ -77,6 +79,12 @@ std::string encodeManifest(const std::vector<ManifestEntry>& entries) {
         if (!entry.reportedModule.empty()) {
             writer.message(5, entry.reportedModule);
         }
+        for (const auto& [name, header] : entry.headerUnitHeaders) {
+            ProtoWriter item;
+            item.bytes(1, name);
+            item.bytes(2, header);
+            writer.message(6, item.take());
+        }
         manifest.message(1, writer.take());
     }
     return manifest.take();
@@ -106,6 +114,20 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
             }
             if (field->number == 5) {
                 entry.reportedModule = field->data;
+                continue;
+            }
+            if (field->number == 6) {
+                std::pair<std::string, std::string> unit;
+                ProtoReader                         item{field->data};
+                while (const auto part = item.next()) {
+                    if (part->wire == 2 && part->number == 1) {
+                        unit.first = part->data;
+                    } else if (part->wire == 2 && part->number == 2) {
+                        unit.second = part->data;
+                    }
+                }
+                valid = valid && item.ok();
+                entry.headerUnitHeaders.push_back(std::move(unit));
                 continue;
             }
             std::string text;
@@ -442,7 +464,9 @@ struct Context {
             for (const auto& import : entry.imports) {
                 // A header unit is named by its header, the path MSVC reports it under.
                 if (std::ranges::contains(invocation.unnamedModuleFiles, import.name)) {
-                    units.emplace_back(native(import.name), native(modules.files.at(import.name)));
+                    const auto reported = std::ranges::find(entry.headerUnitHeaders, import.name, &std::pair<std::string, std::string>::first);
+                    units.emplace_back(native(reported == entry.headerUnitHeaders.end() ? import.name : reported->second),
+                                       native(modules.files.at(import.name)));
                 } else {
                     imported.emplace_back(import.name, native(modules.files.at(import.name)));
                 }
@@ -886,7 +910,8 @@ std::optional<std::vector<std::string>> bmiInputFiles(Context& context, const fs
 bool entryMatches(Context& context, const ManifestEntry& entry) {
     // An entry made before the name of the provided module was recorded cannot write the
     // /sourceDependencies report of an interface.
-    if (context.kind == CompilerKind::msvc && !context.invocation.depfile.empty() && !context.invocation.moduleOutput.empty() && entry.reportedModule.empty()) {
+    if (context.kind == CompilerKind::msvc && !context.invocation.depfile.empty() && !context.invocation.moduleOutput.empty() && !context.invocation.headerUnit
+        && entry.reportedModule.empty()) {
         return false;
     }
     if (!context.mappedDirectories.empty()) {
@@ -1337,6 +1362,7 @@ int compileAndStore(Context& context) {
             importNames.push_back(found->first);
         }
         const std::string stored = context.storedPath(header);
+        entry.headerUnitHeaders.emplace_back(found->first, stored);
         if (!std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
                 return dependency.path == stored;
             })) {
