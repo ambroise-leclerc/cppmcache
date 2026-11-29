@@ -1277,8 +1277,11 @@ int compileAndStore(Context& context) {
         }
         // A BMI absent from the table is an indirect import: GCC finds it through the path recorded
         // in the BMI that imports it. It is therefore tied to its path, like a header.
-        const bool binaryInterface = absolute.extension() == ".gcm" || absolute.extension() == ".bmi" || absolute.extension() == ".pcm"
-                                     || absolute.extension() == ".ifc" || absolute.extension() == ".gch" || absolute.extension() == ".pch";
+        // Only a binary file is taken for one: a textual header may share the extension, and must be
+        // checked as a header.
+        const bool binaryInterface = info->binary
+                                     && (absolute.extension() == ".gcm" || absolute.extension() == ".bmi" || absolute.extension() == ".pcm"
+                                         || absolute.extension() == ".ifc" || absolute.extension() == ".gch" || absolute.extension() == ".pch");
         if (binaryInterface) {
             entry.dependencies.push_back({context.storedPath(prerequisite), info->digest});
             continue;
