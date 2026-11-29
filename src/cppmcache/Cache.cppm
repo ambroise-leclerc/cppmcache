@@ -183,6 +183,12 @@ void writeText(const fs::path& path, std::string_view text) {
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
 }
 
+// A generator seeded once per process, for names that must not collide with existing files.
+std::mt19937_64& randomEngine() {
+    static std::mt19937_64 engine{(static_cast<std::uint64_t>(std::random_device{}()) << 32) ^ std::random_device{}()};
+    return engine;
+}
+
 // Everything that is common to lookup and storage for a given call.
 struct Context {
     Store&                    store;
@@ -912,8 +918,12 @@ int compileAndStore(Context& context) {
     }) {
         std::error_code error;
         if (const fs::path path = *context.outputPath(logical); wanted && fs::exists(path, error)) {
-            fs::path aside = path;
-            aside         += ".cppmcache-previous";
+            // A name of its own, so that no file of the user is replaced.
+            fs::path aside;
+            do {
+                aside  = path;
+                aside += std::format(".cppmcache-{:016x}", std::uniform_int_distribution<std::uint64_t>{}(randomEngine()));
+            } while (fs::exists(aside, error));
             fs::rename(path, aside, error);
             if (!error) {
                 setAside.emplace_back(path, aside);
