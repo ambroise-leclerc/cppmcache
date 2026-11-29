@@ -683,10 +683,19 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     // An imported BMI is recorded as a dependency; nothing shadows it and it tests nothing. Its
     // extension is not enough to tell it, since a textual header could share it: it must also be
     // binary, which a header is not.
+    // So is a precompiled header the command names, whatever its extension (MSVC's /Fp).
+    std::vector<fs::path> named;
+    if (context.invocation.usesMsvcPch) {
+        named.push_back(comparablePath(absoluteNormal(context.cwd, context.invocation.msvcPch)));
+    }
+    for (const auto& file : context.invocation.includedPrecompiledHeaders) {
+        named.push_back(comparablePath(absoluteNormal(context.cwd, file)));
+    }
     std::vector<std::string> headers;
     for (const auto& dependency : entry.dependencies) {
         const std::string extension = fs::path{dependency.path}.extension().string();
-        if (extension == ".gcm" || extension == ".bmi" || extension == ".pcm" || extension == ".ifc" || extension == ".gch" || extension == ".pch") {
+        if (extension == ".gcm" || extension == ".bmi" || extension == ".pcm" || extension == ".ifc" || extension == ".gch" || extension == ".pch"
+            || std::ranges::contains(named, comparablePath(absoluteNormal(context.cwd, dependency.path)))) {
             const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
             if (!info) {
                 return refuse("unreadable dependency", dependency.path);
