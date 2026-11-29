@@ -91,7 +91,13 @@ CI builds and tests cppmcache, and runs its integration tests through it, with G
 and Clang 23 with libc++ on Linux, Clang 21 on macOS, and the MSVC of GitHub's `windows-2025`
 image (19.52 at the time of writing). Clang 22 has been tested by hand. These are the commands
 CMake writes with the Ninja generator. Anything cppmcache does not
-understand is passed to the compiler unchanged, so it never breaks a build it cannot cache.
+understand is passed to the compiler unchanged, so it never breaks a build it cannot cache, and
+`cppmcache -s` says why.
+
+**With MSVC, Debug builds are not cached unless they use `/Z7`.** CMake's default, `/Zi`, writes to a
+PDB shared by the compilations of a target. Configure with
+`-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` to get `/Z7`, which is cached
+([details](docs/usage.md#msvc-debug-builds)).
 
 ## Sharing the cache
 

@@ -155,6 +155,26 @@ const speclab::Register msvcUncacheable{"MSVC driver: commands passed through un
                                                 .Execute();
                                         }};
 
+// The statistics count a reason, and -s shows the remedy for /Zi under it: both spellings of the
+// option must give the same reason.
+const speclab::Register msvcDebugReason{"MSVC driver: /Zi is counted under one reason, however it is spelt", "unit,driver,msvc", [] {
+                                            return speclab::Test("MSVC-009")
+                                                .Then("/Zi and -Zi give the reason that -s explains",
+                                                      [] {
+                                                          const auto reason = [](Arguments arguments) {
+                                                              const auto invocation = parseMsvc(arguments);
+                                                              return invocation.passthrough ? invocation.passthrough->category : std::string{};
+                                                          };
+                                                          Checks checks;
+                                                          checks.expect(reason({"/c", "a.cpp", "/Zi"}) == "unsupported option /Zi", "slash");
+                                                          checks.expect(reason({"-c", "a.cpp", "-Zi"}) == "unsupported option /Zi", "dash");
+                                                          checks.expect(reason({"/c", "a.cpp", "/Yupch.h"}) == "unsupported option /Yu*",
+                                                                        "an option known by its prefix is counted without its value");
+                                                          checks.raise();
+                                                      })
+                                                .Execute();
+                                        }};
+
 const speclab::Register jsonReader{"JSON: reading a document", "unit,json", [] {
                                        return speclab::Test("JSON-001")
                                            .Then("values, escapes and nesting are read; malformed input is refused",

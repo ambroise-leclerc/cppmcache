@@ -26,6 +26,20 @@ constexpr std::array<std::pair<const char*, const char*>, 9> counters{
      }
 };
 
+// What a user can do about the most common reasons, shown under them by -s.
+constexpr std::array<std::pair<std::string_view, std::string_view>, 4> remedies{
+    {
+     {"unsupported option /Zi",
+         "/Zi writes to a PDB shared by the compilations of a target. /Z7 is cached:"
+         " -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded with CMake"},
+     {"unsupported option /ZI",
+         "/ZI writes to a PDB shared by the compilations of a target. /Z7 is cached:"
+         " -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded with CMake"},
+     {"unsupported option -E", "preprocessing, such as a dependency scan that RULE_LAUNCH_COMPILE prefixes: nothing to cache"},
+     {"unsupported option /E", "preprocessing, such as a dependency scan that RULE_LAUNCH_COMPILE prefixes: nothing to cache"},
+     }
+};
+
 void usage() {
     std::println("Usage:");
     std::println("  cppmcache [key=value...] <compiler> [arguments...]   compiles through the cache");
@@ -65,6 +79,11 @@ void showStats(const cppmcache::Store& store) {
         std::println("{}:", heading);
         for (const auto& [reason, count] : reasons | std::views::take(shown)) {
             std::println("  {:<54} {:>8}", reason, count);
+            for (const auto& [known, remedy] : remedies) {
+                if (reason == known) {
+                    std::println("    {}", remedy);
+                }
+            }
         }
         if (reasons.size() > shown) {
             std::uintmax_t others = 0;
