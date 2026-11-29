@@ -322,6 +322,26 @@ if(FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
     endforeach()
 endif()
 
+# A compiler named `c++` that is not a link to a recognised name, here a script, is recognised by
+# its version output. RELEASED_BINARY: the test runs against the latest release, which predates this.
+if(NOT FAMILY STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32 AND NOT RELEASED_BINARY)
+    message(STATUS "15. a compiler named c++ that is a script is recognised and cached")
+    file(MAKE_DIRECTORY "${WORK_DIR}/wrapper")
+    file(WRITE "${WORK_DIR}/wrapper/c++" "#!/bin/sh\nexec \"${COMPILER}\" \"$@\"\n")
+    file(CHMOD "${WORK_DIR}/wrapper/c++" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    foreach(expected miss hit)
+        read_counter(${expected} before)
+        execute_process(
+            COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${WORK_DIR}/wrapper/c++" -DWRAPPED -c extra.cpp -o wrapper/extra.o
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+        read_counter(${expected} after)
+        math(EXPR counted "${after} - ${before}")
+        if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+            message(FATAL_ERROR "c++ script: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+        endif()
+    endforeach()
+endif()
+
 # RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(NOT RELEASED_BINARY)
     message(STATUS "10. a passed-through compilation is counted with its reason, and logged with the time")

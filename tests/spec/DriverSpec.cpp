@@ -371,4 +371,30 @@ const speclab::Register besideObject{
             .Execute();
     }};
 
+// A compiler whose name says nothing is recognised by what it prints when asked for its version.
+const speclab::Register versionProbe{
+    "Driver: the family of a compiler from its version output",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-009")
+            .Then("GCC, Clang and MSVC are recognised, anything else is not",
+                  [] {
+                      Checks checks;
+                      checks.expect(compilerFromVersion("c++ (Ubuntu 13.2.0-23ubuntu4) 13.2.0\nCopyright (C) 2023 Free Software "
+                                                        "Foundation, Inc.\n")
+                                        == CompilerKind::gcc,
+                                    "GCC under a distribution's name");
+                      checks.expect(compilerFromVersion("Ubuntu clang version 21.1.8\nTarget: x86_64-pc-linux-gnu\n") == CompilerKind::clang, "Clang");
+                      checks.expect(compilerFromVersion("Apple clang version 17.0.0 (clang-1700.0.13.5)\n") == CompilerKind::clang, "Apple's Clang");
+                      checks.expect(compilerFromVersion("Microsoft (R) C/C++ Optimizing Compiler Version 19.52 for x64\ncl : Command "
+                                                        "line warning D9002 : ignoring unknown option '--version'\n")
+                                        == CompilerKind::msvc,
+                                    "MSVC");
+                      checks.expect(compilerFromVersion("ccache version 4.10\n") == CompilerKind::unknown, "another launcher");
+                      checks.expect(compilerFromVersion("") == CompilerKind::unknown, "nothing printed");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace

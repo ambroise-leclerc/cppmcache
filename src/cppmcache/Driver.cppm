@@ -47,6 +47,23 @@ CompilerKind detectCompiler(const fs::path& compiler) {
     return CompilerKind::unknown;
 }
 
+// Recognises the compiler family from what it prints when asked for its version, standard output
+// and error together: for a compiler whose name says nothing, such as a `c++` that is a copy or a
+// script rather than a link. GCC prints its copyright, Clang its version line, and MSVC its banner
+// with an error about the option.
+CompilerKind compilerFromVersion(std::string_view text) {
+    if (text.contains("clang version")) {
+        return CompilerKind::clang;
+    }
+    if (text.contains("Free Software Foundation") && !text.contains("clang")) {
+        return CompilerKind::gcc;
+    }
+    if (text.contains("Microsoft (R) C/C++ Optimizing Compiler")) {
+        return CompilerKind::msvc;
+    }
+    return CompilerKind::unknown;
+}
+
 // Result of parsing a compilation command.
 struct Invocation {
     std::vector<std::string>           keyArguments;  // arguments that go into the key, output paths removed
