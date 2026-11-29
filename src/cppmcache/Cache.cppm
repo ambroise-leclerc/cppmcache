@@ -1276,7 +1276,32 @@ int compileAndStore(Context& context) {
         if (!info) {
             return uncacheable("unreadable precompiled header", candidate.generic_string());
         }
+        if (fs::last_write_time(candidate, error) >= started) {
+            return uncacheable("input changed during the compilation", candidate.generic_string());
+        }
         entry.dependencies.push_back({stored, info->digest});
+        // Clang checks the headers a precompiled header holds when it reads it, and refuses one
+        // whose headers have changed: they are dependencies too, so that such a change recompiles
+        // the unit and gives the compiler's answer.
+        if (context.kind == CompilerKind::clang) {
+            const auto inputs = bmiInputFiles(context, candidate);
+            if (!inputs) {
+                return uncacheable("the headers of a precompiled header are unknown", candidate.generic_string());
+            }
+            for (const auto& input : *inputs) {
+                const std::string inputStored = context.storedPath(absoluteNormal(context.cwd, input).generic_string());
+                if (std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
+                        return dependency.path == inputStored;
+                    })) {
+                    continue;
+                }
+                const auto inputInfo = store.fileInfo(absoluteNormal(context.cwd, input));
+                if (!inputInfo) {
+                    return uncacheable("unreadable header of a precompiled header", input);
+                }
+                entry.dependencies.push_back({inputStored, inputInfo->digest});
+            }
+        }
     }
     // With debug information, Clang reads the sources of the modules it imports, and the object
     // depends on them: they are dependencies, although no dependency file names them. So are those
@@ -1716,7 +1741,9 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // The working directory stays out of a relocatable key unless the outputs record it.
     // A Clang BMI records the absolute paths of its sources, which its importers and the second
     // phase of a two-phase compilation read: one made in another checkout would lead them there.
-    const bool clangBmi = context.kind == CompilerKind::clang && (!invocation.moduleOutput.empty() || invocation.precompile);
+    // A precompiled header records them too, and Clang checks them when it reads one.
+    const bool clangBmi = (context.kind == CompilerKind::clang && (!invocation.moduleOutput.empty() || invocation.precompile))
+                          || invocation.writesPrecompiledHeader;
     if (context.baseDirectory.empty() || clangBmi || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
     }

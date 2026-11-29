@@ -136,6 +136,8 @@ struct Invocation {
     // Headers named by -include. GCC and Clang use a precompiled header in their place when one is
     // found beside them, and then name neither in the dependency file.
     std::vector<std::string> forcedIncludes;
+    // The command writes a precompiled header (GCC or Clang).
+    bool writesPrecompiledHeader = false;
     // Clang: precompiled headers named by -include-pch, which the dependency file does not name.
     std::vector<std::string> includedPrecompiledHeaders;
     // -MMD: the dependency file leaves out the headers of the system directories.
@@ -510,7 +512,8 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
     // A Clang precompiled header records the dates of the headers it holds, and Clang refuses it
     // when they differ: restored from the cache into a new checkout, it would make every unit that
     // uses it fail. Only one made with -fno-pch-timestamp is cached.
-    if (clang && (emitsPrecompiledHeader || language.ends_with("-header")) && timestampedPrecompiledHeader) {
+    invocation.writesPrecompiledHeader = emitsPrecompiledHeader || language.ends_with("-header");
+    if (clang && invocation.writesPrecompiledHeader && timestampedPrecompiledHeader) {
         bypass("Clang precompiled header without -fno-pch-timestamp");
     }
     if (sources.size() != 1) {
