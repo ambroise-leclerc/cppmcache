@@ -1299,6 +1299,9 @@ int compileAndStore(Context& context) {
                 if (!inputInfo) {
                     return uncacheable("unreadable header of a precompiled header", input);
                 }
+                if (fs::last_write_time(absoluteNormal(context.cwd, input), error) >= started) {
+                    return uncacheable("input changed during the compilation", input);
+                }
                 entry.dependencies.push_back({inputStored, inputInfo->digest});
             }
         }
