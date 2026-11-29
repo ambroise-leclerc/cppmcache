@@ -1054,20 +1054,25 @@ bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& k
             return argument == "/Z7" || argument == "/FC";
         });
     }
-    bool debugInformation = false;
-    bool rewritten        = false;
+    bool        debugInformation = false;
+    bool        rewritten        = false;
+    std::size_t directoryMaps    = 0;
     for (const auto& argument : keyArguments) {
         if (argument.starts_with("-g") && argument != "-g0" && !argument.starts_with("-gcc-toolchain")) {
             debugInformation = true;
         }
         // Only the debug and file maps rewrite the recorded working directory, and only one whose
         // old directory contains it. The compiler compares the text: the old directory must begin
-        // the working directory's path, and end where one of its components does.
+        // the working directory's path, and end where one of its components does. With several
+        // maps, which one applies depends on the compiler's rules of precedence; and GCC splits a
+        // value at its last `=` where Clang splits it at its first. Only a single map with a single
+        // `=` is read, which both compilers read alike.
         if (const auto option = prefixMapOption(argument); option == "-fdebug-prefix-map=" || option == "-ffile-prefix-map=") {
+            ++directoryMaps;
             const std::string_view value     = std::string_view{argument}.substr(option->size());
             const std::string_view old       = value.substr(0, value.find('='));
             const std::string      directory = cwd.generic_string();
-            if (!old.empty() && fs::path{old}.is_absolute() && directory.starts_with(old)
+            if (std::ranges::count(value, '=') == 1 && !old.empty() && fs::path{old}.is_absolute() && directory.starts_with(old)
                 && (directory.size() == old.size() || old.ends_with('/') || directory[old.size()] == '/')) {
                 rewritten = true;
             }
@@ -1078,7 +1083,7 @@ bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& k
             }
         }
     }
-    return debugInformation && !rewritten;
+    return debugInformation && !(rewritten && directoryMaps <= 1);
 }
 
 // The form of the prefix maps in the key. The command keeps them as written, since the compiler
@@ -1091,9 +1096,10 @@ std::vector<std::string> relocatePrefixMaps(std::vector<std::string> keyArgument
         if (!option) {
             continue;
         }
+        // GCC and Clang split a value with several `=` differently: such a map is left as written.
         const std::string_view value  = std::string_view{argument}.substr(option->size());
         const auto             equals = value.find('=');
-        if (equals == std::string_view::npos) {
+        if (equals == std::string_view::npos || std::ranges::count(value, '=') != 1) {
             continue;
         }
         // The compiler matches the text of the old directory, so two spellings of one directory map

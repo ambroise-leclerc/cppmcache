@@ -174,6 +174,12 @@ const speclab::Register workingDirectory{
                                     "a coverage map does not rewrite the debug information");
                       checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-ffile-prefix-map=" + root + "/bui=.", "-c", "a.cpp"}, cwd),
                                     "a map that ends inside a component of the working directory leaves it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=" + root + "=foo=bar", "-c", "a.cpp"}, cwd),
+                                    "a map with two '=', which GCC and Clang split differently, leaves it");
+                      checks.expect(embedsWorkingDirectory(CompilerKind::gcc,
+                                                           {"-g", "-fdebug-prefix-map=" + root + "=.", "-fdebug-prefix-map=" + outside + "=x", "-c", "a.cpp"},
+                                                           cwd),
+                                    "several maps, of which another may apply, leave it");
                       checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-gcc-toolchain", "/usr", "-c", "a.cpp"}),
                                     "-gcc-toolchain is not a debug option");
                       checks.expect(embedsWorkingDirectory(CompilerKind::msvc, {"/Z7", "/c", "a.cpp"}), "/Z7");
@@ -203,7 +209,7 @@ const speclab::Register prefixMaps{"Relocation: prefix maps in the key", "unit,r
                                                                               "-fdebug-prefix-map=<cwd>/..=.",
                                                                               "-ffile-prefix-map=<cwd>/../src=src",
                                                                               "-fmacro-prefix-map=" + outside + "=sdk",
-                                                                              "-fprofile-prefix-map=<cwd>/..=a=b",
+                                                                              "-fprofile-prefix-map=" + root + "=a=b",
                                                                               "-ffile-prefix-map=<cwd>/../=.",
                                                                               "-ffile-prefix-map=" + root + "/build/../src=src",
                                                                               "-ffile-prefix-map=noequals",

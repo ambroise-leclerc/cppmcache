@@ -83,16 +83,17 @@ endif()
 
 # What a build does for a module that is not compiled through the launcher, such as CMake's `std`
 # with GCC. Only GCC is held to this: the interface digest ignores what its BMI says about the
-# location, whereas a Clang BMI recompiled elsewhere is a different file. With Clang and MSVC a
+# location, whereas a Clang or MSVC BMI recompiled elsewhere is a different file (with MSVC 19.52,
+# CI saw main.cpp miss). With Clang and MSVC a
 # module is shared across locations when it comes from the cache, which the steps above cover; for
 # them the step reports what happens. The direct command names the source by a relative path, as
 # cppmcache itself would: an absolute one would be recorded in the BMI, and the BMI would then differ
 # for a good reason.
 block()
-    if(FAMILY STREQUAL "clang")
-        set(expected any)
-    else()
+    if(FAMILY STREQUAL "gcc")
         set(expected hit)
+    else()
+        set(expected any)
     endif()
     message(STATUS "2b. the module is recompiled in the second checkout without the cache: its consumers stay cached")
     set(absolute_prefix "${SOURCE_PREFIX}")
