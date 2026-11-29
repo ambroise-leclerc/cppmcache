@@ -1273,8 +1273,13 @@ int compileAndStore(Context& context) {
 
     // The compiler was asked for every header, the system's included: the dependency file the
     // command asked for is written now, without them.
+    // A build without the dependency file it asked for would not know what to rebuild: the
+    // compilation fails, as the compiler's own would have.
     if (invocation.systemHeadersOmitted && !context.writeDepfile(entry)) {
-        return uncacheable("the dependency file cannot be written", invocation.depfile);
+        std::println(std::cerr, "cppmcache: cannot write the dependency file {}", invocation.depfile);
+        store.count("failed");
+        context.log("failed", std::format("cannot write the dependency file {}", invocation.depfile));
+        return 1;
     }
     auto entries = decodeManifest(store.manifestGet(context.manifestKey).value_or(""));
     std::erase(entries, entry);
