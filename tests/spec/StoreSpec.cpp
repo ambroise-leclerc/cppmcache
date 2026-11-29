@@ -406,6 +406,8 @@ const speclab::Register timeMacroTokens{"Storage: date and time macros are found
                                                           checks.expect(!uses("const char* s = R\"(__DATE__)\";\n"), "a raw string literal");
                                                           checks.expect(!uses("int my__DATE__x;\n"), "a longer identifier");
                                                           checks.expect(uses("#define D __D ## AT ## E__\n"), "a name pasted from short pieces in a body");
+                                                          checks.expect(uses("auto s = R\"(a )\\\n\" b )\"; auto t = __TIME__;\n"),
+                                                                        "a splice inside a raw string, which the compiler undoes");
                                                           checks.expect(!uses("#define __CONCAT(x, y) x ## y\n"), "a paste of parameters alone");
                                                           checks.expect(!uses("#define R(name) __ ## name\n"), "glibc's pastes of a double underscore");
                                                           checks.expect(!uses("#define _T(x) __T(x)\n#define __T(x) L ## x\n"),

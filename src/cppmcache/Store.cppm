@@ -188,7 +188,9 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
 
     // Line splicing comes before tokenisation: a backslash ending a line can fall inside the
     // operator's name or its operand. GCC and Clang also splice when spaces follow the backslash.
-    std::string content;
+    // Where a splice was removed is kept: inside a raw string literal the compiler undoes it.
+    std::string              content;
+    std::vector<std::size_t> splices;
     content.reserve(raw.size());
     for (std::size_t i = 0; i < raw.size(); ++i) {
         if (raw[i] == '\\') {
@@ -200,6 +202,7 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
                 ++next;
             }
             if (next < raw.size() && raw[next] == '\n') {
+                splices.push_back(content.size());
                 i = next;
                 continue;
             }
@@ -294,6 +297,13 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
                     break;
                 }
                 const std::size_t last = close + (open - end - 1) + 2;
+                // A splice inside a raw string is not one: where the literal ends, and what follows
+                // it, are then unknown. Such a file is taken to test anything and use the macros.
+                if (const auto splice = std::ranges::upper_bound(splices, i); splice != splices.end() && *splice < last) {
+                    probes.computed   = true;
+                    probes.timeMacros = true;
+                    break;
+                }
                 push(Kind::literal, i, last);
                 i = last;
             } else if (end < content.size() && prefix && (content[end] == '"' || content[end] == '\'')) {
