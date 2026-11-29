@@ -53,7 +53,7 @@ struct Invocation {
     std::string                        source;
     std::string                        object;
     std::string                        depfile;             // empty: the command does not request a dependency file
-    std::string                        depTarget;           // target written in the dependency file
+    std::string                        depTarget;           // targets of the dependency file, as written there
     std::string                        moduleMap;           // GCC: module name → BMI mapping file, empty if absent
     std::string                        moduleOutput;        // Clang, MSVC: BMI produced (-fmodule-output=, /ifcOutput), empty if absent
     std::map<std::string, std::string> moduleFiles;         // Clang, MSVC: -fmodule-file=name=path, /reference name=path
@@ -67,6 +67,10 @@ struct Invocation {
     bool moduleOnly = false;
     // -MP: the dependency file has an empty rule for each prerequisite.
     bool phonyTargets = false;
+    // -MMD: the dependency file leaves out the headers of the system directories.
+    bool systemHeadersOmitted = false;
+    // Directories named by -I and -iquote, which hold the project's headers rather than the system's.
+    std::vector<std::string> userIncludeDirectories;
     // -gsplit-dwarf: the debug information goes to a `.dwo` file named after the object, whose
     // name the object records.
     bool splitDwarf = false;
@@ -104,6 +108,10 @@ bool enablesTrigraphs(std::string_view argument) {
     }
     return false;
 }
+
+namespace detail {
+std::string makeEscape(std::string_view text);
+}  // namespace detail
 
 // Parses a GCC or Clang command; their command lines are very similar.
 Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& arguments) {
@@ -153,7 +161,6 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                         "-S",
                                                         "-M",
                                                         "-MM",
-                                                        "-MMD",
                                                         "-MG",
                                                         "-MJ",
                                                         "-fbranch-probabilities",
@@ -257,6 +264,11 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             invocation.phonyTargets = true;
             continue;
         }
+        if (argument == "-MMD") {
+            wantsDepfile                    = true;
+            invocation.systemHeadersOmitted = true;
+            continue;
+        }
         if (bypassExact.contains(argument) || (clang && clangBypassExact.contains(argument))) {
             bypass(std::format("unsupported option {}", argument));
             continue;
@@ -286,9 +298,10 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         } else if (const auto depfile = value("-MF")) {
             invocation.depfile = *depfile;
         } else if (const auto target = value("-MT")) {
-            invocation.depTarget = *target;
+            // Every -MT and -MQ adds a target; -MQ quotes the characters special to make.
+            invocation.depTarget += (invocation.depTarget.empty() ? "" : " ") + *target;
         } else if (const auto quoted = value("-MQ")) {
-            invocation.depTarget = *quoted;
+            invocation.depTarget += (invocation.depTarget.empty() ? "" : " ") + detail::makeEscape(*quoted);
         } else if (const auto object = value("-o")) {
             invocation.object = *object;
         } else if (clang && argument.starts_with("-fmodule-output=")) {
@@ -328,6 +341,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                 }
                 if (std::ranges::contains(includeOptions, std::string_view{argument})) {
                     invocation.includeDirectories.push_back(arguments[i + 1]);
+                    if (argument == "-I" || argument == "-iquote") {
+                        invocation.userIncludeDirectories.push_back(arguments[i + 1]);
+                    }
                 }
                 if (argument == "-D") {
                     invocation.macroDefinitions.push_back(arguments[i + 1]);
@@ -342,6 +358,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             for (const auto option : includeOptions) {
                 if (argument.starts_with(option) && argument.size() > option.size()) {
                     invocation.includeDirectories.push_back(argument.substr(option.size()));
+                    if (option == "-I" || option == "-iquote") {
+                        invocation.userIncludeDirectories.push_back(argument.substr(option.size()));
+                    }
                     break;
                 }
             }
@@ -375,7 +394,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             invocation.depfile.clear();
         }
         if (invocation.depTarget.empty()) {
-            invocation.depTarget = invocation.object;
+            invocation.depTarget = detail::makeEscape(invocation.object);
         }
         if (!invocation.moduleMap.empty() && (invocation.moduleMap.find_first_of("|<=?") != std::string::npos || invocation.moduleMap.empty())) {
             bypass("-fmodule-mapper is not a file", invocation.moduleMap);
@@ -701,13 +720,14 @@ DepInfo parseDepfile(std::string_view text) {
 }
 
 // Rewrites a dependency file in GCC's format, for the paths of the current command.
-// `providedFiles` and `imports` are (module name, BMI path) pairs.
+// `target` is the target list as it is written, escaped for make. `providedFiles` and `imports` are
+// (module name, BMI path) pairs.
 std::string renderDepfile(std::string_view                                        target,
                           const std::vector<std::string>&                         prerequisites,
                           const std::vector<std::pair<std::string, std::string>>& providedFiles,
                           const std::vector<std::string>&                         imports,
                           bool                                                    phonyTargets = false) {
-    const std::string escapedTarget = detail::makeEscape(target);
+    const std::string escapedTarget{target};
     // Like GCC, a unit that provides a module declares its BMIs as targets alongside the object.
     std::string out = escapedTarget;
     for (const auto& [name, file] : providedFiles) {

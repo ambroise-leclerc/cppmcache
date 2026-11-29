@@ -174,19 +174,44 @@ void emit(std::ostream& stream, std::string_view text) {
     }
 }
 
-void writeText(const fs::path& path, std::string_view text) {
+bool writeText(const fs::path& path, std::string_view text) {
     std::error_code error;
     if (path.has_parent_path()) {
         fs::create_directories(path.parent_path(), error);
     }
     std::ofstream output{path, std::ios::binary | std::ios::trunc};
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    output.close();
+    return !output.fail();
 }
 
 // A generator seeded once per process, for names that must not collide with existing files.
 std::mt19937_64& randomEngine() {
     static std::mt19937_64 engine{(static_cast<std::uint64_t>(std::random_device{}()) << 32) ^ std::random_device{}()};
     return engine;
+}
+
+// Directories supplied by the environment are project directories too. An empty component denotes
+// the working directory, as it does for GCC and Clang.
+std::vector<std::string> environmentIncludeDirectories() {
+    std::vector<std::string> directories;
+#ifdef _WIN32
+    constexpr char separator = ';';
+#else
+    constexpr char separator = ':';
+#endif
+    for (const char* name : {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"}) {
+        if (const auto value = environment(name)) {
+            if (value->empty()) {
+                directories.emplace_back(".");
+                continue;
+            }
+            for (const auto part : std::views::split(std::string_view{*value}, separator)) {
+                directories.emplace_back(part.empty() ? "." : std::string{part.begin(), part.end()});
+            }
+        }
+    }
+    return directories;
 }
 
 // Everything that is common to lookup and storage for a given call.
@@ -338,13 +363,50 @@ struct Context {
         return std::nullopt;
     }
 
-    void writeDepfile(const ManifestEntry& entry) const {
+    // Whether a file lies in a system directory that -MMD leaves out. GCC decides by how a header
+    // was found, which the dependency file does not say: only the compiler's own directories count,
+    // those of the search path that neither the command nor the environment names. A header under a
+    // directory the command names, -isystem ones included, or beside the source, is always listed,
+    // which can only add a dependency.
+    bool systemHeader(const std::string& path) const {
+        if (!searchPath) {
+            return false;
+        }
+        std::vector<fs::path> named{comparablePath(sourceAbsolute.parent_path())};
+        for (const auto& list : {invocation.includeDirectories, environmentIncludeDirectories()}) {
+            for (const auto& directory : list) {
+                named.push_back(comparablePath(absoluteNormal(cwd, directory)));
+            }
+        }
+        const fs::path file   = comparablePath(absoluteNormal(cwd, path));
+        const auto     inside = [&](const fs::path& directory) {
+            const fs::path relative = file.lexically_relative(directory);
+            return !relative.empty() && *relative.begin() != "..";
+        };
+        if (std::ranges::any_of(named, inside)) {
+            return false;
+        }
+        for (const auto& list : {std::cref(searchPath->quote), std::cref(searchPath->angle)}) {
+            for (const auto& directory : list.get()) {
+                const fs::path system = comparablePath(absoluteNormal(cwd, directory));
+                if (!std::ranges::contains(named, system) && inside(system)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Writes the dependency file the command asks for. Returns false if it could not be written.
+    bool writeDepfile(const ManifestEntry& entry) const {
         if (invocation.depfile.empty()) {
-            return;
+            return true;
         }
         std::vector<std::string> prerequisites{invocation.source};
         for (const auto& dependency : entry.dependencies) {
-            prerequisites.push_back(dependency.path);
+            if (!invocation.systemHeadersOmitted || !systemHeader(dependency.path)) {
+                prerequisites.push_back(dependency.path);
+            }
         }
         std::vector<std::string>                         direct;
         std::vector<std::pair<std::string, std::string>> provided;
@@ -371,7 +433,7 @@ struct Context {
                 }
             }
         }
-        writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct, invocation.phonyTargets));
+        return writeText(cwd / invocation.depfile, renderDepfile(invocation.depTarget, prerequisites, provided, direct, invocation.phonyTargets));
     }
 };
 
@@ -420,28 +482,6 @@ std::optional<std::string> remoteManifest(Context& context) {
     return std::nullopt;
 }
 
-// Directories supplied by the environment are project directories too. An empty component denotes
-// the working directory, as it does for GCC and Clang.
-std::vector<std::string> environmentIncludeDirectories() {
-    std::vector<std::string> directories;
-#ifdef _WIN32
-    constexpr char separator = ';';
-#else
-    constexpr char separator = ':';
-#endif
-    for (const char* name : {"CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH"}) {
-        if (const auto value = environment(name)) {
-            if (value->empty()) {
-                directories.emplace_back(".");
-                continue;
-            }
-            for (const auto part : std::views::split(std::string_view{*value}, separator)) {
-                directories.emplace_back(part.empty() ? "." : std::string{part.begin(), part.end()});
-            }
-        }
-    }
-    return directories;
-}
 
 // Finds out where the compiler looks for included files. GCC and Clang are asked, with -v, and the
 // answer is memoised for the compiler and the options; MSVC's search path follows from the command.
@@ -749,7 +789,12 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
         context.log("error", "restoration impossible");
         return std::nullopt;
     }
-    context.writeDepfile(entry);
+    // Without the dependency file it asked for, the build would not know what to rebuild: the
+    // compiler is run instead, and will fail to write it in turn.
+    if (!context.writeDepfile(entry)) {
+        context.log("error", "the dependency file cannot be written");
+        return std::nullopt;
+    }
     emit(std::cout, result->stdoutRaw);
     emit(std::cerr, result->stderrRaw);
     store.count("hit");
@@ -1226,6 +1271,16 @@ int compileAndStore(Context& context) {
     store.casPut(action.encode());
     store.actionPut(actionDigest, result.encode());
 
+    // The compiler was asked for every header, the system's included: the dependency file the
+    // command asked for is written now, without them.
+    // A build without the dependency file it asked for would not know what to rebuild: the
+    // compilation fails, as the compiler's own would have.
+    if (invocation.systemHeadersOmitted && !context.writeDepfile(entry)) {
+        std::println(std::cerr, "cppmcache: cannot write the dependency file {}", invocation.depfile);
+        store.count("failed");
+        context.log("failed", std::format("cannot write the dependency file {}", invocation.depfile));
+        return 1;
+    }
     auto entries = decodeManifest(store.manifestGet(context.manifestKey).value_or(""));
     std::erase(entries, entry);
     entries.push_back(std::move(entry));
@@ -1402,6 +1457,15 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         } else {
             std::ranges::copy(arguments, std::back_inserter(context.compileCommand));
         }
+    }
+    // -MMD leaves out the system headers, which an entry must record: the compiler is asked for all
+    // of them with -MD, and cppmcache writes the dependency file the command asked for.
+    if (invocation.systemHeadersOmitted) {
+        if (!relocated) {
+            context.compileCommand.assign(1, original.front());
+            std::ranges::copy(arguments, std::back_inserter(context.compileCommand));
+        }
+        std::ranges::replace(context.compileCommand, std::string{"-MMD"}, std::string{"-MD"});
     }
     const auto removeOwnResponseFile = [&] {
         if (!ownResponseFile.empty()) {

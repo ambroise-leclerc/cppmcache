@@ -196,7 +196,7 @@ Clang and MSVC are given every module a unit reads, by `-fmodule-file=` and `/re
 look elsewhere: with Clang 21, a module that imports another is shared between targets, and its
 importers compile with the BMIs of their own target. MSVC has not been measured.
 
-## Coverage and split debug information
+## Coverage, split debug information and dependency files
 
 `--coverage`, `-ftest-coverage`, `-fprofile-arcs` and `-gsplit-dwarf` (with Clang, also
 `-gsplit-dwarf=split` and `=single`) are cached. The `.gcno` or `.dwo` file the compiler writes
@@ -211,6 +211,15 @@ with it.
   shared between checkouts.
 - `-MP` is cached too: the dependency file written on a hit has an empty rule for every header, as
   the compiler's does.
+- `-MMD` is cached. An entry must record every header, so the compiler is run with `-MD`, and
+  cppmcache writes the dependency file the command asked for, without the headers of the
+  compiler's own directories: those of its search path that neither the command nor the
+  environment names. GCC decides by how a header was found, which cppmcache cannot see, so it lists
+  more than GCC would: the headers of `-isystem` directories, and a project header included from a
+  system header. A file of the compiler's directories included by an absolute path would be left
+  out.
+  When the result cannot be stored, the dependency file is the compiler's, with every header.
+- `-MG` is valid only with `-M` or `-MM`, which preprocess without compiling: nothing to cache.
 
 ## Date and time macros
 
@@ -338,7 +347,7 @@ cmake --install build --prefix ~/.local
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
 - Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
-  options but `-fprofile-arcs`), header units, `-MMD` and `-MG`, Clang's
+  options but `-fprofile-arcs`), header units, Clang's
   two-phase `--precompile`, units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
