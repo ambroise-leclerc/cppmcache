@@ -1107,8 +1107,10 @@ std::vector<std::string> relocatePrefixMaps(std::vector<std::string> keyArgument
         if (fs::path{old}.lexically_normal().generic_string() != old) {
             continue;
         }
+        // The compiler still receives the absolute directory: `<cwd>` keeps the key apart from a
+        // map that names a relative directory, which matches other paths.
         if (const auto relative = relocatablePath(old, cwd, base)) {
-            argument = std::format("{}{}{}{}", *option, *relative, trailing ? "/" : "", value.substr(equals));
+            argument = std::format("{}<cwd>/{}{}{}", *option, *relative, trailing ? "/" : "", value.substr(equals));
         }
     }
     return keyArguments;

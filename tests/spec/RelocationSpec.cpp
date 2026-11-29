@@ -195,17 +195,19 @@ const speclab::Register prefixMaps{"Relocation: prefix maps in the key", "unit,r
                                                                                                      "-ffile-prefix-map=" + root + "/=.",
                                                                                                      "-ffile-prefix-map=" + root + "/build/../src=src",
                                                                                                      "-ffile-prefix-map=noequals",
+                                                                                                     "-ffile-prefix-map=..=.",
                                                                                                      "-I" + root + "/include"},
                                                                                                     cwd,
                                                                                                     base);
                                                      const Arguments expected{"-g",
-                                                                              "-fdebug-prefix-map=..=.",
-                                                                              "-ffile-prefix-map=../src=src",
+                                                                              "-fdebug-prefix-map=<cwd>/..=.",
+                                                                              "-ffile-prefix-map=<cwd>/../src=src",
                                                                               "-fmacro-prefix-map=" + outside + "=sdk",
-                                                                              "-fprofile-prefix-map=..=a=b",
-                                                                              "-ffile-prefix-map=../=.",
+                                                                              "-fprofile-prefix-map=<cwd>/..=a=b",
+                                                                              "-ffile-prefix-map=<cwd>/../=.",
                                                                               "-ffile-prefix-map=" + root + "/build/../src=src",
                                                                               "-ffile-prefix-map=noequals",
+                                                                              "-ffile-prefix-map=..=.",
                                                                               "-I" + root + "/include"};
                                                      Assertions::assertTrue(relocated == expected,
                                                                             "prefix maps relocated, other options and outside directories unchanged");
