@@ -9,6 +9,7 @@
 
 [![Linux, GCC 16](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Linux%2C%20GCC%2016.1&label=Linux%20%C2%B7%20GCC%2016)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 [![Linux, Clang 21](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Linux%2C%20Clang%2021%20with%20libc%2B%2B&label=Linux%20%C2%B7%20Clang%2021)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
+[![Linux, Clang 23](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Linux%2C%20Clang%2023%20with%20libc%2B%2B&label=Linux%20%C2%B7%20Clang%2023)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 [![macOS, Clang 21](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=macOS%2C%20Clang%2021%20with%20libc%2B%2B&label=macOS%20%C2%B7%20Clang%2021)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 [![Windows, MSVC](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Windows%2C%20MSVC&label=Windows%20%C2%B7%20MSVC)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 
@@ -82,10 +83,13 @@ cppmcache_enable(my_library my_executable)
 | Compiler               | Platform       | Module commands cached                                         |
 |------------------------|----------------|----------------------------------------------------------------|
 | GCC 16                 | Linux          | `-fmodules`, `-fmodule-mapper=<file>`                          |
-| Clang (tested: 21, 22) | Linux, macOS   | `-fmodule-output=`, `-fmodule-file=name=path` (one-phase)      |
+| Clang 20+              | Linux, macOS   | `-fmodule-output=`, `-fmodule-file=name=path` (one-phase)      |
 | MSVC 19.40+            | Windows        | `/interface`, `/ifcOutput`, `/reference name=path`             |
 
-These are the commands CMake writes with the Ninja generator. Anything cppmcache does not
+CI builds and tests cppmcache, and runs its integration tests through it, with GCC 16.1, Clang 21
+and Clang 23 with libc++ on Linux, Clang 21 on macOS, and the MSVC of GitHub's `windows-2025`
+image (19.52 at the time of writing). Clang 22 has been tested by hand. These are the commands
+CMake writes with the Ninja generator. Anything cppmcache does not
 understand is passed to the compiler unchanged, so it never breaks a build it cannot cache.
 
 ## Sharing the cache

@@ -113,10 +113,17 @@ jobs:
           if-no-files-found: ignore
 
   linux-clang:
-    name: Linux, Clang 21 with libc++
+    name: Linux, Clang ${{ matrix.llvm }} with libc++
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # 21 is the reference: formatting, clang-tidy, bazel-remote and the comparison run there.
+        # 23 is the newest, the one MduX builds with through cppmcache.
+        llvm: ["21", "23"]
     env:
-      LLVM_VERSION: "21"
+      LLVM_VERSION: ${{ matrix.llvm }}
+      CPPMCACHE_LLVM_ROOT: /usr/lib/llvm-${{ matrix.llvm }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,7 +146,8 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
           sudo apt-get install -y ninja-build ccache \
-            "clang-${LLVM_VERSION}" "clang-format-${LLVM_VERSION}" "libc++-${LLVM_VERSION}-dev" "libc++abi-${LLVM_VERSION}-dev"
+            "clang-${LLVM_VERSION}" "clang-format-${LLVM_VERSION}" "clang-tidy-${LLVM_VERSION}" \
+            "libc++-${LLVM_VERSION}-dev" "libc++abi-${LLVM_VERSION}-dev"
 
       - name: Install pinned CMake
         run: |
@@ -160,26 +168,32 @@ jobs:
           ccache --version | head -1
 
       - name: Check formatting
+        if: matrix.llvm == '21'
         run: |
           git ls-files 'src/*.cppm' 'src/*.cpp' 'src/*.hpp' 'tests/*.cpp' \
             | xargs "clang-format-${LLVM_VERSION}" --dry-run -Werror
 
       - name: Configure
-        env:
-          CPPMCACHE_LLVM_ROOT: /usr/lib/llvm-21
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release --toolchain cmake/toolchains/linux-clang-libcxx.cmake
 
       - name: Build
         run: cmake --build build
 
+      # After the build: clang-tidy loads the BMIs that each unit imports, through the module
+      # options CMake recorded in the compilation database. The same Clang must read them.
+      - name: clang-tidy
+        if: matrix.llvm == '21'
+        run: |
+          git ls-files 'src/*.cppm' 'src/*.cpp' 'tests/spec/*.cpp' \
+            | xargs -P "$(nproc)" -n 1 "clang-tidy-${LLVM_VERSION}" -p build --quiet
+
       - name: Test
-        env:
-          CPPMCACHE_LLVM_ROOT: /usr/lib/llvm-21
         run: ctest --test-dir build --output-on-failure
 
       # The same remote cache test, against a real server instead of the test one. The image is
       # pinned by digest.
       - name: Test the remote cache against bazel-remote
+        if: matrix.llvm == '21'
         env:
           BAZEL_REMOTE_IMAGE: buchgr/bazel-remote-cache@sha256:c6e9c3ef67c20bfa558559f314cf4213ec8f890488e5722d42ee26cc743f576f
         run: |
@@ -195,8 +209,7 @@ jobs:
           docker rm -f bazel-remote
 
       - name: Compare ccache and cppmcache
-        env:
-          CPPMCACHE_LLVM_ROOT: /usr/lib/llvm-21
+        if: matrix.llvm == '21'
         run: |
           python3 tools/compare_caches.py \
             --source . --work "${RUNNER_TEMP}/bench" \
@@ -209,7 +222,7 @@ jobs:
           cat comparison-clang.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload comparison
-        if: always()
+        if: always() && matrix.llvm == '21'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cache-comparison-clang

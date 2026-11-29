@@ -43,6 +43,8 @@ struct Outcome {
     bool                           done    = false;
 };
 
+// The member names are those of the receiver protocol of std::execution, not this project's.
+// NOLINTBEGIN(readability-identifier-naming)
 template <class Values>
 struct Receiver {
     using receiver_concept = ex::receiver_t;
@@ -70,6 +72,7 @@ struct Receiver {
         return {token};
     }
 };
+// NOLINTEND(readability-identifier-naming)
 
 template <class Sender>
 using ValuesOf = ex::value_types_of_t<Sender, StopEnvironment, std::tuple, std::type_identity_t>;
@@ -169,6 +172,10 @@ bool sendAll(Connection*        connection,
              char*              error,
              unsigned long long errorCapacity) noexcept {
     try {
+        if (!connection->stream) {
+            describe(error, errorCapacity, "not connected");
+            return false;
+        }
         const std::string_view bytes{data, static_cast<std::size_t>(size)};
         auto                   outcome = runFor(connection->context, net::async_send(*connection->stream, net::buffer(bytes)), timeoutMilliseconds);
         if (!outcome.value) {
@@ -191,6 +198,10 @@ long long receiveSome(Connection*        connection,
                       char*              error,
                       unsigned long long errorCapacity) noexcept {
     try {
+        if (!connection->stream) {
+            describe(error, errorCapacity, "not connected");
+            return -1;
+        }
         auto outcome = runFor(connection->context,
                               net::async_receive(*connection->stream, net::buffer(buffer, static_cast<std::size_t>(capacity))),
                               timeoutMilliseconds);
@@ -210,6 +221,7 @@ long long receiveSome(Connection*        connection,
 void close(Connection* connection) noexcept {
     try {
         delete connection;
+        // NOLINTNEXTLINE(bugprone-empty-catch): a failure to close cannot be reported, and must not escape.
     } catch (...) {}
 }
 

@@ -1007,20 +1007,17 @@ relocateArguments(CompilerKind kind, const std::vector<std::string>& arguments, 
                 matched = candidate;
             }
         }
-        if (matched.empty()) {
-            relocated.push_back(argument);
-        } else if (name.size() == matched.size()) {
+        if (!matched.empty() && name.size() == matched.size()) {
             // Value in the following argument.
             relocated.push_back(argument);
             if (i + 1 < arguments.size()) {
                 ++i;
                 relocated.push_back(rewrite(arguments[i]).value_or(arguments[i]));
             }
-        } else if (const auto relative = rewrite(name.substr(matched.size()))) {
-            relocated.push_back(argument.substr(0, argument.size() - (name.size() - matched.size())) + *relative);
-        } else {
-            relocated.push_back(argument);
+            continue;
         }
+        const auto relative = matched.empty() ? std::nullopt : rewrite(name.substr(matched.size()));
+        relocated.push_back(relative ? argument.substr(0, argument.size() - (name.size() - matched.size())) + *relative : argument);
     }
     return relocated;
 }

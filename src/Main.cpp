@@ -54,7 +54,7 @@ void showStats(const cppmcache::Store& store) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int run(int argc, char** argv) {
     const std::vector<std::string> arguments{argv + 1, argv + argc};
     if (arguments.empty() || arguments.front() == "-h" || arguments.front() == "--help") {
         usage();
@@ -86,4 +86,20 @@ int main(int argc, char** argv) {
         return 0;
     }
     return cppmcache::runCompiler(config, arguments);
+}
+
+// An exception that escapes is reported rather than left to terminate the process with no word.
+int main(int argc, char** argv) {
+    try {
+        return run(argc, argv);
+    } catch (const std::exception& exception) {
+        try {
+            std::println(std::cerr, "cppmcache: {}", exception.what());
+        } catch (...) {
+            return 1;
+        }
+    } catch (...) {
+        return 1;
+    }
+    return 1;
 }
