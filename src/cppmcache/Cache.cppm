@@ -1790,9 +1790,12 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // coverage the absolute path of its `.gcda` file, while the `.gcno` file records the working
     // directory: those paths are part of the key.
     // So do the CodeView records of /Z7, and of clang-cl's /Zi, which name the object.
-    const bool codeView = msvcSyntax(context.kind) && std::ranges::any_of(invocation.keyArguments, [](const std::string& argument) {
-                              return argument == "/Z7" || argument == "-Z7" || argument == "/Zi";
-                          });
+    const bool codeView = msvcSyntax(context.kind)
+                          && (std::ranges::any_of(invocation.keyArguments,
+                                                  [](const std::string& argument) {
+                                                      return argument == "/Z7" || argument == "-Z7" || argument == "/Zi";
+                                                  })
+                              || (context.kind == CompilerKind::clangCl && requestsDebugInformation(invocation.keyArguments)));
     if (invocation.splitDwarf || invocation.splitDwarfSingle || codeView) {
         context.command.arguments.push_back("<object>=" + invocation.object);
     }

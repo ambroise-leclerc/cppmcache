@@ -653,6 +653,11 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
         const auto prefix = std::ranges::find_if(bypassPrefix, [&](std::string_view candidate) {
             return option.starts_with(candidate);
         });
+        // A configuration file of Clang's supplies options the key would not see.
+        if (clangCl && (argument.starts_with("--config") || argument.starts_with("/config"))) {
+            bypass("unsupported option --config for clang-cl", argument);
+            continue;
+        }
         // /external:env:VAR adds the directories of an environment variable, which the key would not
         // follow.
         if (option.starts_with("external:env:")) {
@@ -1378,9 +1383,12 @@ std::vector<std::string> parseModuleFileInputs(std::string_view text) {
 // map rewrites it or Clang is told another compilation directory.
 bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& keyArguments, const fs::path& cwd = {}) {
     if (msvcSyntax(kind)) {
-        return std::ranges::any_of(keyArguments, [](const std::string& argument) {
-            return argument == "/Z7" || argument == "-Z7" || argument == "/Zi" || argument == "/FC" || argument == "-FC";
-        });
+        // clang-cl also takes Clang's -g, which writes CodeView as /Z7 does.
+        return std::ranges::any_of(keyArguments,
+                                   [](const std::string& argument) {
+                                       return argument == "/Z7" || argument == "-Z7" || argument == "/Zi" || argument == "/FC" || argument == "-FC";
+                                   })
+               || (kind == CompilerKind::clangCl && requestsDebugInformation(keyArguments));
     }
     bool        debugInformation = false;
     bool        rewritten        = false;

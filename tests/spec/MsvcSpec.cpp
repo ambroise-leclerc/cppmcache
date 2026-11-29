@@ -200,6 +200,7 @@ const speclab::Register clangClCommands{"MSVC driver: clang-cl's commands", "uni
                                                                         "a Clang option that reads a file");
                                                           checks.expect(!cached({"/c", "a.cpp", "/external:env:EXTRA"}),
                                                                         "directories from an environment variable");
+                                                          checks.expect(!cached({"/c", "a.cpp", "--config=extra.cfg"}), "a configuration file of Clang's");
                                                           checks.expect(cached({"/c", "a.cpp", "/fp:fast", "-favor:AMD64"}), "cl's /fp: and /favor:");
                                                           checks.expect(!parseMsvc({"/c", "a.cpp", "/Zi"}).passthrough == false,
                                                                         "/Zi stays passed through with cl");
