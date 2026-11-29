@@ -443,14 +443,20 @@ const speclab::Register reasonCounts{"Storage: reasons are counted per outcome a
                                                        sandbox.store.countReason("passthrough", Reason{"not a compilation (-c missing)"});
                                                        sandbox.store.countReason("passthrough", Reason{"unsupported option /Yu*", "/Yuother.h"});
                                                        sandbox.store.countReason("uncacheable", Reason{"unreadable BMI", "a.gcm"});
+                                                       sandbox.store.countReason("passthrough", Reason{"unsupported option /ZI"});
                                                    })
                                              .Then("each outcome lists its reasons, the most frequent first",
                                                    [](Sandbox& sandbox) {
                                                        using Counts = std::vector<std::pair<std::string, std::uintmax_t>>;
                                                        Checks checks;
                                                        checks.expect(sandbox.store.reasons("passthrough")
-                                                                         == Counts{{"unsupported option /Yu*", 2}, {"not a compilation (-c missing)", 1}},
+                                                                         == Counts{{"unsupported option /Yu*", 2},
+                                                                                   {"not a compilation (-c missing)", 1},
+                                                                                   {"unsupported option /ZI", 1}},
                                                                      "passed-through reasons");
+                                                       sandbox.store.countReason("passthrough", Reason{"unsupported option /Zi"});
+                                                       checks.expect(sandbox.store.reasons("passthrough").size() == 4,
+                                                                     "reasons that differ only in case are counted apart on every file system");
                                                        checks.expect(sandbox.store.reasons("uncacheable") == Counts{{"unreadable BMI", 1}}, "uncacheable reasons");
                                                        checks.expect(sandbox.store.reasons("failed").empty(), "an outcome without reasons");
                                                        sandbox.store.zeroCounters();
@@ -459,5 +465,22 @@ const speclab::Register reasonCounts{"Storage: reasons are counted per outcome a
                                                    })
                                              .Execute();
                                      }};
+
+// The counter of passed-through commands was named `bypass` before version 0.3. A cache kept across
+// the upgrade must not lose that count.
+const speclab::Register legacyPassthrough{"Storage: the former bypass counter counts as passthrough", "unit,store", [] {
+                                              return speclab::Test<Sandbox>("STORE-015")
+                                                  .When("a cache has two former bypass events and one passthrough",
+                                                        [](Sandbox& sandbox) {
+                                                            sandbox.store.count("bypass");
+                                                            sandbox.store.count("bypass");
+                                                            sandbox.store.count("passthrough");
+                                                        })
+                                                  .Then("passthrough counts three",
+                                                        [](Sandbox& sandbox) {
+                                                            Assertions::assertEqual(std::uintmax_t{3}, sandbox.store.counter("passthrough"));
+                                                        })
+                                                  .Execute();
+                                          }};
 
 }  // namespace

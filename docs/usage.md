@@ -184,7 +184,8 @@ added. A program should ignore the names it does not know.
 
 Then come the reasons, one line each: `passthrough:<reason>` or `uncacheable:<reason>`, followed by
 the count. A reason is a short phrase without file names, such as `unsupported option -fprofile-*`;
-the file concerned, if any, is in the log. Before version 0.3, `passthrough` was named `bypass`.
+the file concerned, if any, is in the log. Before version 0.3, `passthrough` was named `bypass`;
+what a cache counted under that name is still counted.
 
 ## Reading the log
 

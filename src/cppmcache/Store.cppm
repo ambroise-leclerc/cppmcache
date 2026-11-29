@@ -686,9 +686,14 @@ public:
     }
 
     std::uintmax_t counter(std::string_view name) const {
-        std::error_code error;
-        const auto      size = fs::file_size(root_ / "stats" / name, error);
-        return error ? 0 : size;
+        const auto size = [&](std::string_view file) -> std::uintmax_t {
+            std::error_code error;
+            const auto      bytes = fs::file_size(root_ / "stats" / file, error);
+            return error ? 0 : bytes;
+        };
+        // Before version 0.3, `passthrough` was counted as `bypass`: a cache kept across the
+        // upgrade still counts those.
+        return size(name) + (name == "passthrough" ? size("bypass") : 0);
     }
 
     void zeroCounters() {
@@ -786,13 +791,15 @@ private:
         return info;
     }
 
-    // A reason as a file name that every file system accepts: letters, digits, `-` and `_` are kept,
-    // every other byte is written `%XX`. Tabs and line breaks never reach it.
+    // A reason as a file name that every file system accepts and tells apart: lower-case letters,
+    // digits, `-` and `_` are kept, every other byte is written `%XX`. Capitals are escaped too, so
+    // that `/Zi` and `/ZI` stay two files where names are not case-sensitive. Tabs and line breaks,
+    // which would break the lines of --print-stats, become spaces.
     static std::string encodeName(std::string_view text) {
         std::string name;
         for (const char c : text) {
             const auto byte = static_cast<unsigned char>(c);
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
                 name.push_back(c);
             } else if (c == '\t' || c == '\n' || c == '\r') {
                 name += "%20";
