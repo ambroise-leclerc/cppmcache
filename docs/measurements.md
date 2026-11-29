@@ -50,73 +50,121 @@ tools/publish_measurements.py --block local --where "<machine>" --measurements d
 ## From CI
 
 <!-- measurements:ci:begin -->
-Measured by `tools/compare_caches.py`: CI run [46192430739](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46192430739) of commit `d0a37ab`, 2026-11-28, on GitHub's shared runners.
+Measured by `tools/compare_caches.py`: run [46272711849](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46272711849) of commit `23be186`, 2026-11-29, on GitHub's shared runners.
 
 ### Compiler cache comparison: cppmcache built with GCC 16.1 (ccache version 4.11.2)
 
-cppmcache 0.1.3, ccache 4.11.2.
+cppmcache 0.2.0, ccache 4.11.2.
 
 | Scenario | No cache | ccache | cppmcache |
 |---|---:|---:|---:|
-| Clean build, empty cache | 50.0 s (50.0–51.1) | 50.3 s (49.6–52.0), 0 hits, 1 miss, 39 not cached | 51.3 s (50.8–54.6), 0 hits, 40 misses |
-| Clean build, populated cache | 49.9 s (49.8–50.0) | 49.0 s (48.9–50.7), 1 hit, 0 misses, 39 not cached | 5.8 s (5.8–5.9), 40 hits, 0 misses |
-| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 29.8 s (29.0–30.3) | 29.6 s (29.3–30.0), 0 hits, 0 misses, 15 not cached | 3.4 s (3.3–3.5), 14 hits, 1 miss |
-| Incremental build after reverting that edit | 29.9 s (29.7–29.9) | 30.1 s (29.2–30.7), 0 hits, 0 misses, 15 not cached | 0.6 s (0.6–0.6), 15 hits, 0 misses |
-| Clean build of a second checkout, populated cache | – | 49.7 s (48.9–53.2), 1 hit, 0 misses, 39 not cached | 5.8 s (5.7–6.0), 40 hits, 0 misses |
-| Clean build, empty local and remote caches | – | – | 53.1 s (50.0–53.7), 0 hits, 40 misses |
-| Clean build, empty local cache, populated remote cache | – | – | 6.2 s (6.1–6.3), 40 hits, 0 misses |
+| Clean build, empty cache | 76.8 s (75.8–77.0) | 76.6 s (76.1–76.8), 0 hits, 2 misses, 40 not cached | 76.7 s (76.6–77.0), 0 hits, 42 misses |
+| Clean build, populated cache | 76.1 s (75.7–76.9) | 75.2 s (74.7–75.4), 2 hits, 0 misses, 40 not cached | 1.0 s (0.9–1.0), 42 hits, 0 misses |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 43.8 s (43.5–44.4) | 43.7 s (43.6–43.8), 0 hits, 0 misses, 15 not cached | 3.9 s (3.8–3.9), 14 hits, 1 miss |
+| Incremental build after reverting that edit | 43.6 s (43.1–44.0) | 44.3 s (44.0–44.6), 0 hits, 0 misses, 15 not cached | 0.2 s (0.2–0.2), 15 hits, 0 misses |
+| Clean build of a second checkout, populated cache | – | 74.8 s (74.3–74.9), 2 hits, 0 misses, 40 not cached | 0.9 s (0.9–0.9), 42 hits, 0 misses |
+| Clean build, empty local and remote caches | – | – | 77.0 s (76.6–77.5), 0 hits, 42 misses |
+| Clean build, empty local cache, populated remote cache | – | – | 2.0 s (2.0–2.0), 42 hits, 0 misses |
 
 Wall-clock time of `cmake --build`, median of 3 rounds, with the lowest and highest time in brackets: a difference within those ranges is not significant. “Not cached” counts compilations the tool passed straight to the compiler. “Build failed” means the build did not complete with that launcher; “–” that the scenario does not apply.
+
+Time of cppmcache itself, from `CPPMCACHE_LOG`, in the round of median time: the time of each call minus that of the compiler, summed over the calls, and the phases it went to, in seconds.
+
+| Scenario | Calls | Own time | Per call | Phases |
+|---|---:|---:|---:|---|
+| Clean build, empty cache | 42 | 1.37 s | 32.6 ms | inputs 0.49, key 0.08, prepare 0.02, shadows 0.51, store 0.28 |
+| Clean build, populated cache | 42 | 1.68 s | 39.9 ms | fetch 0.01, key 0.01, match 1.60, restore 0.04 |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 15 | 0.10 s | 6.4 ms | match 0.08, restore 0.01 |
+| Incremental build after reverting that edit | 15 | 0.11 s | 7.1 ms | key 0.01, match 0.08, restore 0.01 |
+| Clean build of a second checkout, populated cache | 42 | 1.54 s | 36.7 ms | fetch 0.01, key 0.04, match 1.45, restore 0.04 |
+| Clean build, empty local and remote caches | 42 | 1.80 s | 43.0 ms | inputs 0.47, key 0.09, prepare 0.02, remote 0.13, shadows 0.52, store 0.25, upload 0.33 |
+| Clean build, empty local cache, populated remote cache | 42 | 5.31 s | 126.4 ms | fetch 3.59, key 0.03, remote 1.66, restore 0.03 |
 
 ### Compiler cache comparison: cppmcache built with Clang 21 and libc++ (ccache version 4.9.1)
 
-cppmcache 0.1.3, ccache 4.9.1.
+cppmcache 0.2.0, ccache 4.9.1.
 
 | Scenario | No cache | ccache | cppmcache |
 |---|---:|---:|---:|
-| Clean build, empty cache | 27.1 s (26.6–27.2) | 27.3 s (27.3–27.7), 0 hits, 11 misses, 29 not cached | 28.4 s (28.3–29.1), 0 hits, 40 misses |
-| Clean build, populated cache | 27.0 s (26.7–27.7) | 21.4 s (21.4–21.7), 11 hits, 0 misses, 29 not cached | 5.5 s (5.5–5.6), 40 hits, 0 misses |
-| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 15.8 s (15.6–16.4) | 11.9 s (11.8–12.3), 8 hits, 0 misses, 7 not cached | 16.8 s (15.7–17.4), 0 hits, 15 misses |
-| Incremental build after reverting that edit | 16.4 s (15.6–16.5) | 11.9 s (11.7–12.2), 8 hits, 0 misses, 7 not cached | 1.2 s (1.2–1.2), 15 hits, 0 misses |
-| Clean build of a second checkout, populated cache | – | 21.3 s (21.1–22.0), 11 hits, 0 misses, 29 not cached | 5.5 s (5.4–5.6), 40 hits, 0 misses |
-| Clean build, empty local and remote caches | – | – | 28.4 s (28.3–28.7), 0 hits, 40 misses |
-| Clean build, empty local cache, populated remote cache | – | – | 6.4 s (6.4–6.4), 40 hits, 0 misses |
+| Clean build, empty cache | 28.5 s (27.5–28.8) | 28.2 s (28.1–28.8), 0 hits, 12 misses, 30 not cached | 28.6 s (28.2–29.0), 0 hits, 42 misses |
+| Clean build, populated cache | 28.6 s (27.0–29.2) | 22.4 s (21.5–22.7), 12 hits, 0 misses, 30 not cached | 0.7 s (0.7–0.7), 42 hits, 0 misses |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 17.0 s (16.7–17.3) | 12.3 s (12.2–12.7), 8 hits, 0 misses, 7 not cached | 17.2 s (16.3–18.6), 0 hits, 15 misses |
+| Incremental build after reverting that edit | 16.9 s (16.6–16.9) | 12.5 s (12.4–12.8), 8 hits, 0 misses, 7 not cached | 0.2 s (0.2–0.2), 15 hits, 0 misses |
+| Clean build of a second checkout, populated cache | – | 21.8 s (21.4–22.4), 12 hits, 0 misses, 30 not cached | 0.8 s (0.7–0.8), 42 hits, 0 misses |
+| Clean build, empty local and remote caches | – | – | 28.7 s (27.9–30.1), 0 hits, 42 misses |
+| Clean build, empty local cache, populated remote cache | – | – | 1.9 s (1.9–1.9), 42 hits, 0 misses |
 
 Wall-clock time of `cmake --build`, median of 3 rounds, with the lowest and highest time in brackets: a difference within those ranges is not significant. “Not cached” counts compilations the tool passed straight to the compiler. “Build failed” means the build did not complete with that launcher; “–” that the scenario does not apply.
+
+Time of cppmcache itself, from `CPPMCACHE_LOG`, in the round of median time: the time of each call minus that of the compiler, summed over the calls, and the phases it went to, in seconds.
+
+| Scenario | Calls | Own time | Per call | Phases |
+|---|---:|---:|---:|---|
+| Clean build, empty cache | 42 | 1.20 s | 28.6 ms | inputs 0.36, key 0.05, prepare 0.02, shadows 0.38, store 0.38 |
+| Clean build, populated cache | 42 | 1.55 s | 36.8 ms | fetch 0.02, key 0.01, match 1.46, restore 0.06 |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 15 | 0.08 s | 5.1 ms | inputs 0.01, prepare 0.01, store 0.06 |
+| Incremental build after reverting that edit | 15 | 0.25 s | 16.8 ms | key 0.01, match 0.23, restore 0.02 |
+| Clean build of a second checkout, populated cache | 42 | 1.85 s | 44.0 ms | fetch 0.02, key 0.03, match 1.74, restore 0.05 |
+| Clean build, empty local and remote caches | 42 | 1.83 s | 43.5 ms | inputs 0.38, key 0.05, prepare 0.01, remote 0.12, shadows 0.38, store 0.39, upload 0.50 |
+| Clean build, empty local cache, populated remote cache | 42 | 5.38 s | 128.1 ms | fetch 3.83, key 0.03, remote 1.49, restore 0.04 |
 
 ### Compiler cache comparison: cppmcache built on macOS with Clang 21 and libc++ (ccache version 4.14.3)
 
-cppmcache 0.1.3, ccache 4.14.3.
+cppmcache 0.2.0, ccache 4.14.3.
 
 | Scenario | No cache | ccache | cppmcache |
 |---|---:|---:|---:|
-| Clean build, empty cache | 31.4 s (30.5–31.8) | 35.7 s (34.0–47.2), 0 hits, 11 misses, 29 not cached | 31.9 s (30.8–47.4), 0 hits, 40 misses |
-| Clean build, populated cache | 30.5 s (30.2–31.1) | 32.1 s (31.3–51.8), counts vary | 7.6 s (7.3–9.3), 40 hits, 0 misses |
-| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 22.1 s (18.0–23.0) | 19.0 s (18.1–29.1), 0 hits, 8 misses, 7 not cached | 18.7 s (16.9–24.1), 0 hits, 15 misses |
-| Incremental build after reverting that edit | 21.8 s (21.2–22.7) | 19.0 s (17.4–19.8), counts vary | 1.3 s (1.3–1.9), 15 hits, 0 misses |
-| Clean build of a second checkout, populated cache | – | 30.6 s (29.4–39.7), 1 hit, 10 misses, 29 not cached | 7.8 s (7.1–9.1), 40 hits, 0 misses |
-| Clean build, empty local and remote caches | – | – | 33.3 s (33.2–45.6), 0 hits, 40 misses |
-| Clean build, empty local cache, populated remote cache | – | – | 8.7 s (8.5–10.5), 40 hits, 0 misses |
+| Clean build, empty cache | 30.2 s (27.5–31.9) | 31.3 s (29.3–33.9), 0 hits, 12 misses, 30 not cached | 31.7 s (28.1–32.2), 0 hits, 42 misses |
+| Clean build, populated cache | 30.4 s (30.1–35.6) | 30.8 s (28.4–31.0), 2 hits, 10 misses, 30 not cached | 1.8 s (1.8–1.8), 42 hits, 0 misses |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 17.6 s (15.9–18.6) | 16.6 s (15.3–17.1), 0 hits, 8 misses, 7 not cached | 18.1 s (16.7–19.9), 0 hits, 15 misses |
+| Incremental build after reverting that edit | 16.2 s (16.2–17.7) | 16.8 s (15.7–18.4), 2 hits, 6 misses, 7 not cached | 0.5 s (0.4–0.5), 15 hits, 0 misses |
+| Clean build of a second checkout, populated cache | – | 28.9 s (28.0–34.3), 2 hits, 10 misses, 30 not cached | 2.1 s (2.0–2.1), 42 hits, 0 misses |
+| Clean build, empty local and remote caches | – | – | 31.3 s (30.6–33.7), 0 hits, 42 misses |
+| Clean build, empty local cache, populated remote cache | – | – | 2.9 s (2.8–3.7), 42 hits, 0 misses |
 
 Wall-clock time of `cmake --build`, median of 3 rounds, with the lowest and highest time in brackets: a difference within those ranges is not significant. “Not cached” counts compilations the tool passed straight to the compiler. “Build failed” means the build did not complete with that launcher; “–” that the scenario does not apply.
+
+Time of cppmcache itself, from `CPPMCACHE_LOG`, in the round of median time: the time of each call minus that of the compiler, summed over the calls, and the phases it went to, in seconds.
+
+| Scenario | Calls | Own time | Per call | Phases |
+|---|---:|---:|---:|---|
+| Clean build, empty cache | 42 | 2.09 s | 49.8 ms | inputs 0.85, key 0.11, prepare 0.04, shadows 0.61, store 0.47 |
+| Clean build, populated cache | 42 | 1.90 s | 45.3 ms | fetch 0.04, key 0.02, match 1.73, restore 0.03 |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 15 | 0.11 s | 7.5 ms | inputs 0.02, prepare 0.01, store 0.08 |
+| Incremental build after reverting that edit | 15 | 0.32 s | 21.0 ms | key 0.01, match 0.29, restore 0.01 |
+| Clean build of a second checkout, populated cache | 42 | 3.42 s | 81.4 ms | fetch 0.02, key 0.20, match 3.09, restore 0.03 |
+| Clean build, empty local and remote caches | 42 | 2.33 s | 55.4 ms | inputs 0.89, key 0.06, prepare 0.06, remote 0.12, shadows 0.48, store 0.46, upload 0.26 |
+| Clean build, empty local cache, populated remote cache | 42 | 4.27 s | 101.6 ms | fetch 3.76, key 0.11, remote 0.29, restore 0.05 |
 
 ### Compiler cache comparison: cppmcache built with MSVC (ccache version 4.14.3)
 
-cppmcache 0.1.3, ccache 4.14.3.
+cppmcache 0.2.0, ccache 4.14.3.
 
 | Scenario | No cache | ccache | cppmcache |
 |---|---:|---:|---:|
-| Clean build, empty cache | 46.7 s (45.9–49.0) | 47.0 s (46.6–48.8), 0 hits, 40 misses | 46.3 s (45.8–51.1), 0 hits, 40 misses |
-| Clean build, populated cache | 46.8 s (46.6–47.8) | 1.3 s (1.2–1.5), 40 hits, 0 misses | 3.3 s (3.2–3.5), counts vary |
-| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 21.9 s (21.6–22.7) | build failed | 15.0 s (14.4–16.1), 6 hits, 9 misses |
-| Incremental build after reverting that edit | 21.9 s (21.6–22.7) | build failed | 0.4 s (0.4–0.5), 15 hits, 0 misses |
-| Clean build of a second checkout, populated cache | – | 47.4 s (46.5–50.7), 0 hits, 40 misses | 3.5 s (3.4–3.7), counts vary |
-| Clean build, empty local and remote caches | – | – | 47.4 s (46.1–52.2), 0 hits, 40 misses |
-| Clean build, empty local cache, populated remote cache | – | – | 4.2 s (3.9–4.9), counts vary |
+| Clean build, empty cache | 50.0 s (49.8–53.5) | 52.4 s (52.0–56.2), 0 hits, 42 misses | 52.7 s (50.6–61.8), 0 hits, 42 misses |
+| Clean build, populated cache | 49.4 s (49.0–53.9) | 1.6 s (1.5–1.6), 42 hits, 0 misses | 1.3 s (1.2–1.4), 42 hits, 0 misses |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 24.9 s (23.6–26.4) | build failed | 17.1 s (16.5–17.3), 6 hits, 9 misses |
+| Incremental build after reverting that edit | 25.8 s (24.9–26.7) | build failed | 0.5 s (0.5–0.5), 15 hits, 0 misses |
+| Clean build of a second checkout, populated cache | – | 53.1 s (50.8–54.9), 0 hits, 42 misses | 1.3 s (1.2–1.3), 42 hits, 0 misses |
+| Clean build, empty local and remote caches | – | – | 51.6 s (51.0–53.1), 0 hits, 42 misses |
+| Clean build, empty local cache, populated remote cache | – | – | 2.0 s (1.7–2.2), 42 hits, 0 misses |
 
 Wall-clock time of `cmake --build`, median of 3 rounds, with the lowest and highest time in brackets: a difference within those ranges is not significant. “Not cached” counts compilations the tool passed straight to the compiler. “Build failed” means the build did not complete with that launcher; “–” that the scenario does not apply.
 
-With ccache, the clean build served from the cache left 0 of the 29 module interfaces (BMIs) a compiling build writes.
+With ccache, the clean build served from the cache left 0 of the 30 module interfaces (BMIs) a compiling build writes.
+
+Time of cppmcache itself, from `CPPMCACHE_LOG`, in the round of median time: the time of each call minus that of the compiler, summed over the calls, and the phases it went to, in seconds.
+
+| Scenario | Calls | Own time | Per call | Phases |
+|---|---:|---:|---:|---|
+| Clean build, empty cache | 42 | 2.03 s | 48.3 ms | inputs 0.80, key 0.15, prepare 0.04, shadows 0.55, store 0.48 |
+| Clean build, populated cache | 42 | 1.30 s | 31.0 ms | fetch 0.01, key 0.09, match 1.03, restore 0.15 |
+| Incremental build after a trailing comment in `src/cppmcache/Hash.cppm` | 15 | 0.13 s | 8.4 ms | inputs 0.01, key 0.04, match 0.01, prepare 0.01, restore 0.01, store 0.04 |
+| Incremental build after reverting that edit | 15 | 0.09 s | 6.1 ms | key 0.04, match 0.01, restore 0.04 |
+| Clean build of a second checkout, populated cache | 42 | 1.27 s | 30.4 ms | fetch 0.01, key 0.10, match 1.00, restore 0.14 |
+| Clean build, empty local and remote caches | 42 | 9.55 s | 227.4 ms | inputs 0.98, key 0.16, prepare 0.05, remote 7.18, shadows 0.51, store 0.39, upload 0.26 |
+| Clean build, empty local cache, populated remote cache | 42 | 2.57 s | 61.2 ms | fetch 1.90, key 0.16, remote 0.39, restore 0.10 |
 <!-- measurements:ci:end -->
 
 ## MduX
