@@ -1316,6 +1316,9 @@ int compileAndStore(Context& context) {
         if (!info) {
             return uncacheable("header of an imported header unit not found", import.name);
         }
+        if (fs::last_write_time(header, error) >= started) {
+            return uncacheable("input changed during the compilation", import.name);
+        }
         entry.dependencies.push_back({stored, info->digest});
     }
     // A precompiled header used in place of a header named by -include, which the dependency file
