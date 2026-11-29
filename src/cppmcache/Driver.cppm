@@ -1411,6 +1411,30 @@ std::vector<std::string> parseModuleFileInputs(std::string_view text) {
     return inputs;
 }
 
+// The BMIs a Clang BMI imports, as `clang -module-file-info` lists them: one
+// `Imports module '<name>': <path>` line each.
+std::vector<std::string> parseModuleFileImports(std::string_view text) {
+    constexpr std::string_view prefix = "Imports module '";
+    std::vector<std::string>   paths;
+    for (const auto lineRange : std::views::split(text, '\n')) {
+        std::string_view line{lineRange.begin(), lineRange.end()};
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.remove_suffix(1);
+        }
+        while (!line.empty() && line.front() == ' ') {
+            line.remove_prefix(1);
+        }
+        if (!line.starts_with(prefix)) {
+            continue;
+        }
+        const auto separator = line.find("': ", prefix.size());
+        if (separator != std::string_view::npos && separator + 3 < line.size()) {
+            paths.emplace_back(line.substr(separator + 3));
+        }
+    }
+    return paths;
+}
+
 // Whether the outputs of a command embed the working directory, which then has to stay in the key
 // even when the paths of the command are relocatable: debug information records it, unless a prefix
 // map rewrites it or Clang is told another compilation directory.

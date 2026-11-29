@@ -517,6 +517,9 @@ const speclab::Register headerUnits{
                       checks.expect(!clangImporter.passthrough && clangImporter.unnamedModuleFiles == Arguments{"units/foo.pcm"}
                                         && clangImporter.moduleFiles.contains("units/foo.pcm"),
                                     "a BMI given by its path is keyed by it");
+                      checks.expect(parseModuleFileImports("  Module name: ./b.h\n  Imports module './a.h': /build/a.pcm\n  Input file: /src/b.h\n")
+                                        == Arguments{"/build/a.pcm"},
+                                    "the BMIs a BMI imports");
                       checks.expect(isHeaderUnitName("./foo.h") && isHeaderUnitName("/usr/include/c++/16/vector") && isHeaderUnitName("C:/inc/a.h"),
                                     "header unit names");
                       checks.expect(!isHeaderUnitName("api") && !isHeaderUnitName("mdux.core") && !isHeaderUnitName("api:part"), "module names");
