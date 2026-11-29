@@ -20,6 +20,10 @@ lowest and highest time. A difference that stays within those ranges is not sign
 | Clean build, empty local and remote caches | the first build with a remote cache: every result is uploaded |
 | Clean build, empty local cache, populated remote cache | a CI runner that only has the remote cache |
 
+In CI, `--check-cold` fails the job when the clean build with an empty cache is slower through
+cppmcache than through ccache by more than the wider of the two ranges and more than 2 % of
+ccache's median: three rounds on a shared runner understate its noise.
+
 The remote scenarios use the test server in `tests/integration/CacheServer.py`, which speaks
 Bazel's HTTP caching protocol; ccache is not measured against it.
 

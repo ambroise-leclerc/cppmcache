@@ -109,7 +109,7 @@ in [docs/usage.md](docs/usage.md).
 | `CPPMCACHE_REMOTE`            | URL of a remote cache                                           |
 | `CPPMCACHE_REMOTE_READ_ONLY`  | fetch from the remote cache but never publish to it             |
 | `CPPMCACHE_REMOTE_TIMEOUT_MS` | time allowed for one remote operation (default: 10000)          |
-| `CPPMCACHE_LOG`               | file to which each call appends its outcome and the reason      |
+| `CPPMCACHE_LOG`               | file to which each call appends its outcome, the reason and the time of each phase ([format](docs/usage.md#reading-the-log)) |
 | `CPPMCACHE_DISABLE`           | run the compiler directly                                       |
 | `CPPMCACHE_RECACHE`           | ignore existing entries and replace them                        |
 

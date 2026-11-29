@@ -116,6 +116,31 @@ builds no tests, installs nothing and leaves the importing project's settings al
 written with `import std;`, the importing project must open CMake's gate for it, by setting
 `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` before its own `project()` call.
 
+## Reading the log
+
+`CPPMCACHE_LOG=<file>` makes every call append one tab-separated line to that file: the outcome
+(`hit`, `remote hit`, `miss`, `not stored`, `passthrough`, `failed` or `error`), the object file,
+the reason or the digest of the action, then where the time went, in milliseconds:
+
+```text
+miss	CMakeFiles/app.dir/main.cpp.o	3f2a…	total=4890.2 key=1.3 match=0.4 prepare=0.2 compile=4861.0 inputs=18.9 shadows=2.1 store=6.3
+```
+
+| Phase     | What it covers                                                                  |
+|-----------|---------------------------------------------------------------------------------|
+| `key`     | reading the command, hashing the source and identifying the compiler            |
+| `match`   | checking one recorded entry against the files on disk; one per entry tried      |
+| `fetch`   | reading the result of a matching entry, from the remote cache if need be        |
+| `restore` | writing the object and the BMIs of a hit                                        |
+| `prepare` | what happens between the lookup and the start of the compiler                   |
+| `compile` | the compiler itself                                                             |
+| `inputs`  | hashing the headers and BMIs the compiler read                                  |
+| `shadows` | looking for headers that could shadow them, and asking the compiler its search path the first time |
+| `store`   | hashing and storing the outputs, the action and the manifest                    |
+| `upload`  | publishing the result to the remote cache                                       |
+
+The time of cppmcache itself is `total` minus `compile`.
+
 ## Building it
 
 cppmcache is itself written with C++23 modules and `import std;`, so it needs a recent toolchain:
@@ -160,13 +185,19 @@ cmake --install build --prefix ~/.local
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
-  `-Xpreprocessor`, and linking.
+  `-Xpreprocessor`, units that depend on a binary file other than a BMI, such as data read with
+  `#embed`, and linking.
 - With MSVC, `/Zi` is not cached, because it writes debug information to a PDB shared between
   compilations. That is CMake's default for Debug builds; `/Z7`
   (`-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded`) is cached. Precompiled headers and `/MP` are
   not cached either.
 - The BMI of `std` is built by a CMake target that does not use the launcher, so it is rebuilt in
   every fresh build directory.
+- The digest of a file is memoised once the file is 50 ms old by the local clock (two seconds on
+  file systems with coarse times; see [design.md](design.md#hashing-files)). On a network
+  file system whose server clock runs behind the client's by more than that, a file rewritten
+  with the same size within the delay could keep a stale digest. Keep the clocks synchronised, as
+  NTP does; ccache's direct mode makes the same assumption.
 - No eviction: the size of the local cache is not bounded.
 - The remote cache has no TLS, no authentication and no compression, and it speaks HTTP, not the
   gRPC interface of the Remote Execution API. Uploads are synchronous: a miss waits for them.

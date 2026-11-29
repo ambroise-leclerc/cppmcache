@@ -303,6 +303,28 @@ def summarise(runs: list[dict]) -> dict:
     return summary
 
 
+def cold_regression(report: dict) -> str | None:
+    """Why cppmcache's clean build with an empty cache is slower than ccache's, or None if it is not.
+
+    A missing measurement is a reason too: the check cannot pass without being made.
+
+    It is slower when its median exceeds ccache's by more than the wider of the two ranges, and by
+    more than 2 % of ccache's median: a smaller difference is within what the rounds spread, and a
+    few rounds on a shared runner understate that spread."""
+    results = report["results"]
+    ccache, cppmcache = results.get("ccache", {}).get("cold"), results.get("cppmcache", {}).get("cold")
+    if not ccache or ccache.get("failed"):
+        return "no clean build with an empty cache through ccache to compare with"
+    if not cppmcache or cppmcache.get("failed"):
+        return "no clean build with an empty cache through cppmcache"
+    tolerance = max(ccache["max"] - ccache["min"], cppmcache["max"] - cppmcache["min"], 0.02 * ccache["median"])
+    excess = cppmcache["median"] - ccache["median"]
+    if excess <= tolerance:
+        return None
+    return (f"clean build with an empty cache: cppmcache {cppmcache['median']:.1f} s against ccache {ccache['median']:.1f} s, "
+            f"{excess:.1f} s slower, beyond the tolerance ({tolerance:.1f} s)")
+
+
 def count(number: int, singular: str, plural: str) -> str:
     return f"{number} {singular if number == 1 else plural}"
 
@@ -385,6 +407,8 @@ def main() -> int:
     parser.add_argument("--skip", action="append", default=[], choices=["none", "ccache"], help="launcher not to measure")
     parser.add_argument("--skip-scenario", action="append", default=[], choices=[key for key, _ in SCENARIOS],
                         help="scenario not to measure, repeatable; cold and warm always run, the others need them")
+    parser.add_argument("--check-cold", action="store_true",
+                        help="fail if cppmcache's clean build with an empty cache is slower than ccache's beyond the spread")
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--output-markdown", type=Path)
     args = parser.parse_args()
@@ -445,6 +469,9 @@ def main() -> int:
               if any(result.get("failed") for result in report["results"].get(name, {}).values())]
     if broken:
         print(f"build failed with: {', '.join(broken)}", file=sys.stderr)
+        return 1
+    if args.check_cold and (regression := cold_regression(report)):
+        print(f"--check-cold: {regression}", file=sys.stderr)
         return 1
     return 0
 

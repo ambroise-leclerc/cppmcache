@@ -87,7 +87,9 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
       # Builds this repository with no launcher, with ccache and with cppmcache, three rounds of every
-      # scenario, and publishes the table with the median and range of each cell.
+      # scenario, and publishes the table with the median and range of each cell. Fails if a clean
+      # build with an empty cache is slower through cppmcache than through ccache, beyond the spread
+      # of the rounds and 2 % of the time.
       # tools/publish_measurements.py copies these reports into the README.
       - name: Compare ccache and cppmcache
         run: |
@@ -97,7 +99,7 @@ jobs:
             --edit src/cppmcache/Hash.cppm \
             --label "cppmcache built with GCC 16.1 ($(ccache --version | head -1))" \
             --cmake-arg=-DCMAKE_CXX_COMPILER=g++ \
-            --runs 3 --platform "GCC 16.1" \
+            --runs 3 --check-cold --platform "GCC 16.1" \
             --output-json comparison-gcc.json --output-markdown comparison-gcc.md
           cat comparison-gcc.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -201,7 +203,7 @@ jobs:
             --edit src/cppmcache/Hash.cppm \
             --label "cppmcache built with Clang ${LLVM_VERSION} and libc++ ($(ccache --version | head -1))" \
             "--cmake-arg=--toolchain=${GITHUB_WORKSPACE}/cmake/toolchains/linux-clang-libcxx.cmake" \
-            --runs 3 --platform "Clang ${LLVM_VERSION} on Linux" \
+            --runs 3 --check-cold --platform "Clang ${LLVM_VERSION} on Linux" \
             --output-json comparison-clang.json --output-markdown comparison-clang.md
           cat comparison-clang.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -259,7 +261,7 @@ jobs:
             --edit src/cppmcache/Hash.cppm \
             --label "cppmcache built on macOS with Clang 21 and libc++ ($(ccache --version | head -1))" \
             "--cmake-arg=--toolchain=${GITHUB_WORKSPACE}/cmake/toolchains/macos-llvm.cmake" \
-            --runs 3 --platform "Clang 21 on macOS" \
+            --runs 3 --check-cold --platform "Clang 21 on macOS" \
             --output-json comparison-macos.json --output-markdown comparison-macos.md
           cat comparison-macos.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -320,7 +322,7 @@ jobs:
             --edit src/cppmcache/Hash.cppm \
             --label "cppmcache built with MSVC ($(ccache --version | head -1))" \
             --cmake-arg=-DCMAKE_CXX_COMPILER=cl \
-            --runs 3 --platform "MSVC $(cl 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" \
+            --runs 3 --check-cold --platform "MSVC $(cl 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" \
             --output-json comparison-msvc.json --output-markdown comparison-msvc.md
           cat comparison-msvc.md >> "$GITHUB_STEP_SUMMARY"
 

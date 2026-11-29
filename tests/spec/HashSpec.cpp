@@ -70,4 +70,36 @@ const speclab::Register fieldBoundaries{"KeyHasher: the split into fields matter
                                                 .Execute();
                                         }};
 
+// The processor's SHA instructions, where this build uses them, must give the digests of the
+// portable implementation: every length around the block boundaries, then in irregular chunks.
+const speclab::Register acceleratedAgrees{
+    "SHA-256: the accelerated and the portable implementations agree",
+    "unit,hash",
+    [] {
+        return speclab::Test("HASH-004")
+            .Then("every length up to five blocks, whole or in chunks, gives the same digest",
+                  [] {
+                      std::mt19937 random{42};
+                      std::string  message(320 + 4096, '\0');
+                      for (auto& byte : message) {
+                          byte = static_cast<char>(random());
+                      }
+                      Checks checks;
+                      for (std::size_t length = 0; length <= message.size(); length += length < 320 ? 1 : 512) {
+                          const std::string_view part      = std::string_view{message}.substr(0, length);
+                          const std::string      reference = Sha256::portable().update(part).finishHex();
+                          checks.expect(Sha256{}.update(part).finishHex() == reference, std::format("{} bytes at once", length));
+                          Sha256 chunked;
+                          for (std::size_t offset = 0; offset < length; offset += 67) {
+                              chunked.update(part.substr(offset, 67));
+                          }
+                          checks.expect(chunked.finishHex() == reference, std::format("{} bytes in chunks of 67", length));
+                      }
+                      checks.expect(Sha256::portable().update("abc").finishHex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                                    "the portable implementation on a published vector");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace

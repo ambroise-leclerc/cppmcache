@@ -200,13 +200,27 @@ struct Context {
     Digest                    commandDigest{};
     std::vector<NameValue>    platform{};
     std::string               manifestKey{};
+    // Where the time of the call went, phase by phase, for the log.
+    std::chrono::steady_clock::time_point started    = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point phaseStart = started;
+    std::string                           timings{};
 
+    // Ends the current phase of the call and records its duration under `name`.
+    void phase(std::string_view name) {
+        const auto now = std::chrono::steady_clock::now();
+        timings       += std::format(" {}={:.1f}", name, std::chrono::duration<double, std::milli>(now - phaseStart).count());
+        phaseStart     = now;
+    }
+
+    // One line per call: outcome, object, detail, then the total time and the time of each phase,
+    // in milliseconds.
     void log(std::string_view outcome, std::string_view detail = {}) const {
         if (config.log.empty()) {
             return;
         }
+        const double  total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         std::ofstream output{config.log, std::ios::app};
-        output << std::format("{}\t{}\t{}\n", outcome, invocation.object, detail);
+        output << std::format("{}\t{}\t{}\ttotal={:.1f}{}\n", outcome, invocation.object, detail, total, timings);
     }
 
     // Name of an input file in the tree of an Action. A file under the relocation base is named by
@@ -525,6 +539,9 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
         if (!info) {
             return refuse(std::format("unreadable file: {}", file.generic_string()));
         }
+        if (info->binary) {
+            return refuse(std::format("binary content in a dependency that is not a BMI: {}", file.generic_string()));
+        }
         if (info->computedProbe) {
             return refuse(std::format("__has_include with a computed operand in {}", file.generic_string()));
         }
@@ -663,10 +680,12 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
     if (fromRemote) {
         store.actionPut(actionDigest, *resultBytes);
     }
+    context.phase("fetch");
     bool restored = true;
     for (const auto& file : result->outputFiles) {
         restored = restored && store.casRestore(file.digest, *context.outputPath(file.path));
     }
+    context.phase("restore");
     if (!restored) {
         context.log("error", "restoration impossible");
         return std::nullopt;
@@ -687,7 +706,9 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
 std::optional<int> lookup(Context& context) {
     auto entries = decodeManifest(context.store.manifestGet(context.manifestKey).value_or(""));
     for (const auto& entry : entries | std::views::reverse) {
-        if (entryMatches(context, entry)) {
+        const bool matches = entryMatches(context, entry);
+        context.phase("match");
+        if (matches) {
             if (const auto exitCode = serve(context, entry)) {
                 return exitCode;
             }
@@ -825,8 +846,10 @@ int compileAndStore(Context& context) {
         }
     }
 
-    const auto        started        = fs::file_time_type::clock::now();
-    const int         exitCode       = executeCaptured(commandLine, capturedOutput, capturedError);
+    const auto started = fs::file_time_type::clock::now();
+    context.phase("prepare");
+    const int exitCode = executeCaptured(commandLine, capturedOutput, capturedError);
+    context.phase("compile");
     const std::string standardOutput = readFile(capturedOutput).value_or("");
     const std::string standardError  = readFile(capturedError).value_or("");
     const auto        depText        = readFile(depfile);
@@ -948,6 +971,7 @@ int compileAndStore(Context& context) {
     if (fs::last_write_time(context.sourceAbsolute, error) >= started) {
         return uncacheable("source modified during the compilation");
     }
+    context.phase("inputs");
     // What already sits where a shadowing header would be did not win this compilation. Without
     // the compiler's search path that cannot be told, and the result is not stored: an entry that
     // cannot be checked against a new header must not exist.
@@ -976,10 +1000,16 @@ int compileAndStore(Context& context) {
     for (const auto& dependency : entry.dependencies) {
         bases.insert(comparablePath(absoluteNormal(context.cwd, dependency.path).parent_path()));
     }
-    std::vector<fs::path> checkedDirectories;
+    // The suffixes a tested name gives a place, computed once: there can be thousands of places.
+    std::vector<std::string> testedSuffixes;
+    for (const auto& name : tested) {
+        testedSuffixes.push_back("/" + fs::path{name}.generic_string());
+    }
+    std::unordered_set<std::string> checkedDirectories;
     for (const auto& place : watched) {
-        const bool exists = fs::exists(place, error);
-        if (exists && fs::last_write_time(place, error) >= started && !error) {
+        // One call tells both whether the place exists and when it last changed.
+        const auto modified = fs::last_write_time(place, error);
+        if (!error && modified >= started) {
             return uncacheable(std::format("changed during the compilation: {}", place.generic_string()));
         }
         // For a tested header, the nearest directory that still exists on the way to the place, and
@@ -992,9 +1022,8 @@ int compileAndStore(Context& context) {
         fs::path   directory   = entryOnPath.parent_path();
         bool       climbed     = false;
         const auto generic     = entryOnPath.generic_string();
-        const bool probe       = std::ranges::any_of(tested, [&](const std::string& name) {
-            const std::string suffix = fs::path{name}.generic_string();
-            return generic.ends_with(suffix) && generic.size() > suffix.size() && generic[generic.size() - suffix.size() - 1] == '/';
+        const bool probe       = std::ranges::any_of(testedSuffixes, [&](const std::string& suffix) {
+            return generic.ends_with(suffix);
         });
         while (probe && !fs::is_directory(directory, error) && directory.has_relative_path() && !bases.contains(directory)) {
             entryOnPath = directory;
@@ -1010,15 +1039,15 @@ int compileAndStore(Context& context) {
             }
             continue;
         }
-        if (std::ranges::contains(checkedDirectories, directory)) {
+        if (!checkedDirectories.insert(directory.generic_string()).second) {
             continue;
         }
-        checkedDirectories.push_back(directory);
         if (fs::last_write_time(directory, error) >= started && !error) {
             return uncacheable(std::format("changed during the compilation: {}", directory.generic_string()));
         }
     }
     entry.knownShadows = *shadows;
+    context.phase("shadows");
 
     // Outputs: the object and the BMIs provided.
     ActionResult result;
@@ -1027,11 +1056,19 @@ int compileAndStore(Context& context) {
     result.stderrRaw     = standardError;
     const auto addOutput = [&](std::string logical) {
         const auto path    = context.outputPath(logical);
+        const auto stamp   = path ? store.fileStamp(*path) : std::nullopt;
         const auto content = path ? readFile(*path) : std::nullopt;
         if (!content) {
             return false;
         }
-        result.outputFiles.push_back({std::move(logical), store.casPut(*content)});
+        const Digest digest = digestOf(*content);
+        store.casPut(*content, digest);
+        // Every importer will ask for the digest of a BMI: it is memoised now, from the content
+        // just read, rather than computed again by each of them.
+        if (logical != "obj" && stamp) {
+            store.rememberFile(*stamp, *content, infoOf(*content, digest));
+        }
+        result.outputFiles.push_back({std::move(logical), digest});
         return true;
     };
     if (!addOutput("obj")) {
@@ -1058,8 +1095,10 @@ int compileAndStore(Context& context) {
         entries.erase(entries.begin(), entries.end() - static_cast<std::ptrdiff_t>(maxManifestEntries));
     }
     store.manifestPut(context.manifestKey, encodeManifest(entries));
+    context.phase("store");
     if (context.remote != nullptr && !context.config.remoteReadOnly) {
         upload(context, entries, actionDigest, result);
+        context.phase("upload");
     }
 
     store.count("miss");
@@ -1261,6 +1300,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         key.field(name).field(value);
     }
     context.manifestKey = key.finishHex();
+    context.phase("key");
 
     // The remote cache, if one is configured. A wrong URL or an unreachable server never fails a
     // compilation: the local cache alone is used.
