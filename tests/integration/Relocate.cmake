@@ -89,10 +89,10 @@ endif()
 # cppmcache itself would: an absolute one would be recorded in the BMI, and the BMI would then differ
 # for a good reason.
 block()
-    if(FAMILY STREQUAL "gcc")
-        set(expected hit)
-    else()
+    if(FAMILY STREQUAL "clang")
         set(expected any)
+    else()
+        set(expected hit)
     endif()
     message(STATUS "2b. the module is recompiled in the second checkout without the cache: its consumers stay cached")
     set(absolute_prefix "${SOURCE_PREFIX}")
