@@ -67,6 +67,10 @@ struct Invocation {
     bool moduleOnly = false;
     // -MP: the dependency file has an empty rule for each prerequisite.
     bool phonyTargets = false;
+    // -MMD: the dependency file leaves out the headers of the system directories.
+    bool systemHeadersOmitted = false;
+    // Directories named by -I and -iquote, which hold the project's headers rather than the system's.
+    std::vector<std::string> userIncludeDirectories;
     // -gsplit-dwarf: the debug information goes to a `.dwo` file named after the object, whose
     // name the object records.
     bool splitDwarf = false;
@@ -153,7 +157,6 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                         "-S",
                                                         "-M",
                                                         "-MM",
-                                                        "-MMD",
                                                         "-MG",
                                                         "-MJ",
                                                         "-fbranch-probabilities",
@@ -257,6 +260,11 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             invocation.phonyTargets = true;
             continue;
         }
+        if (argument == "-MMD") {
+            wantsDepfile                    = true;
+            invocation.systemHeadersOmitted = true;
+            continue;
+        }
         if (bypassExact.contains(argument) || (clang && clangBypassExact.contains(argument))) {
             bypass(std::format("unsupported option {}", argument));
             continue;
@@ -328,6 +336,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                 }
                 if (std::ranges::contains(includeOptions, std::string_view{argument})) {
                     invocation.includeDirectories.push_back(arguments[i + 1]);
+                    if (argument == "-I" || argument == "-iquote") {
+                        invocation.userIncludeDirectories.push_back(arguments[i + 1]);
+                    }
                 }
                 if (argument == "-D") {
                     invocation.macroDefinitions.push_back(arguments[i + 1]);
@@ -342,6 +353,9 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             for (const auto option : includeOptions) {
                 if (argument.starts_with(option) && argument.size() > option.size()) {
                     invocation.includeDirectories.push_back(argument.substr(option.size()));
+                    if (option == "-I" || option == "-iquote") {
+                        invocation.userIncludeDirectories.push_back(argument.substr(option.size()));
+                    }
                     break;
                 }
             }

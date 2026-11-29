@@ -349,6 +349,12 @@ const speclab::Register besideObject{
                       checks.expect(!split.passthrough && split.splitDwarf, "-gsplit-dwarf");
                       checks.expect(!single.passthrough && !single.splitDwarf && single.splitDwarfSingle, "Clang's single-file form writes no .dwo");
                       checks.expect(!phony.passthrough && phony.phonyTargets, "-MP");
+                      const auto user = parse(CompilerKind::gcc, {"-c", "a.cpp", "-MMD", "-Iinc", "-isystem", "sys", "-iquote", "q"});
+                      checks.expect(!user.passthrough && user.systemHeadersOmitted && user.depfile == "a.d",
+                                    "-MMD requests a dependency file without system headers");
+                      checks.expect(user.userIncludeDirectories == Arguments{"inc", "q"}, "-I and -iquote name the project's directories");
+                      checks.expect(parse(CompilerKind::gcc, {"-c", "a.cpp", "-MD", "-MG"}).passthrough.has_value(),
+                                    "-MG, valid only with -M or -MM, is passed through");
                       checks.expect(generated.passthrough.has_value(), "other profiling options are still passed through");
                       checks.expect(std::ranges::contains(coverage.keyArguments, std::string{"--coverage"}), "coverage in the key");
                       checks.expect(!std::ranges::contains(phony.keyArguments, std::string{"-MP"}), "-MP is not in the key");

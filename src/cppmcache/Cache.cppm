@@ -338,13 +338,52 @@ struct Context {
         return std::nullopt;
     }
 
+    // Whether a file lies in a system directory of the search path, which -MMD leaves out: one that
+    // the command does not name with -I or -iquote, nor CPATH. A directory both names is the
+    // project's, so that no header of the project is ever left out.
+    bool systemHeader(const std::string& path) const {
+        if (!searchPath) {
+            return false;
+        }
+        std::vector<fs::path> user;
+        for (const auto& directory : invocation.userIncludeDirectories) {
+            user.push_back(comparablePath(absoluteNormal(cwd, directory)));
+        }
+#ifdef _WIN32
+        constexpr char separator = ';';
+#else
+        constexpr char separator = ':';
+#endif
+        if (const auto cpath = environment("CPATH")) {
+            for (const auto part : std::views::split(std::string_view{*cpath}, separator)) {
+                user.push_back(comparablePath(absoluteNormal(cwd, part.empty() ? std::string{"."} : std::string{part.begin(), part.end()})));
+            }
+        }
+        const fs::path file   = comparablePath(absoluteNormal(cwd, path));
+        const auto     inside = [&](const fs::path& directory) {
+            const fs::path relative = file.lexically_relative(directory);
+            return !relative.empty() && *relative.begin() != "..";
+        };
+        for (const auto& list : {std::cref(searchPath->quote), std::cref(searchPath->angle)}) {
+            for (const auto& directory : list.get()) {
+                const fs::path system = comparablePath(absoluteNormal(cwd, directory));
+                if (!std::ranges::contains(user, system) && inside(system)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     void writeDepfile(const ManifestEntry& entry) const {
         if (invocation.depfile.empty()) {
             return;
         }
         std::vector<std::string> prerequisites{invocation.source};
         for (const auto& dependency : entry.dependencies) {
-            prerequisites.push_back(dependency.path);
+            if (!invocation.systemHeadersOmitted || !systemHeader(dependency.path)) {
+                prerequisites.push_back(dependency.path);
+            }
         }
         std::vector<std::string>                         direct;
         std::vector<std::pair<std::string, std::string>> provided;
@@ -1226,6 +1265,11 @@ int compileAndStore(Context& context) {
     store.casPut(action.encode());
     store.actionPut(actionDigest, result.encode());
 
+    // The compiler was asked for every header, the system's included: the dependency file the
+    // command asked for is written now, without them.
+    if (invocation.systemHeadersOmitted) {
+        context.writeDepfile(entry);
+    }
     auto entries = decodeManifest(store.manifestGet(context.manifestKey).value_or(""));
     std::erase(entries, entry);
     entries.push_back(std::move(entry));
@@ -1402,6 +1446,15 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         } else {
             std::ranges::copy(arguments, std::back_inserter(context.compileCommand));
         }
+    }
+    // -MMD leaves out the system headers, which an entry must record: the compiler is asked for all
+    // of them with -MD, and cppmcache writes the dependency file the command asked for.
+    if (invocation.systemHeadersOmitted) {
+        if (!relocated) {
+            context.compileCommand.assign(1, original.front());
+            std::ranges::copy(arguments, std::back_inserter(context.compileCommand));
+        }
+        std::ranges::replace(context.compileCommand, std::string{"-MMD"}, std::string{"-MD"});
     }
     const auto removeOwnResponseFile = [&] {
         if (!ownResponseFile.empty()) {
