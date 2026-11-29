@@ -33,12 +33,12 @@ branch switch. These rows are generated from the reports of a run of the Benchma
 <!-- measurements:gain:begin -->
 | Project and compiler | No cache | ccache | cppmcache | Gain |
 |---|---:|---:|---:|---:|
-| cppmcache itself, GCC 16.1 | 49.9 s | 49.0 s (1 unit of 40 cached) | **5.8 s** | 9× |
-| cppmcache itself, Clang 21 on Linux | 27.0 s | 21.4 s (11 units of 40 cached) | **5.5 s** | 5× |
-| cppmcache itself, Clang 21 on macOS | 30.5 s | 32.1 s (counts vary between rounds) | **7.6 s** | 4× |
-| cppmcache itself, MSVC 19.52 | 46.8 s | 1.3 s (40 units of 40 cached), then the build fails after an edit | **3.3 s** | 14× |
+| cppmcache itself, GCC 16.1 | 76.1 s | 75.2 s (2 units of 42 cached) | **1.0 s** | 78× |
+| cppmcache itself, Clang 21 on Linux | 28.6 s | 22.4 s (12 units of 42 cached) | **0.7 s** | 40× |
+| cppmcache itself, Clang 21 on macOS | 30.4 s | 30.8 s (2 units of 42 cached) | **1.8 s** | 17× |
+| cppmcache itself, MSVC 19.52 | 49.4 s | 1.6 s (42 units of 42 cached), then the build fails after an edit | **1.3 s** | 39× |
 
-Medians of 3 rounds from CI run [46192430739](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46192430739) of commit `d0a37ab`, 2026-11-28, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
+Medians of 3 rounds from run [46272711849](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46272711849) of commit `23be186`, 2026-11-29, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
 <!-- measurements:gain:end -->
 
 On [MduX](https://github.com/ambroise-leclerc/MduX), with GCC 16.1, 343 units and 24 cores, the same
