@@ -9,12 +9,27 @@ name: Benchmark
 #
 # It takes from 12 to 27 minutes a job, so it is not part of CI: it runs once a week on main, when
 # started by hand, and on a pull request that carries the label "performance".
+#
+# Started by hand with "mdux" ticked, it also measures a clean build of MduX with an empty cache,
+# with Clang 23 on Linux and with MSVC, the two toolchains MduX builds with besides GCC. A clean
+# build of MduX takes 2½ minutes with Clang and 4½ with MSVC on a shared runner, so those jobs take
+# half an hour and an hour, and run only when asked for. They copy the parts of MduX's own CI that its build needs: a Vulkan
+# device (lavapipe), the pinned MedUI conformance contract, and the compiler of its runner image.
 
 on:
   schedule:
     # Mondays at 04:17 UTC, away from the top of the hour when scheduled runs are delayed.
     - cron: "17 4 * * 1"
   workflow_dispatch:
+    inputs:
+      mdux:
+        description: Also measure a clean build of MduX with Clang 23 and with MSVC (about an hour)
+        type: boolean
+        default: false
+      mdux-ref:
+        description: MduX commit to measure
+        type: string
+        default: 2f614285795b78922209b633a9013ba771bb9a59
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -290,4 +305,236 @@ jobs:
         with:
           name: cache-comparison-msvc
           path: comparison-msvc.*
+          if-no-files-found: ignore
+
+  # MduX: only cold and warm are measured, three rounds each, which is what #35 asks for: a clean
+  # build with an empty cache no slower than with ccache. MduX's own cache is turned off
+  # (ENABLE_CACHE=OFF), so that the launcher is the one compare_caches.py sets. The reports are not
+  # in the README's table, which is about cppmcache itself.
+  mdux-clang:
+    name: Benchmark, MduX, Clang 23 with libc++
+    if: github.event_name == 'workflow_dispatch' && inputs.mdux
+    # MduX's Linux Clang job runs on this image, whose apt sources provide lavapipe.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    env:
+      LLVM_VERSION: "23"
+      CPPMCACHE_LLVM_ROOT: /usr/lib/llvm-23
+      MEDUI_CONFORMANCE_DIR: ${{ github.workspace }}/medui
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout MduX
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ambroise-leclerc/MduX
+          ref: ${{ inputs.mdux-ref }}
+          path: mdux
+          persist-credentials: false
+
+      - name: Resolve the MedUI contract that MduX pins
+        id: medui
+        run: |
+          set -euo pipefail
+          commit="$(sed -n 's/^commit = "\([0-9a-f]\{40\}\)"$/\1/p' mdux/medui-conformance.toml)"
+          test -n "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the MedUI contract
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Compliatory/MedUI
+          ref: ${{ steps.medui.outputs.commit }}
+          path: medui
+          persist-credentials: false
+
+      - name: Install Clang, libc++, Vulkan and tools
+        run: |
+          set -euo pipefail
+          # The key is checked against its fingerprint before it is trusted.
+          LLVM_KEY_FPR="6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /tmp/llvm-snapshot.asc
+          gpg --show-keys --with-colons --fingerprint /tmp/llvm-snapshot.asc \
+            | awk -F: '/^fpr:/ {print $10}' | grep -qx "$LLVM_KEY_FPR"
+          gpg --dearmor < /tmp/llvm-snapshot.asc > /tmp/llvm.gpg
+          sudo install -m 0644 /tmp/llvm.gpg /etc/apt/keyrings/llvm.gpg
+          codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-${LLVM_VERSION} main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache build-essential \
+            "clang-${LLVM_VERSION}" "libc++-${LLVM_VERSION}-dev" "libc++abi-${LLVM_VERSION}-dev" \
+            vulkan-tools libvulkan-dev vulkan-utility-libraries-dev mesa-vulkan-drivers spirv-tools libglfw3-dev
+
+      - name: Install pinned CMake
+        run: |
+          set -eu
+          archive="${RUNNER_TEMP}/cmake.tar.gz"
+          wget -q -O "$archive" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  ${archive}" | sha256sum -c -
+          sudo tar -xzf "$archive" -C /opt
+          echo "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      # MduX's build runs a tool that needs a Vulkan device.
+      - name: Show tool versions and the Vulkan device
+        run: |
+          "/usr/lib/llvm-${LLVM_VERSION}/bin/clang++" --version
+          cmake --version
+          ninja --version
+          ccache --version | head -1
+          nproc
+          vulkaninfo --summary
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release --toolchain cmake/toolchains/linux-clang-libcxx.cmake
+          cmake --build build --target cppmcache
+
+      - name: Compare ccache and cppmcache on MduX
+        run: |
+          python3 tools/compare_caches.py \
+            --source mdux --work "${RUNNER_TEMP}/bench" \
+            --cppmcache build/cppmcache \
+            --edit include/mdux/core/Units.cppm \
+            --label "MduX $(git -C mdux rev-parse --short HEAD) built with Clang ${LLVM_VERSION} and libc++ ($(ccache --version | head -1))" \
+            "--cmake-arg=--toolchain=${GITHUB_WORKSPACE}/mdux/cmake/toolchains/linux-clang23-libcxx.cmake" \
+            --cmake-arg=-DENABLE_CACHE=OFF --cmake-arg=-DMDUX_BUILD_PREVIEW=ON \
+            --cmake-arg=-DMDUX_BUILD_EXAMPLES=ON --cmake-arg=-DMDUX_BUILD_TESTS=ON --cmake-arg=-DMDUX_BUILD_DOCS=OFF \
+            --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
+            --skip-scenario remote-cold --skip-scenario remote-warm \
+            --runs 3 --check-cold --profile --platform "MduX, Clang ${LLVM_VERSION} on Linux" \
+            --output-json comparison-mdux-clang.json --output-markdown comparison-mdux-clang.md
+          cat comparison-mdux-clang.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-mdux-clang
+          path: comparison-mdux-clang.*
+          if-no-files-found: ignore
+
+  mdux-msvc:
+    name: Benchmark, MduX, MSVC
+    if: github.event_name == 'workflow_dispatch' && inputs.mdux
+    # MduX's Windows job runs on this image: MSVC comes with it.
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 360
+    env:
+      MEDUI_CONFORMANCE_DIR: ${{ github.workspace }}/medui
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout MduX
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ambroise-leclerc/MduX
+          ref: ${{ inputs.mdux-ref }}
+          path: mdux
+          persist-credentials: false
+
+      - name: Resolve the MedUI contract that MduX pins
+        id: medui
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A checkout with CRLF line endings would otherwise defeat the match.
+          commit="$(tr -d '\r' < mdux/medui-conformance.toml | sed -n 's/^commit = "\([0-9a-f]\{40\}\)"$/\1/p')"
+          test -n "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the MedUI contract
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Compliatory/MedUI
+          ref: ${{ steps.medui.outputs.commit }}
+          path: medui
+          persist-credentials: false
+
+      - name: Install pinned CMake
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2.2.0
+        with:
+          cmake-version: ${{ env.CMAKE_VERSION }}
+
+      - name: Install the Vulkan SDK
+        uses: humbletim/setup-vulkan-sdk@c25f41106918cde0bf347e6f201277392b3a9e9d # v1.2.1
+        with:
+          vulkan-query-version: 1.4.363.0
+          vulkan-components: Vulkan-Headers, Vulkan-Loader
+          vulkan-use-cache: true
+
+      # MduX's build runs a tool that needs a Vulkan device, and the runner has no GPU: Mesa's
+      # software rasteriser, pinned and checked as MduX's CI does, registered where an elevated
+      # loader looks for drivers.
+      - name: Install lavapipe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version  = '26.3.1'
+          $expected = '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
+          $archive  = Join-Path $env:RUNNER_TEMP 'mesa.7z'
+          $target   = Join-Path $env:RUNNER_TEMP 'mesa'
+          Invoke-WebRequest -Uri "https://github.com/pal1000/mesa-dist-win/releases/download/$version/mesa3d-$version-release-msvc.7z" -OutFile $archive
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLower()
+          if ($actual -ne $expected) { throw "mesa3d $version is $actual, not the pinned $expected" }
+          & 7z x $archive "-o$target" -y | Out-Null
+          $icd = Get-ChildItem -Path $target -Recurse -Filter 'lvp_icd*64*.json' | Select-Object -First 1
+          if (-not $icd) { throw "mesa3d $version carries no 64-bit lavapipe ICD manifest" }
+          $key = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $icd.FullName -PropertyType DWord -Value 0 -Force | Out-Null
+
+      - name: Install Ninja and ccache
+        run: choco install ninja ccache --no-progress -y
+
+      # Puts cl.exe and its environment (INCLUDE, LIB, PATH) in place for the following steps.
+      - name: Set up the MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Show tool versions
+        shell: bash
+        run: |
+          cl 2>&1 | head -1
+          cmake --version
+          ninja --version
+          ccache --version | head -1
+          nproc
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl
+          cmake --build build --target cppmcache
+
+      - name: Compare ccache and cppmcache on MduX
+        shell: bash
+        run: |
+          python tools/compare_caches.py \
+            --source mdux --work "${RUNNER_TEMP}/bench" \
+            --cppmcache build/cppmcache.exe \
+            --edit include/mdux/core/Units.cppm \
+            --label "MduX $(git -C mdux rev-parse --short HEAD) built with MSVC ($(ccache --version | head -1))" \
+            --cmake-arg=-DCMAKE_C_COMPILER=cl --cmake-arg=-DCMAKE_CXX_COMPILER=cl \
+            --cmake-arg=-DENABLE_CACHE=OFF --cmake-arg=-DMDUX_BUILD_PREVIEW=ON \
+            --cmake-arg=-DMDUX_BUILD_EXAMPLES=ON --cmake-arg=-DMDUX_BUILD_TESTS=ON --cmake-arg=-DMDUX_BUILD_DOCS=OFF \
+            --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
+            --skip-scenario remote-cold --skip-scenario remote-warm \
+            --runs 3 --check-cold --profile --platform "MduX, MSVC $(cl 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)" \
+            --output-json comparison-mdux-msvc.json --output-markdown comparison-mdux-msvc.md
+          cat comparison-mdux-msvc.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-mdux-msvc
+          path: comparison-mdux-msvc.*
           if-no-files-found: ignore
