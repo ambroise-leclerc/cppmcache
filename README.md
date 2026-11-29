@@ -150,6 +150,8 @@ The full description is in [docs/design.md](docs/design.md).
 - With GCC, CMake does not pass the `std` module through the launcher, so a fresh build directory
   compiles it again ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338));
   [a workaround](docs/usage.md#caching-the-std-module-with-gcc) caches it.
+- With GCC, a module that imports other modules and is listed in several targets is compiled once
+  per target: its BMI records where the BMIs it imports are ([why](docs/usage.md#a-module-in-several-targets)).
 - Not cached: coverage and profiling builds, header units, precompiled headers, MSVC's `/Zi`
   (`/Z7` is), Clang's two-phase `--precompile`, and linking.
 
