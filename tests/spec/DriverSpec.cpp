@@ -411,4 +411,28 @@ const speclab::Register versionProbe{
             .Execute();
     }};
 
+// Clang lists the sources of a BMI with -module-file-info; with debug information an importer
+// depends on them.
+const speclab::Register bmiInputs{"Driver: the sources of a Clang BMI, and debug information", "unit,driver", [] {
+                                      return speclab::Test("DRIVER-010")
+                                          .Then("the input files are read from Clang's listing, and -g is told apart from -g0",
+                                                [] {
+                                                    const auto inputs = parseModuleFileInputs("Information for module file 'a.pcm':\n"
+                                                                                              "  Input file: /src/a.cppm\n"
+                                                                                              "  Input file: /usr/include/c++/v1/cstddef [System]\n"
+                                                                                              "  Input file: /src/a.cppm\n"
+                                                                                              "  Language options:\n");
+                                                    Checks     checks;
+                                                    checks.expect(inputs == Arguments{"/src/a.cppm", "/usr/include/c++/v1/cstddef"},
+                                                                  "each input once, system ones included");
+                                                    checks.expect(parseModuleFileInputs("error: unable to load PCH file\n").empty(), "nothing listed");
+                                                    checks.expect(requestsDebugInformation({"-O2", "-g"}), "-g");
+                                                    checks.expect(requestsDebugInformation({"-gline-tables-only"}), "-gline-tables-only");
+                                                    checks.expect(!requestsDebugInformation({"-g", "-g0"}), "-g0 after -g");
+                                                    checks.expect(!requestsDebugInformation({"-gcc-toolchain", "/usr"}), "-gcc-toolchain");
+                                                    checks.raise();
+                                                })
+                                          .Execute();
+                                  }};
+
 }  // namespace
