@@ -1370,6 +1370,9 @@ int compileAndStore(Context& context) {
             if (!info) {
                 return uncacheable("header of an imported header unit not found", header);
             }
+            if (fs::last_write_time(absoluteNormal(context.cwd, header), error) >= started) {
+                return uncacheable("input changed during the compilation", header);
+            }
             entry.dependencies.push_back({stored, info->digest});
         }
     }
