@@ -911,8 +911,9 @@ int compileAndStore(Context& context) {
     // -g. The previous one is set aside while the compiler runs, so that one present afterwards is
     // this compilation's, which no comparison of dates can tell on a file system with coarse times.
     // It is put back if the compiler wrote none, as it would have stayed without the cache.
-    // A symbolic link is left alone, for the compiler to write through it as it would without the
-    // cache, and so is a file that cannot be moved: the result is then not stored.
+    // Anything but a regular file, such as a symbolic link or a directory, is left alone for the
+    // compiler to handle as it would without the cache, and so is a file that cannot be moved: the
+    // result is then not stored.
     std::vector<std::pair<fs::path, fs::path>> setAside;
     std::optional<Reason>                      sidecarUnknown;
     for (const auto& [wanted, logical] : {
@@ -924,8 +925,8 @@ int compileAndStore(Context& context) {
         if (!wanted || !fs::exists(fs::symlink_status(path, error))) {
             continue;
         }
-        if (fs::is_symlink(fs::symlink_status(path, error))) {
-            sidecarUnknown = Reason{std::format("existing .{} file is a symbolic link", logical), path.generic_string()};
+        if (!fs::is_regular_file(fs::symlink_status(path, error))) {
+            sidecarUnknown = Reason{std::format("existing .{} path is not a regular file", logical), path.generic_string()};
             continue;
         }
         // A name of its own, so that no file of the user is replaced.
