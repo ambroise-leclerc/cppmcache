@@ -1339,43 +1339,19 @@ int compileAndStore(Context& context) {
 
 export namespace cppmcache {
 
-// The family of a compiler whose name says nothing, from what it prints when asked for its version.
-// The answer is memoised for the executable's path, size and date, so that the compiler is asked
-// once, and an unknown program too.
-CompilerKind probeCompiler(Store& store, const fs::path& compiler) {
-    std::error_code error;
-    const fs::path  real = fs::canonical(compiler, error);
-    if (error) {
-        return CompilerKind::unknown;
-    }
-    const auto size     = fs::file_size(real, error);
-    const auto modified = error ? fs::file_time_type{} : fs::last_write_time(real, error);
-    if (error) {
-        return CompilerKind::unknown;
-    }
-    const std::string key = KeyHasher{}
-                                .field("cppmcache-compiler-family")
-                                .field(real.generic_string())
-                                .field(std::to_string(size))
-                                .field(std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count()))
-                                .finishHex();
-    if (const auto memo = store.searchPathGet(key)) {
-        return compilerFromVersion(*memo);
-    }
+// What a compiler whose name says nothing prints when asked for its version, standard output and
+// error together. It is asked at every call: such a compiler is often a script that runs another
+// one, which can change without the script changing, so neither its family nor its identity can be
+// told from the script's file.
+std::string compilerVersionText(Store& store, const fs::path& compiler) {
     const fs::path capturedOutput = store.temporaryFile(".out");
     const fs::path capturedError  = store.temporaryFile(".err");
     executeCaptured({compiler.string(), "--version"}, capturedOutput, capturedError);
-    std::string text = readFile(capturedOutput).value_or("") + readFile(capturedError).value_or("");
+    std::string     text = readFile(capturedOutput).value_or("") + readFile(capturedError).value_or("");
+    std::error_code error;
     fs::remove(capturedOutput, error);
     fs::remove(capturedError, error);
-    // Only what decides the family is kept, so that the memo does not grow with the output.
-    const CompilerKind kind = compilerFromVersion(text);
-    store.searchPathPut(key,
-                        kind == CompilerKind::clang  ? "clang version"
-                        : kind == CompilerKind::gcc  ? "Free Software Foundation"
-                        : kind == CompilerKind::msvc ? "Microsoft (R) C/C++ Optimizing Compiler"
-                                                     : "");
-    return kind;
+    return text;
 }
 
 // Entry point of the "launcher" mode. `commandLine` = [key=value…] compiler arguments…
@@ -1436,7 +1412,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return exitCode;
     };
 
-    const auto compiler = findProgram(original.front());
+    const auto                 compiler = findProgram(original.front());
+    std::optional<std::string> versionText;  // what a compiler recognised by its output printed
     if (compiler) {
         // The invocation name first, then the target of the symbolic link (c++ → g++, for example).
         context.kind = detectCompiler(*compiler);
@@ -1446,7 +1423,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             context.kind             = error ? CompilerKind::unknown : detectCompiler(resolved);
         }
         if (context.kind == CompilerKind::unknown) {
-            context.kind = probeCompiler(store, *compiler);
+            versionText  = compilerVersionText(store, *compiler);
+            context.kind = compilerFromVersion(*versionText);
         }
     }
     if (context.kind == CompilerKind::unknown) {
@@ -1578,6 +1556,11 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             return bypass("unreadable compiler");
         }
         compilerIdentity = "content:" + compilerInfo->digest.hash;
+    }
+    // A compiler recognised by its version output may run another one, whose version is then the
+    // only sign of it in the key.
+    if (versionText) {
+        compilerIdentity += "|version:" + digestOf(*versionText).hash;
     }
     context.platform = {
         {"cppmcache.compiler",           compilerIdentity},
