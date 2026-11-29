@@ -763,8 +763,16 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     std::vector<std::string> present;
     std::error_code          error;
     auto                     userDirectories = context.invocation.includeDirectories;
-    if (!msvcSyntax(context.kind)) {
+    if (context.kind != CompilerKind::msvc) {
         std::ranges::copy(environmentIncludeDirectories(), std::back_inserter(userDirectories));
+    }
+    // clang-cl also finds the project's headers through INCLUDE.
+    if (context.kind == CompilerKind::clangCl) {
+        for (const auto part : std::views::split(std::string_view{environment("INCLUDE").value_or("")}, ';')) {
+            if (!part.empty()) {
+                userDirectories.emplace_back(part.begin(), part.end());
+            }
+        }
     }
     auto candidates = shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames);
     for (const auto& candidate : precompiledHeaderCandidates(context)) {
