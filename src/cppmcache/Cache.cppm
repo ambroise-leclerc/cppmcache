@@ -901,6 +901,19 @@ int compileAndStore(Context& context) {
         }
     }
 
+    // A `.dwo` or `.gcno` file is not written by every such command: GCC writes no `.dwo` without
+    // -g. The previous one is removed, so that one present afterwards is this compilation's, which
+    // no comparison of dates can tell on a file system with coarse times.
+    for (const auto& [wanted, logical] : {
+             std::pair{   invocation.splitDwarf,  "dwo"},
+             std::pair{invocation.coverageNotes, "gcno"}
+    }) {
+        if (wanted) {
+            std::error_code ignored;
+            fs::remove(*context.outputPath(logical), ignored);
+        }
+    }
+
     const auto started = fs::file_time_type::clock::now();
     context.phase("prepare");
     const int exitCode = executeCaptured(commandLine, capturedOutput, capturedError);
@@ -1151,18 +1164,14 @@ int compileAndStore(Context& context) {
     if (!invocation.moduleOutput.empty() && !addOutput("bmi")) {
         return uncacheable("produced BMI not found");
     }
-    // A `.dwo` or `.gcno` file is not written by every such command: GCC writes no `.dwo` without
-    // -g. One that this compilation did not write is left out, and is not restored on a hit.
+    // A `.dwo` or `.gcno` file that the compilation did not write is left out, and not restored.
     for (const auto& [wanted, logical] : {
              std::pair{   invocation.splitDwarf,  "dwo"},
              std::pair{invocation.coverageNotes, "gcno"}
     }) {
-        if (!wanted) {
-            continue;
-        }
         const auto      path = context.outputPath(logical);
         std::error_code ignored;
-        if (const auto written = fs::last_write_time(*path, ignored); !ignored && written >= started && !addOutput(logical)) {
+        if (wanted && fs::exists(*path, ignored) && !addOutput(logical)) {
             return uncacheable(std::format("produced .{} file not readable", logical), path->generic_string());
         }
     }
