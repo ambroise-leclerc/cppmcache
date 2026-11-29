@@ -340,7 +340,8 @@ struct Context {
 
     // Whether a file lies in a system directory of the search path, which -MMD leaves out: one that
     // the command does not name with -I or -iquote, nor CPATH. A directory both names is the
-    // project's, so that no header of the project is ever left out.
+    // project's, and so is a file under one of the project's directories or beside the source, so
+    // that no header of the project is ever left out.
     bool systemHeader(const std::string& path) const {
         if (!searchPath) {
             return false;
@@ -364,6 +365,12 @@ struct Context {
             const fs::path relative = file.lexically_relative(directory);
             return !relative.empty() && *relative.begin() != "..";
         };
+        // A file under one of the project's directories is the project's, even where that directory
+        // lies inside a system one, as `-isystem vendor -I vendor/project` makes it.
+        user.push_back(comparablePath(sourceAbsolute.parent_path()));
+        if (std::ranges::any_of(user, inside)) {
+            return false;
+        }
         for (const auto& list : {std::cref(searchPath->quote), std::cref(searchPath->angle)}) {
             for (const auto& directory : list.get()) {
                 const fs::path system = comparablePath(absoluteNormal(cwd, directory));
