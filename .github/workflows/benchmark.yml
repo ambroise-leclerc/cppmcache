@@ -12,8 +12,8 @@ name: Benchmark
 #
 # Started by hand with "mdux" ticked, it also measures a clean build of MduX with an empty cache,
 # with Clang 23 on Linux and with MSVC, the two toolchains MduX builds with besides GCC. A clean
-# build of MduX takes some ten minutes on a shared runner, so those jobs take up to three hours and
-# run only when asked for. They copy the parts of MduX's own CI that its build needs: a Vulkan
+# build of MduX takes 2½ minutes with Clang and 4½ with MSVC on a shared runner, so those jobs take
+# half an hour and an hour, and run only when asked for. They copy the parts of MduX's own CI that its build needs: a Vulkan
 # device (lavapipe), the pinned MedUI conformance contract, and the compiler of its runner image.
 
 on:
@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       mdux:
-        description: Also measure a clean build of MduX with Clang 23 and with MSVC (up to 3 hours)
+        description: Also measure a clean build of MduX with Clang 23 and with MSVC (about an hour)
         type: boolean
         default: false
       mdux-ref:

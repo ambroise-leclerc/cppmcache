@@ -29,7 +29,7 @@ The Benchmark workflow (`.github/workflows/benchmark.yml`) runs these scenarios 
 of CI once a week, when it is started by hand, and on a pull request labelled `performance`; it
 is not part of CI, which it would hold up for half an hour. Started by hand with the input
 `mdux`, it also measures a clean build of MduX with Clang 23 and with MSVC, cold and warm only,
-which takes up to three hours. There, `--check-cold` fails the job when the clean build with an
+which takes about an hour. There, `--check-cold` fails the job when the clean build with an
 empty cache is slower through cppmcache than through ccache by more than the wider of the two
 ranges and more than 2 % of ccache's median: three rounds on a shared runner understate its noise.
 
