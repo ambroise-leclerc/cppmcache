@@ -1045,6 +1045,15 @@ std::optional<std::string_view> prefixMapOption(std::string_view argument) {
     return std::nullopt;
 }
 
+// Whether a prefix map of `directory` would rewrite `path` although `path` does not lie under it:
+// the compiler compares the text, and `/src/a` begins `/src/ab/x.h`.
+bool mapsOutside(std::string_view directory, std::string_view path) {
+    if (!path.starts_with(directory) || directory.ends_with('/')) {
+        return false;
+    }
+    return path.size() > directory.size() && path[directory.size()] != '/';
+}
+
 // Whether the outputs of a command embed the working directory, which then has to stay in the key
 // even when the paths of the command are relocatable: debug information records it, unless a prefix
 // map rewrites it or Clang is told another compilation directory.
@@ -1090,7 +1099,13 @@ bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& k
 // must match them against the absolute paths it records; in the key, a directory under `base` that
 // a map replaces is written relative to the working directory, so that two checkouts with the same
 // layout share their entries. ccache leaves these options out of its hash in the same case.
-std::vector<std::string> relocatePrefixMaps(std::vector<std::string> keyArguments, const fs::path& cwd, const fs::path& base) {
+//
+// The compiler matches the old directory as text, so a map also rewrites a path outside the
+// directory whose text begins with it: a map of `/src/a` rewrites `/src/ab/x.h`. Such a path would
+// be rewritten in one checkout and not in another, so the old directories relocated are listed in
+// `relocated`, for the caller to refuse a compilation that reads such a path.
+std::vector<std::string>
+relocatePrefixMaps(std::vector<std::string> keyArguments, const fs::path& cwd, const fs::path& base, std::vector<std::string>* relocated = nullptr) {
     for (auto& argument : keyArguments) {
         const auto option = prefixMapOption(argument);
         if (!option) {
@@ -1116,6 +1131,9 @@ std::vector<std::string> relocatePrefixMaps(std::vector<std::string> keyArgument
         // The compiler still receives the absolute directory: `<cwd>` keeps the key apart from a
         // map that names a relative directory, which matches other paths.
         if (const auto relative = relocatablePath(old, cwd, base)) {
+            if (relocated != nullptr) {
+                relocated->emplace_back(value.substr(0, equals));
+            }
             argument = std::format("{}<cwd>/{}{}{}", *option, *relative, trailing ? "/" : "", value.substr(equals));
         }
     }

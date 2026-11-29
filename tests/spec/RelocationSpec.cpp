@@ -221,6 +221,28 @@ const speclab::Register prefixMaps{"Relocation: prefix maps in the key", "unit,r
                                            .Execute();
                                    }};
 
+const speclab::Register mapsBeyond{
+    "Relocation: a prefix map rewrites the paths its text begins",
+    "unit,relocation",
+    [] {
+        return speclab::Test("RELOC-008")
+            .Then("a path outside the directory whose text begins with it is told apart",
+                  [] {
+                      std::vector<std::string> relocated;
+                      static_cast<void>(
+                          relocatePrefixMaps({"-ffile-prefix-map=" + root + "=.", "-ffile-prefix-map=" + outside + "=sdk"}, cwd, base, &relocated));
+                      Checks checks;
+                      checks.expect(relocated == std::vector<std::string>{root}, "only the map under the base is listed");
+                      checks.expect(mapsOutside(root, root + "-other/x.h"), "a sibling whose name extends the directory");
+                      checks.expect(!mapsOutside(root, root + "/src/x.h"), "a path under the directory");
+                      checks.expect(!mapsOutside(root, root), "the directory itself");
+                      checks.expect(!mapsOutside(root + "/", root + "-other/x.h"), "a map with a trailing separator");
+                      checks.expect(!mapsOutside(root, outside + "/x.h"), "an unrelated path");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 const speclab::Register responseQuoting{"Arguments: writing an MSVC response file", "unit,args,msvc", [] {
                                             return speclab::Test("ARGS-004")
                                                 .Then("every argument is read back unchanged",

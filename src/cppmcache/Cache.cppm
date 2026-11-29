@@ -189,11 +189,12 @@ struct Context {
     const Config&             config;
     fs::path                  cwd;
     CompilerKind              kind   = CompilerKind::unknown;
-    RemoteCache*              remote = nullptr;  // remote cache, when one is configured and usable
-    std::optional<SearchPath> searchPath{};      // include search path of the command, once asked for
+    RemoteCache*              remote = nullptr;     // remote cache, when one is configured and usable
+    std::optional<SearchPath> searchPath{};         // include search path of the command, once asked for
     bool                      searchPathAsked = false;
-    fs::path                  baseDirectory{};   // relocation base, empty when relocation is off
-    std::vector<std::string>  compileCommand{};  // the command to run on a miss
+    fs::path                  baseDirectory{};      // relocation base, empty when relocation is off
+    std::vector<std::string>  mappedDirectories{};  // old directories of the prefix maps relocated in the key
+    std::vector<std::string>  compileCommand{};     // the command to run on a miss
     Invocation                invocation{};
     ModuleMap                 modules{};
     fs::path                  sourceAbsolute{};
@@ -235,6 +236,20 @@ struct Context {
             return "rel/" + *relative;
         }
         return virtualSource(absolute);
+    }
+
+    // A file whose path a relocated prefix map rewrites although it lies outside the map's
+    // directory: the object then depends on where the checkout is, which the key does not say.
+    std::optional<std::string> mappedOutside(const std::vector<std::string>& paths) const {
+        for (const auto& path : paths) {
+            const std::string absolute = absoluteNormal(cwd, path).generic_string();
+            for (const auto& directory : mappedDirectories) {
+                if (mapsOutside(directory, absolute)) {
+                    return path;
+                }
+            }
+        }
+        return std::nullopt;
     }
 
     // The form in which a dependency path is recorded in a manifest: relative when it is relocatable.
@@ -641,6 +656,15 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
 
 // Whether a manifest entry describes the current state of the files.
 bool entryMatches(Context& context, const ManifestEntry& entry) {
+    if (!context.mappedDirectories.empty()) {
+        std::vector<std::string> paths;
+        for (const auto& dependency : entry.dependencies) {
+            paths.push_back(dependency.path);
+        }
+        if (context.mappedOutside(paths)) {
+            return false;
+        }
+    }
     for (const auto& dependency : entry.dependencies) {
         const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
         if (!info || info->digest != dependency.digest) {
@@ -995,6 +1019,15 @@ int compileAndStore(Context& context) {
     if (fs::last_write_time(context.sourceAbsolute, error) >= started) {
         return uncacheable("input changed during the compilation", invocation.source);
     }
+    if (!context.mappedDirectories.empty()) {
+        std::vector<std::string> paths{invocation.source};
+        for (const auto& dependency : entry.dependencies) {
+            paths.push_back(dependency.path);
+        }
+        if (const auto outside = context.mappedOutside(paths)) {
+            return uncacheable("prefix map rewrites a path outside its directory", *outside);
+        }
+    }
     context.phase("inputs");
     // What already sits where a shadowing header would be did not win this compilation. Without
     // the compiler's search path that cannot be told, and the result is not stored: an entry that
@@ -1328,7 +1361,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
     }
     if (!context.baseDirectory.empty()) {
-        context.invocation.keyArguments = relocatePrefixMaps(invocation.keyArguments, context.cwd, context.baseDirectory);
+        context.invocation.keyArguments = relocatePrefixMaps(invocation.keyArguments, context.cwd, context.baseDirectory, &context.mappedDirectories);
     }
     std::ranges::sort(extraFiles);
     for (const auto& file : extraFiles) {
