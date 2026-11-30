@@ -789,9 +789,13 @@ public:
 
     void clear() {
         std::error_code error;
-        for (const char* directory : {"cas", "ac", "manifest", "stat", "search", "size", "tmp"}) {
+        for (const char* directory : {"cas", "ac", "manifest", "stat", "search", "tmp"}) {
             fs::remove_all(root_ / directory, error);
         }
+        // The lock file stays: removing a file that a process has locked would let another one
+        // lock a new file of the same name, and evict at the same time.
+        fs::remove(root_ / "size" / "added", error);
+        fs::remove(root_ / "size" / "measured", error);
     }
 
     // Total size and number of files of the cache, counters and temporary files left out.
@@ -833,11 +837,7 @@ public:
     // the right size.
     void enforceLimit(std::uintmax_t limit) {
         std::error_code error;
-        if (written_ > 0) {
-            fs::create_directories(root_ / "size", error);
-            appendText(root_ / "size" / "added", std::string((written_ + 1023) / 1024, '.'));
-            written_ = 0;
-        }
+        flushWritten();
         if (limit == 0) {
             return;
         }
@@ -986,11 +986,27 @@ private:
         return temporary;
     }
 
-    // Writes a file of the store, and counts what it adds to the size of the cache.
+    // Writes a file of the store, and counts what it adds to the size of the cache. The count is
+    // kept in the process until it reaches 64 KiB: a process killed before enforceLimit() leaves
+    // less than that uncounted.
     void writeAtomic(const fs::path& destination, std::string_view content) {
         if (writeFileAtomic(destination, content)) {
             written_ += content.size();
+            if (written_ >= 64 * 1024) {
+                flushWritten();
+            }
         }
+    }
+
+    // Adds what this process stored to `size/added`, one byte per KiB begun.
+    void flushWritten() {
+        if (written_ == 0) {
+            return;
+        }
+        std::error_code error;
+        fs::create_directories(root_ / "size", error);
+        appendText(root_ / "size" / "added", std::string((written_ + 1023) / 1024, '.'));
+        written_ = 0;
     }
 
     static bool writeFileAtomic(const fs::path& destination, std::string_view content) {

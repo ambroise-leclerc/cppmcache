@@ -49,7 +49,8 @@ compilation stores it again. The lock is a lock of the system on `size/lock` (`f
 `LockFileEx`), which the system releases when the process that holds it ends, killed or not.
 
 Measuring the cache means walking its files, which would cost more than a hit if done at every call.
-Each call that stores something appends one byte per KiB it stored to `size/added`; when that plus
+Each call that stores something appends one byte per KiB it stored to `size/added`, at the latest
+when it ends or once it has stored 64 KiB, so a call that is killed leaves less than that uncounted; when that plus
 the size last measured (`size/measured`) passes the limit, the call takes the lock, measures the
 cache and evicts; a call that finds the lock taken goes on without evicting. Removing a file that
 another process is restoring makes that restoration fail, and the compiler runs instead.

@@ -682,20 +682,23 @@ const speclab::Register evictionOnHit{"Storage: a limit lowered since the last m
 
 const speclab::Register evictionLock{"Storage: one process evicts at a time, and a lock ends with its holder", "unit,store,eviction", [] {
                                          return speclab::Test<EvictionSandbox>("STORE-023")
-                                             .Then("a cleanup while the lock is held does nothing, and the lock is free again once released",
-                                                   [](EvictionSandbox& sandbox) {
-                                                       const fs::path lockFile = sandbox.store.root() / "size" / "lock";
-                                                       fs::create_directories(lockFile.parent_path());
-                                                       Checks checks;
-                                                       {
-                                                           auto held = FileLock::tryAcquire(lockFile);
-                                                           checks.expect(held.has_value(), "lock taken");
-                                                           checks.expect(!FileLock::tryAcquire(lockFile), "a second holder is refused");
-                                                           checks.expect(!sandbox.store.cleanup(1), "no cleanup meanwhile");
-                                                       }
-                                                       checks.expect(sandbox.store.cleanup(1).has_value(), "cleanup once the lock is released");
-                                                       checks.raise();
-                                                   })
+                                             .Then(
+                                                 "a cleanup while the lock is held does nothing, even after a clear, and the lock is free again once released",
+                                                 [](EvictionSandbox& sandbox) {
+                                                     const fs::path lockFile = sandbox.store.root() / "size" / "lock";
+                                                     fs::create_directories(lockFile.parent_path());
+                                                     Checks checks;
+                                                     {
+                                                         auto held = FileLock::tryAcquire(lockFile);
+                                                         checks.expect(held.has_value(), "lock taken");
+                                                         checks.expect(!FileLock::tryAcquire(lockFile), "a second holder is refused");
+                                                         checks.expect(!sandbox.store.cleanup(1), "no cleanup meanwhile");
+                                                         sandbox.store.clear();
+                                                         checks.expect(!sandbox.store.cleanup(1), "nor after the cache is cleared");
+                                                     }
+                                                     checks.expect(sandbox.store.cleanup(1).has_value(), "cleanup once the lock is released");
+                                                     checks.raise();
+                                                 })
                                              .Execute();
                                      }};
 
