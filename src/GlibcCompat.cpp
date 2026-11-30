@@ -21,6 +21,8 @@
 // The functions glibc has always exported under these names for its own macros: they are what
 // `strtol` and the others were before 2.38, with no `0b` prefix. Declared here, because the headers
 // no longer do.
+// The names are glibc's, reserved and not in this project's style: that is the point.
+// NOLINTBEGIN(bugprone-reserved-identifier,readability-identifier-naming)
 extern "C" {
 long               __strtol_internal(const char* text, char** end, int base, int group);
 unsigned long      __strtoul_internal(const char* text, char** end, int base, int group);
@@ -58,3 +60,4 @@ std::uint32_t arc4random() {
     return value;
 }
 }
+// NOLINTEND(bugprone-reserved-identifier,readability-identifier-naming)
