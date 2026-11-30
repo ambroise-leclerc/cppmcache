@@ -43,7 +43,8 @@ ActionResult that is kept refers to it.
 
 A concurrent compilation stores its outputs before its ActionResult, and may reuse a blob that an
 evicted entry referred to. Storing a blob that exists sets its time, and eviction spares any blob
-written or touched since it began. A compilation whose outputs were stored just before that is not
+written or touched since it began. A compilation whose outputs were stored just before that, or that
+touches a blob between the moment the eviction checks its time and the moment it removes it, is not
 protected: its ActionResult then names a missing blob, which a lookup treats as a miss, and the next
 compilation stores it again. The lock is a lock of the system on `size/lock` (`flock`,
 `LockFileEx`), which the system releases when the process that holds it ends, killed or not.
