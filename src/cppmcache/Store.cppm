@@ -1029,8 +1029,8 @@ private:
         return true;
     }
 
-    // What an ActionCache entry keeps alive in the CAS: its Action message, whose digest is its key,
-    // the Command that message names, and its outputs.
+    // What an ActionCache entry keeps alive in the CAS, each blob once: its Action message, whose
+    // digest is its key, the Command that message names, and its outputs.
     std::vector<std::string> referencedBlobs(const fs::path& entry, std::string_view actionHash) const {
         std::vector<std::string> blobs{std::string{actionHash}};
         if (const auto action = readFile(shard("cas", actionHash))) {
@@ -1050,6 +1050,11 @@ private:
                 }
             }
         }
+        // One blob can be two outputs, such as a BMI recorded under the module's name and as the
+        // BMI the command names: it is counted once.
+        std::ranges::sort(blobs);
+        const auto duplicates = std::ranges::unique(blobs);
+        blobs.erase(duplicates.begin(), duplicates.end());
         return blobs;
     }
 

@@ -641,12 +641,13 @@ const speclab::Register evictionLargeEntry{
                    [](EvictionSandbox& sandbox) {
                        sandbox.ownOldest = sandbox.store.casPut(std::string(1000, 'a'));
                        sandbox.ownNewest = sandbox.store.casPut(std::string(10'000, 'c'));
-                       sandbox.oldest    = storeEntry(sandbox.store, "small", {sandbox.ownOldest}, std::chrono::hours{2});
-                       sandbox.newest    = storeEntry(sandbox.store, "large", {sandbox.ownNewest}, std::chrono::hours{1});
+                       // The small entry names its blob twice, which counts once.
+                       sandbox.oldest = storeEntry(sandbox.store, "small", {sandbox.ownOldest, sandbox.ownOldest}, std::chrono::hours{2});
+                       sandbox.newest = storeEntry(sandbox.store, "large", {sandbox.ownNewest}, std::chrono::hours{1});
                    })
             .When("the cache is cleaned up with room for the small one only",
                   [](EvictionSandbox& sandbox) {
-                      sandbox.eviction = sandbox.store.cleanup(4000).value();
+                      sandbox.eviction = sandbox.store.cleanup(1700).value();
                   })
             .Then("the large entry is evicted and the small one kept",
                   [](EvictionSandbox& sandbox) {
