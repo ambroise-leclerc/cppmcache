@@ -992,7 +992,7 @@ private:
     void writeAtomic(const fs::path& destination, std::string_view content) {
         if (writeFileAtomic(destination, content)) {
             written_ += content.size();
-            if (written_ >= 64 * 1024) {
+            if (written_ >= std::uintmax_t{64} * 1024) {
                 flushWritten();
             }
         }
