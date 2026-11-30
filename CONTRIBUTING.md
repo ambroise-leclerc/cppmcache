@@ -171,13 +171,13 @@ We use Doxygen syntax.
 A release is a version tag; the `Release` workflow does the rest.
 
 1. Set the version in `project(cppmcache VERSION …)` in `CMakeLists.txt`, in a pull request. The
-   same pull request runs the release workflow as a dry run: it builds the three packages and tests
+   same pull request runs the release workflow as a dry run: it builds the five packages and tests
    each one, and publishes nothing.
 2. Once merged, tag that commit `vX.Y.Z` and push the tag. The tag must match the version of the
    project, or the workflow stops.
 3. The workflow builds the binaries with their C++ runtime linked statically, runs the unpacked
-   binary of each archive through the modules integration test, runs the Linux one on stock
-   runners, then publishes the archives, `SHA256SUMS` and a build provenance attestation.
+   binary of each archive through the modules integration test, runs the Linux ones on stock
+   runners down to Ubuntu 22.04, then publishes the archives, `SHA256SUMS` and a build provenance attestation.
 
 The action at the root of the repository (`action.yml`) installs those archives. CI exercises it
 against the latest release.

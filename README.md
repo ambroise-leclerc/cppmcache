@@ -62,8 +62,9 @@ Method, full tables and the cases where cppmcache gains nothing are in
 ```
 
 **Anywhere else**, download a binary from the
-[releases](https://github.com/ambroise-leclerc/cppmcache/releases) (Linux x86_64, macOS arm64,
-Windows x86_64) and name it as the compiler launcher:
+[releases](https://github.com/ambroise-leclerc/cppmcache/releases) (Linux x86_64 and aarch64 with
+glibc 2.35 or later, macOS 15 or later on Apple Silicon and Intel, Windows x86_64) and name it as
+the compiler launcher:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=/path/to/cppmcache
