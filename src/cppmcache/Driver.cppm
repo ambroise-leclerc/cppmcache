@@ -584,9 +584,12 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         const std::string_view mapper = invocation.moduleMap;
         const auto             colon  = mapper.rfind(':');
         const bool             tcp    = colon != std::string_view::npos && colon + 1 < mapper.size() && !mapper.substr(0, colon).contains('/')
-                         && std::ranges::all_of(mapper.substr(colon + 1), [](char c) {
-                                return c >= '0' && c <= '9';
-                            });
+                         && std::ranges::all_of(mapper.substr(colon + 1),
+                                                [](char c) {
+                                                    return c >= '0' && c <= '9';
+                                                })
+                         // GCC reads a port of 0 as part of a file name.
+                         && mapper.substr(colon + 1).find_first_not_of('0') != std::string_view::npos;
         if (!mapper.empty() && (mapper.find_first_of("|<=?") != std::string_view::npos || tcp)) {
             bypass("-fmodule-mapper is not a file", invocation.moduleMap);
         }

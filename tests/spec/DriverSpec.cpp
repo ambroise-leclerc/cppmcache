@@ -189,6 +189,7 @@ const speclab::Register uncacheableCommands{
                                         mapper);
                       }
                       checks.expect(!parseCommand(CompilerKind::gcc, {"-c", "a.cpp", "-fmodule-mapper=out/a.o.modmap"}).passthrough, "a file mapper is cached");
+                      checks.expect(!parseCommand(CompilerKind::gcc, {"-c", "a.cpp", "-fmodule-mapper=map:0"}).passthrough, "port 0 is a file name to GCC");
                       checks.expect(bypassed(CompilerKind::gcc, {"a.cppm", "--precompile", "-o", "a.pcm"}), "--precompile is Clang's");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodules"}), "Clang implicit modules");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodule-file=a="}), "-fmodule-file with a name and no file");
