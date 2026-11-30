@@ -41,7 +41,7 @@ branch switch. These rows are generated from the reports of a run of the Benchma
 Medians of 3 rounds from run [46272711849](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46272711849) of commit `23be186`, 2026-11-29, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
 <!-- measurements:gain:end -->
 
-On [MduX](https://github.com/ambroise-leclerc/MduX), with GCC 16.1, 343 units and 24 cores, the same
+On [MduX](https://github.com/Compliatory/MduX), with GCC 16.1, 343 units and 24 cores, the same
 rebuild took **15.2 s with cppmcache** (343 hits) against 75.5 s without a cache, and after a comment
 is edited in a core module interface, 122 units re-run by the build system took **1.8 s instead of
 34.4 s** (121 hits), because the BMI did not change. Those are single local runs. All 950 tests of
@@ -192,5 +192,5 @@ GNU General Public Licence, version 3 or (at your option) any later version, lik
 
 The remote cache client is built on [stdnet](https://github.com/ambroise-leclerc/stdnet) and
 [stdexec](https://github.com/NVIDIA/stdexec) (Apache 2.0 with LLVM exceptions). The tests use
-[SpecLab](https://github.com/ambroise-leclerc/SpecLab). All are fetched at configure time by
+[SpecLab](https://github.com/Compliatory/SpecLab). All are fetched at configure time by
 [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) (MIT, vendored in `cmake/CPM.cmake`).

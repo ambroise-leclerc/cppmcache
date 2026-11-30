@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Ambroise Leclerc
 
-# Unit tests: SpecLab scenarios (https://github.com/ambroise-leclerc/SpecLab), imported through CPM.
+# Unit tests: SpecLab scenarios (https://github.com/Compliatory/SpecLab), imported through CPM.
 # Pinned by SHA and not by tag name: a moving reference would change the test framework under a
 # frozen commit. The commit is SpecLab v0.4.0; to upgrade, change the quoted tag and the SHA.
 CPMAddPackage(
     NAME SpecLab
-    GITHUB_REPOSITORY ambroise-leclerc/SpecLab
+    GITHUB_REPOSITORY Compliatory/SpecLab
     # SpecLab v0.4.0
     GIT_TAG d85c1f74d95a25b2bf2733316149ba7936ed7df6
     OPTIONS
