@@ -261,7 +261,9 @@ runs:
         CPPMCACHE_SETUP_INSTALLED: ${{ steps.install.outputs.version }}
       run: |
         set -euo pipefail
-        if printf '0.4.0\n%s\n' "$CPPMCACHE_SETUP_INSTALLED" | sort -V -C; then
+        # Compared field by field: the sort of macOS has no -V.
+        IFS=. read -r major minor _ <<< "$CPPMCACHE_SETUP_INSTALLED"
+        if [ "${major:-0}" -gt 0 ] || [ "${minor:-0}" -ge 4 ]; then
           cppmcache --cleanup
         else
           echo "cppmcache ${CPPMCACHE_SETUP_INSTALLED} does not evict: the restored cache is left as it is."
