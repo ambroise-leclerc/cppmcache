@@ -198,18 +198,27 @@ runs:
         CPPMCACHE_SETUP_CACHE_KEY: ${{ inputs.cache-key }}
       run: |
         set -euo pipefail
-        compiler="${CPPMCACHE_SETUP_COMPILER:-${CXX:-}}"
+        # CXX may hold options after the compiler, as in "clang++ --target=…": the first word is the
+        # program.
+        read -r -a words <<< "${CPPMCACHE_SETUP_COMPILER:-${CXX:-}}"
+        compiler="${words[0]:-}"
         compiler_part="any-compiler"
+        if [ -n "$compiler" ] && ! command -v "$compiler" > /dev/null; then
+          echo "::warning::${compiler} cannot be run here: the key of the cache names it but not its version."
+        fi
         if [ -n "$compiler" ]; then
           name="$(basename "$compiler")"
           name="${name%.exe}"
           # cl prints its version when run without arguments, on its standard error, and fails.
-          case "$name" in
-            cl|CL) banner="$("$compiler" 2>&1 < /dev/null | head -n 1 || true)" ;;
-            *)     banner="$("$compiler" --version 2>&1 < /dev/null | head -n 1 || true)" ;;
-          esac
+          banner=""
+          if command -v "$compiler" > /dev/null; then
+            case "$name" in
+              cl|CL) banner="$("$compiler" 2>&1 < /dev/null | head -n 1 || true)" ;;
+              *)     banner="$("$compiler" --version 2>&1 < /dev/null | head -n 1 || true)" ;;
+            esac
+          fi
           banner="$(printf '%s' "$banner" | tr -d '\r')"
-          if [ -z "$banner" ]; then
+          if [ -z "$banner" ] && command -v "$compiler" > /dev/null; then
             echo "::warning::${compiler} printed no version: the key of the cache names it but not its version."
           fi
           if command -v sha256sum > /dev/null; then
