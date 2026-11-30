@@ -210,6 +210,20 @@ its output being the BMI. The second reads the BMI it compiles and those of the 
 writes no dependency file for it; it also reads the sources the BMIs were compiled from, so those,
 as `clang -module-file-info` lists them, are its dependencies.
 
+## Paths outside ASCII on Windows
+
+cppmcache works in UTF-8 on Windows: its manifest sets the code page of the process to UTF-8, so its
+arguments, its environment and the command lines it starts carry any character, not only those of
+the machine's ANSI code page. This needs Windows 10 version 1903 or later, or Windows Server 2022;
+on an older system the ANSI code page applies, as before.
+
+- A response file in UTF-16 with a byte order mark, which MSVC and clang-cl accept, is read and
+  cached like any other.
+- One without a mark is read by cl in the machine's code page: cppmcache reads it if it is UTF-8 or
+  ASCII, and otherwise passes the command through, since it cannot know which file it names.
+- The response file cppmcache writes for a relocated MSVC command is in UTF-16 when it names a path
+  outside ASCII.
+
 ## clang-cl
 
 clang-cl, Clang behind MSVC's command line, is cached for ordinary compilations. It takes cl's
