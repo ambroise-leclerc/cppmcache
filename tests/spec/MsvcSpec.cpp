@@ -293,4 +293,51 @@ const speclab::Register sourceDependencies{
             .Execute();
     }};
 
+const speclab::Register utf16ResponseFiles{
+    "Arguments: an MSVC response file in UTF-16 is read in UTF-8, one outside ASCII without a mark is left alone",
+    "unit,args,msvc,unicode",
+    [] {
+        return speclab::Test("ARGS-005")
+            .Then("UTF-16 in either byte order is decoded, surrogate pairs included, and UTF-8 goes back to the same UTF-16",
+                  [] {
+                      using namespace std::string_literals;
+                      // "/I模块" then U+1F600, a character outside the basic plane.
+                      const std::string utf8         = "/I\xE6\xA8\xA1\xE5\x9D\x97 \xF0\x9F\x98\x80";
+                      const std::string littleEndian = "\xFF\xFE/\0I\0\x21\x6A\x57\x57 \0\x3D\xD8\x00\xDE"s;
+                      const std::string bigEndian    = "\xFE\xFF\0/\0I\x6A\x21\x57\x57\0 \xD8\x3D\xDE\x00"s;
+                      Checks            checks;
+                      checks.expect(responseFileText(littleEndian, ResponseStyle::windows) == utf8, "UTF-16LE");
+                      checks.expect(responseFileText(bigEndian, ResponseStyle::windows) == utf8, "UTF-16BE");
+                      checks.expect(utf8ToUtf16Le(utf8) == littleEndian, "UTF-8 to UTF-16LE, with its mark");
+                      checks.expect(!responseFileText(utf8, ResponseStyle::windows), "non-ASCII without a mark: cl reads it in its code page");
+                      checks.expect(responseFileText("/c a.cpp", ResponseStyle::windows) == "/c a.cpp", "ASCII without a mark is read as it is");
+                      checks.expect(!responseFileText("/I\xE9t\xE9", ResponseStyle::windows), "Windows-1252 without a mark: unknown");
+                      checks.expect(responseFileText("/I\xE9t\xE9", ResponseStyle::gnu) == "/I\xE9t\xE9", "GCC reads bytes");
+                      checks.expect(!responseFileText(littleEndian, ResponseStyle::gnu), "GCC does not read UTF-16");
+                      checks.expect(!responseFileText("\xFF\xFE\x3D\xD8"s, ResponseStyle::windows), "lone surrogate");
+                      checks.expect(!responseFileText("\xFF\xFE/"s, ResponseStyle::windows), "odd number of bytes");
+                      checks.expect(!utf8ToUtf16Le("\xC0\xAF"), "overlong UTF-8 refused");
+                      checks.expect(!validUtf8("\xED\xA0\x80") && validUtf8("plain"), "surrogates are not UTF-8");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
+const speclab::Register utf16Expansion{"Arguments: a UTF-16 response file is expanded like any other", "unit,args,msvc,unicode", [] {
+                                           return speclab::Test("ARGS-006")
+                                               .Then("its arguments replace it, in UTF-8",
+                                                     [] {
+                                                         using namespace std::string_literals;
+                                                         const auto directory = std::filesystem::temp_directory_path()
+                                                                                / std::format("cppmcache-spec-{}", std::random_device{}());
+                                                         std::filesystem::create_directories(directory);
+                                                         std::ofstream{directory / "args.rsp", std::ios::binary} << "\xFF\xFE/\0c\0 \0a\0.\0c\0p\0p\0"s;
+                                                         const auto expanded = expandResponseFiles({"/nologo", "@args.rsp"}, directory, ResponseStyle::windows);
+                                                         std::error_code error;
+                                                         std::filesystem::remove_all(directory, error);
+                                                         Assertions::assertTrue(expanded == Arguments{"/nologo", "/c", "a.cpp"}, "expanded");
+                                                     })
+                                               .Execute();
+                                       }};
+
 }  // namespace

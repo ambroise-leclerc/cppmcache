@@ -1870,7 +1870,13 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
                 lineLength += quoted.size();
             }
             content.push_back('\n');
-            writeText(ownResponseFile, content);
+            // cl reads a response file without a byte order mark in its own code page, not in
+            // UTF-8: one that names a path outside ASCII is written in UTF-16.
+            const bool ascii = std::ranges::all_of(content, [](char c) {
+                return static_cast<unsigned char>(c) < 0x80;
+            });
+            const auto wide  = ascii ? std::nullopt : utf8ToUtf16Le(content);
+            writeText(ownResponseFile, wide.value_or(content));
             context.compileCommand.push_back("@" + ownResponseFile.string());
         } else {
             std::ranges::copy(arguments, std::back_inserter(context.compileCommand));

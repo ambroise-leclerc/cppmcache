@@ -638,4 +638,57 @@ if(NOT RELEASED_BINARY)
     set(ENVIRONMENT ${unbounded_environment})
 endif()
 
+# Paths outside ASCII: on Windows, outside the ANSI code page too, which the arguments of a program
+# and the command lines it starts were limited to. RELEASED_BINARY: the test runs against the latest
+# release, which predates this step.
+if(NOT RELEASED_BINARY)
+    message(STATUS "21. a path outside ASCII and outside the ANSI code page reaches the compiler, and is cached")
+    set(unicode_dir "${WORK_DIR}/ünï-模块")
+    file(MAKE_DIRECTORY "${unicode_dir}")
+    file(WRITE "${unicode_dir}/unicode.h" "inline int unicodeValue() { return 7; }\n")
+    file(WRITE "${unicode_dir}/unicode.cpp" "#include \"unicode.h\"\nint unicode() { return unicodeValue(); }\n")
+    if(FAMILY STREQUAL "msvc")
+        set(unicode_object "${unicode_dir}/unicode.obj")
+        set(unicode_command /nologo /c "${unicode_dir}/unicode.cpp" "/Fo${unicode_object}")
+    else()
+        set(unicode_object "${unicode_dir}/unicode.o")
+        set(unicode_command -c "${unicode_dir}/unicode.cpp" -o "${unicode_object}")
+    endif()
+    # Relocated, MSVC is given the arguments in a response file of cppmcache's own, in UTF-16.
+    foreach(base "" "${WORK_DIR}")
+        foreach(expected miss hit)
+            file(REMOVE "${unicode_object}")
+            read_counter(${expected} before)
+            execute_process(COMMAND ${ENVIRONMENT} "CPPMCACHE_BASEDIR=${base}" "${CPPMCACHE}" "${COMPILER}" ${unicode_command}
+                WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+            read_counter(${expected} after)
+            math(EXPR counted "${after} - ${before}")
+            if(NOT status EQUAL 0 OR NOT EXISTS "${unicode_object}" OR NOT counted EQUAL 1)
+                message(FATAL_ERROR "a source under ${unicode_dir} (base '${base}'): ${expected} expected, "
+                    "counted ${counted} (code ${status}):\n${output}")
+            endif()
+        endforeach()
+    endforeach()
+
+    # A response file in UTF-16, which MSVC accepts and a build system may write, is expanded.
+    if(FAMILY STREQUAL "msvc")
+        file(TO_NATIVE_PATH "${unicode_dir}/unicode.rsp" response_file)
+        execute_process(COMMAND ${CMAKE_COMMAND} -E env "RSP=${response_file}"
+            "RSP_CONTENT=/nologo /c \"${unicode_dir}/unicode.cpp\" \"/Fo${unicode_object}\""
+            powershell -NoProfile -Command "[IO.File]::WriteAllText($env:RSP, $env:RSP_CONTENT, [Text.Encoding]::Unicode)"
+            RESULT_VARIABLE status)
+        file(REMOVE "${unicode_object}")
+        read_counter(passthrough passed_before)
+        read_counter(hit hits_before)
+        execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" "@${response_file}"
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+        read_counter(passthrough passed_after)
+        read_counter(hit hits_after)
+        if(NOT status EQUAL 0 OR NOT EXISTS "${unicode_object}" OR NOT passed_after EQUAL passed_before OR hits_after EQUAL hits_before)
+            message(FATAL_ERROR "a UTF-16 response file was not expanded and served (code ${status}, "
+                "passthrough ${passed_before} -> ${passed_after}, hits ${hits_before} -> ${hits_after}):\n${output}")
+        endif()
+    endif()
+endif()
+
 message(STATUS "${FAMILY} integration test (${VARIANT}) passed")

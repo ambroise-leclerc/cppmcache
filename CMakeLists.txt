@@ -110,6 +110,10 @@ add_executable(cppmcache::cppmcache ALIAS cppmcache)
 target_link_libraries(cppmcache PRIVATE cppmcache_core)
 target_compile_definitions(cppmcache PRIVATE CPPMCACHE_VERSION="${PROJECT_VERSION}")
 cppmcache_configure_target(cppmcache)
+if(WIN32)
+    # Embedded by the linker: the process works in UTF-8 (src/cppmcache.manifest).
+    target_sources(cppmcache PRIVATE src/cppmcache.manifest)
+endif()
 if(CPPMCACHE_GLIBC_COMPAT)
     # A classic translation unit: it includes C headers.
     target_sources(cppmcache PRIVATE src/GlibcCompat.cpp)
