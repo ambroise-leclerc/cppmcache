@@ -671,7 +671,7 @@ const speclab::Register evictionOnHit{"Storage: a limit lowered since the last m
                                               .When("a call that stores nothing ends under a limit of 100 KiB",
                                                     [](EvictionSandbox& sandbox) {
                                                         Store other{sandbox.store.root()};
-                                                        other.enforceLimit(100 * 1024);
+                                                        other.enforceLimit(std::uintmax_t{100} * 1024);
                                                     })
                                               .Then("the entry is evicted",
                                                     [](EvictionSandbox& sandbox) {
