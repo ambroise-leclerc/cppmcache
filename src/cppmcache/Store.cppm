@@ -856,30 +856,15 @@ public:
     // Evicts the least recently used entries until the cache holds at most nine tenths of `limit`,
     // if it holds more than `limit`. Nothing if another process is already doing it.
     std::optional<Eviction> cleanup(std::uintmax_t limit) {
-        // A directory serves as the lock: creating one is atomic everywhere. One left by a process
-        // that was killed is moved aside after a while, which only one process can do, and the lock
-        // is then created again, which only one process can do either.
-        const fs::path  lock = root_ / "size" / "lock";
+        // A lock of the system, which it releases when the process ends: one that was killed
+        // during an eviction leaves no lock behind.
         std::error_code error;
         fs::create_directories(root_ / "size", error);
-        if (!fs::create_directory(lock, error)) {
-            const auto time = fs::last_write_time(lock, error);
-            if (error || fs::file_time_type::clock::now() - time < std::chrono::minutes{10}) {
-                return std::nullopt;
-            }
-            const fs::path stale = siblingTemporary(lock);
-            fs::rename(lock, stale, error);
-            if (error) {
-                return std::nullopt;
-            }
-            fs::remove_all(stale, error);
-            if (!fs::create_directory(lock, error)) {
-                return std::nullopt;
-            }
+        const auto lock = FileLock::tryAcquire(root_ / "size" / "lock");
+        if (!lock) {
+            return std::nullopt;
         }
-        const auto result = evictLocked(limit);
-        fs::remove(lock, error);
-        return result;
+        return evictLocked(limit);
     }
 
     fs::path temporaryFile(std::string_view suffix) const {

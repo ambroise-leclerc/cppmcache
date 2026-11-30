@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Ambroise Leclerc
 /**
  * @file Files.cppm
- * @brief File operations that the standard library cannot express: cloning, and atomic appends.
+ * @brief File operations that the standard library cannot express: cloning, atomic appends, locks.
  */
 module;
 
@@ -12,6 +12,7 @@ module;
     #include <windows.h>
 #else
     #include <fcntl.h>
+    #include <sys/file.h>
     #include <unistd.h>
     #if defined(__linux__)
         #include <linux/fs.h>
@@ -101,5 +102,81 @@ bool appendText(const fs::path& path, std::string_view text) {
     return ok;
 #endif
 }
+
+// An exclusive lock on a file, held until the object is destroyed. The system releases it when the
+// process ends, however it ends, so a lock is never left behind by a process that was killed.
+class FileLock {
+public:
+    // Locks `path`, creating the file if need be. Nothing if another process holds the lock.
+    static std::optional<FileLock> tryAcquire(const fs::path& path) {
+#ifdef _WIN32
+        const HANDLE file = ::CreateFileW(path.c_str(),
+                                          GENERIC_READ | GENERIC_WRITE,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr,
+                                          OPEN_ALWAYS,
+                                          FILE_ATTRIBUTE_NORMAL,
+                                          nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            return std::nullopt;
+        }
+        OVERLAPPED whole{};
+        if (!::LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, MAXDWORD, MAXDWORD, &whole)) {
+            ::CloseHandle(file);
+            return std::nullopt;
+        }
+        return FileLock{file};
+#else
+        const int file = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+        if (file < 0) {
+            return std::nullopt;
+        }
+        if (::flock(file, LOCK_EX | LOCK_NB) != 0) {
+            ::close(file);
+            return std::nullopt;
+        }
+        return FileLock{file};
+#endif
+    }
+
+    FileLock(FileLock&& other) noexcept : handle_(std::exchange(other.handle_, invalid)) {}
+    FileLock& operator=(FileLock&& other) noexcept {
+        if (this != &other) {
+            release();
+            handle_ = std::exchange(other.handle_, invalid);
+        }
+        return *this;
+    }
+    FileLock(const FileLock&)            = delete;
+    FileLock& operator=(const FileLock&) = delete;
+    ~FileLock() {
+        release();
+    }
+
+private:
+#ifdef _WIN32
+    using Handle                       = HANDLE;
+    static inline const Handle invalid = INVALID_HANDLE_VALUE;
+#else
+    using Handle                    = int;
+    static constexpr Handle invalid = -1;
+#endif
+
+    explicit FileLock(Handle handle) : handle_(handle) {}
+
+    // Closing the file releases the lock.
+    void release() {
+        if (handle_ != invalid) {
+#ifdef _WIN32
+            ::CloseHandle(handle_);
+#else
+            ::close(handle_);
+#endif
+            handle_ = invalid;
+        }
+    }
+
+    Handle handle_;
+};
 
 }  // namespace cppmcache

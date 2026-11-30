@@ -45,13 +45,13 @@ A concurrent compilation stores its outputs before its ActionResult, and may reu
 evicted entry referred to. Storing a blob that exists sets its time, and eviction spares any blob
 written or touched since it began. A compilation whose outputs were stored just before that is not
 protected: its ActionResult then names a missing blob, which a lookup treats as a miss, and the next
-compilation stores it again. A lock taken by a process that was killed is renamed aside after ten
-minutes, which only one process can do, before the lock is created again.
+compilation stores it again. The lock is a lock of the system on `size/lock` (`flock`,
+`LockFileEx`), which the system releases when the process that holds it ends, killed or not.
 
 Measuring the cache means walking its files, which would cost more than a hit if done at every call.
 Each call that stores something appends one byte per KiB it stored to `size/added`; when that plus
-the size last measured (`size/measured`) passes the limit, the call takes the lock, a directory that
-another process cannot create at the same time, measures the cache and evicts. Removing a file that
+the size last measured (`size/measured`) passes the limit, the call takes the lock, measures the
+cache and evicts; a call that finds the lock taken goes on without evicting. Removing a file that
 another process is restoring makes that restoration fail, and the compiler runs instead.
 
 ## Hashing files
