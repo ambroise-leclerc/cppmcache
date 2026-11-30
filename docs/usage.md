@@ -8,31 +8,50 @@ The repository is also an action that installs a released binary, checks it agai
 of the release, puts it on the `PATH` and keeps the cache directory between runs.
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.3.0
+- uses: ambroise-leclerc/cppmcache@v0.4.0
   with:
-    cache-key: ${{ matrix.compiler }}   # jobs that must not share a cache get different values
-- run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
+    compiler: g++-16                    # part of the key of the saved cache
+- run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
 - run: cmake --build build
 - run: cppmcache -s
+  if: always()
 ```
 
 | Input            | Default                    | Meaning                                                        |
 |------------------|----------------------------|----------------------------------------------------------------|
-| `version`        | `latest`                   | version to install, such as `0.3.0`                            |
+| `version`        | `latest`                   | version to install, such as `0.4.0`                            |
 | `sha256sums`     | empty                      | digests the archive must match, in `SHA256SUMS` format         |
-| `cache`          | `true`                     | restore and save the cache directory with `actions/cache`      |
+| `cache`          | `true`                     | restore the cache directory with `actions/cache`, and save it if `save` allows |
+| `save`           | the default branch         | which runs save the cache: `always`, `never`, or the name of a branch |
+| `max-size`       | `1G`                       | sets `CPPMCACHE_MAXSIZE`; empty for cppmcache's default, `5G`  |
+| `compiler`       | `$CXX`                     | the compiler, whose version becomes part of the key of the saved cache |
 | `cache-key`      | empty                      | text added to the key of the saved cache                       |
 | `base-directory` | the workspace              | sets `CPPMCACHE_BASEDIR`; empty leaves relocation off          |
 | `remote`         | empty                      | sets `CPPMCACHE_REMOTE`                                        |
 
-It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR` and `CPPMCACHE_COMPILERCHECK=content` for the following
-steps, and its outputs are `version`, `path` and `cache-directory`.
+It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
+`CPPMCACHE_COMPILERCHECK=content` for the following steps. Its outputs are `version`, `path`,
+`cache-directory`, `cache-key` and `saves`.
 
+- **What is saved, and when.** Every run restores the most recent cache saved under its key that
+  GitHub lets it see: a pull request sees those of its own branch and of the branch it targets. By
+  default only the runs of the default branch save one, so pull requests use what it saved and add
+  nothing; `save: always` saves from every run, as versions before 0.4 did. A run that saves stores
+  a new copy under a key unique to the run, at the end of the job.
+- **The key** names the operating system, the architecture and the compiler: its name and a digest
+  of the first line it prints for `--version` (for `cl`, of its banner), so that two compilers on
+  one runner do not share a cache, and an upgrade of the compiler starts a new one. Without
+  `compiler` or `CXX`, the key says `any-compiler`. `cache-key` tells apart jobs that differ in
+  something else.
+- **The size.** The restored cache is brought within `max-size` at once, and each compilation that
+  stores something evicts the entries used least recently as needed, so the saved cache does not
+  exceed it by more than what the last compilation stored. With a version of cppmcache older than
+  0.4, which does not evict, the cache is left as it is.
+- **The statistics** are not printed by the action at the end of the job: a composite action has no
+  step of its own there. Add a step `cppmcache -s` with `if: always()`, as above.
 - Binaries are published for Linux x86_64 (glibc 2.38 or later: Ubuntu 24.04, Debian 13), macOS 15
   or later on Apple Silicon, and Windows x86_64. On another platform, build cppmcache inside your
   build with CPM, as below.
-- Every run saves a new copy of the cache and restores the most recent one. The copy is bounded by
-  `CPPMCACHE_MAXSIZE`, 5 GiB by default, which the action does not set.
 - Each release carries a `SHA256SUMS` file, which the action checks, and a build provenance
   attestation: `gh attestation verify <archive> --repo ambroise-leclerc/cppmcache`.
 - That file comes from the same release as the archive, so it detects a corrupted download but not

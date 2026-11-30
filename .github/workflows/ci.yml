@@ -339,6 +339,29 @@ jobs:
           cmake -DCPPMCACHE="$(command -v cppmcache)" -DCOMPILER="$(command -v clang++-18)" -DFAMILY=clang -DVARIANT=cmake \
             -DWORK_DIR="${RUNNER_TEMP}/action-smoke" -DRELEASED_BINARY=ON -P tests/integration/Modules.cmake
 
+      # The cache policy of a pull request: restore, never save. The key names the compiler.
+      - name: Install cppmcache with a cache that this run does not save
+        if: steps.release.outputs.exists == 'true'
+        id: restore-only
+        uses: ./
+        with:
+          save: never
+          max-size: 200M
+          compiler: ${{ matrix.os == 'windows-2025' && 'clang++' || 'c++' }}
+
+      - name: Check the key and the policy
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        env:
+          KEY: ${{ steps.restore-only.outputs.cache-key }}
+          SAVES: ${{ steps.restore-only.outputs.saves }}
+        run: |
+          set -euo pipefail
+          echo "key: ${KEY}, saves: ${SAVES}"
+          test "$SAVES" = "false"
+          [[ "$KEY" =~ ^cppmcache-${RUNNER_OS}-${RUNNER_ARCH}-(c|clang)\+\+-[0-9a-f]{12}--$ ]]
+          test "$CPPMCACHE_MAXSIZE" = "200M"
+
       # With digests supplied by the caller, as a project that pins the binary uses the action.
       - name: Install cppmcache with pinned digests
         if: steps.release.outputs.exists == 'true'
