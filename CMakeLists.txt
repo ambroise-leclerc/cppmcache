@@ -121,6 +121,23 @@ if(CPPMCACHE_REMOTE)
             "STDNET_BUILD_EXAMPLES OFF"
             "STDNET_TLS_ENGINE ${cppmcache_stdnet_engine}"
     )
+    # A project that added stdnet before cppmcache chose its engine, and CPM reuses that stdnet:
+    # follow its choice, unless CPPMCACHE_TLS asked for another one.
+    if(NOT stdnet_ADDED)
+        # The value stdnet's own directory saw: CPM passes options as variables, which the cache
+        # does not reflect.
+        get_directory_property(cppmcache_existing_engine DIRECTORY "${stdnet_SOURCE_DIR}" DEFINITION STDNET_TLS_ENGINE)
+        set(cppmcache_existing_label "${cppmcache_existing_engine}")
+        if(NOT cppmcache_existing_engine MATCHES "^(openssl|schannel)$")
+            # The built-in and mbedTLS engines have no system roots to authenticate a server with.
+            set(cppmcache_existing_engine OFF)
+        endif()
+        if(NOT CPPMCACHE_TLS STREQUAL "AUTO" AND NOT CPPMCACHE_TLS STREQUAL cppmcache_existing_engine)
+            message(FATAL_ERROR "CPPMCACHE_TLS is ${CPPMCACHE_TLS}, but stdnet was already added with STDNET_TLS_ENGINE "
+                "'${cppmcache_existing_label}': set CPPMCACHE_TLS to AUTO, or add stdnet with the same engine")
+        endif()
+        set(cppmcache_tls_engine ${cppmcache_existing_engine})
+    endif()
     set(cppmcache_transport src/cppmcache/RemoteTransport.cpp)
 else()
     set(cppmcache_transport src/cppmcache/RemoteTransportDisabled.cpp)
