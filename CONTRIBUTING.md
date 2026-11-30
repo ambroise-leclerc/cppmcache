@@ -138,8 +138,10 @@ clang-format -i $(git ls-files 'src/*.cppm' 'src/*.cpp' 'src/*.hpp' 'tests/*.cpp
 - File names use `UpperCamelCase` (`Driver.cppm`, `StoreSpec.cpp`).
 - Do not mix `import std;` with an `#include` of a standard library header in the same translation
   unit. A C header in the global module fragment is fine (see `Process.cppm`).
-- Avoid friend-defaulted comparison operators in exported types: GCC 16.1 crashes in the importing
-  unit. Use a member-defaulted or a hand-written operator.
+- Avoid friend-defaulted comparison operators in exported types: GCC 16.1 crashes on them
+  ([docs/workarounds.md](docs/workarounds.md)). Use a member-defaulted or a hand-written operator.
+- A workaround for a defect of a compiler or library names it in a comment and has a line in
+  [docs/workarounds.md](docs/workarounds.md), which is reviewed at each release.
 
 ### Documentation
 
@@ -170,7 +172,8 @@ We use Doxygen syntax.
 
 A release is a version tag; the `Release` workflow does the rest.
 
-1. Set the version in `project(cppmcache VERSION …)` in `CMakeLists.txt`, in a pull request. The
+1. Set the version in `project(cppmcache VERSION …)` in `CMakeLists.txt`, in a pull request, and
+   review [docs/workarounds.md](docs/workarounds.md) in the same one. The
    same pull request runs the release workflow as a dry run: it builds the five packages and tests
    each one, and publishes nothing.
 2. Once merged, tag that commit `vX.Y.Z` and push the tag. The tag must match the version of the
