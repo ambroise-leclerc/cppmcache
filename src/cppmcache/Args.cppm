@@ -247,9 +247,9 @@ enum class ResponseStyle { gnu, windows };
 
 // The text of a response file, as the compiler reads it. MSVC and clang-cl accept UTF-16 with a
 // byte order mark, which becomes UTF-8 here, the encoding of every argument inside cppmcache. A file
-// in their style without a mark is read in the code page of the compiler: unless it is UTF-8 (or
-// ASCII), how the compiler reads it is unknown, and nothing is returned. GCC and Clang read bytes,
-// and a file with a UTF-16 mark is not expanded for them either.
+// in their style without a mark is read in the code page of the compiler, which cppmcache cannot
+// know: unless it is ASCII, which every code page reads alike, nothing is returned. GCC and Clang
+// read bytes, and a file with a UTF-16 mark is not expanded for them either.
 std::optional<std::string> responseFileText(std::string_view content, ResponseStyle style) {
     const bool littleEndian = content.starts_with("\xFF\xFE");
     const bool bigEndian    = content.starts_with("\xFE\xFF");
@@ -259,8 +259,15 @@ std::optional<std::string> responseFileText(std::string_view content, ResponseSt
         }
         return utf16ToUtf8(content.substr(2), bigEndian);
     }
-    if (style == ResponseStyle::windows && !validUtf8(content)) {
-        return std::nullopt;
+    if (style == ResponseStyle::windows) {
+        // A UTF-8 mark is skipped by splitResponseWindows; what follows must still be ASCII, since
+        // whether cl honours the mark is not documented.
+        const std::string_view text = content.starts_with("\xEF\xBB\xBF") ? content.substr(3) : content;
+        if (!std::ranges::all_of(text, [](char c) {
+                return static_cast<unsigned char>(c) < 0x80;
+            })) {
+            return std::nullopt;
+        }
     }
     return std::string{content};
 }

@@ -294,7 +294,7 @@ const speclab::Register sourceDependencies{
     }};
 
 const speclab::Register utf16ResponseFiles{
-    "Arguments: an MSVC response file in UTF-16 is read in UTF-8, one in an unknown code page is left alone",
+    "Arguments: an MSVC response file in UTF-16 is read in UTF-8, one outside ASCII without a mark is left alone",
     "unit,args,msvc,unicode",
     [] {
         return speclab::Test("ARGS-005")
@@ -309,7 +309,8 @@ const speclab::Register utf16ResponseFiles{
                       checks.expect(responseFileText(littleEndian, ResponseStyle::windows) == utf8, "UTF-16LE");
                       checks.expect(responseFileText(bigEndian, ResponseStyle::windows) == utf8, "UTF-16BE");
                       checks.expect(utf8ToUtf16Le(utf8) == littleEndian, "UTF-8 to UTF-16LE, with its mark");
-                      checks.expect(responseFileText(utf8, ResponseStyle::windows) == utf8, "UTF-8 without a mark is read as it is");
+                      checks.expect(!responseFileText(utf8, ResponseStyle::windows), "non-ASCII without a mark: cl reads it in its code page");
+                      checks.expect(responseFileText("/c a.cpp", ResponseStyle::windows) == "/c a.cpp", "ASCII without a mark is read as it is");
                       checks.expect(!responseFileText("/I\xE9t\xE9", ResponseStyle::windows), "Windows-1252 without a mark: unknown");
                       checks.expect(responseFileText("/I\xE9t\xE9", ResponseStyle::gnu) == "/I\xE9t\xE9", "GCC reads bytes");
                       checks.expect(!responseFileText(littleEndian, ResponseStyle::gnu), "GCC does not read UTF-16");

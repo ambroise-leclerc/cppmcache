@@ -219,8 +219,9 @@ on an older system the ANSI code page applies, as before.
 
 - A response file in UTF-16 with a byte order mark, which MSVC and clang-cl accept, is read and
   cached like any other.
-- One without a mark is read by cl in the machine's code page: cppmcache reads it if it is UTF-8 or
-  ASCII, and otherwise passes the command through, since it cannot know which file it names.
+- One without a mark is read by cl in the machine's code page: cppmcache reads it if it is ASCII,
+  and otherwise passes the command through, since it cannot know which file it names. Write such
+  a file in UTF-16 to have it cached.
 - The response file cppmcache writes for a relocated MSVC command is in UTF-16 when it names a path
   outside ASCII.
 
