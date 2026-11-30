@@ -826,24 +826,28 @@ public:
 
     // Counts what this process stored, and evicts if the cache may now exceed `limit`. The size is
     // measured by walking the cache, which only happens when the size last measured plus what was
-    // stored since passes the limit.
+    // stored since passes the limit, or when it was never measured. That is checked even when this
+    // process stored nothing, so that a limit lowered since applies on hits too.
     //
     // What is stored without a limit is counted all the same, so that a limit set later starts from
     // the right size.
     void enforceLimit(std::uintmax_t limit) {
-        if (written_ == 0) {
+        std::error_code error;
+        if (written_ > 0) {
+            fs::create_directories(root_ / "size", error);
+            appendText(root_ / "size" / "added", std::string((written_ + 1023) / 1024, '.'));
+            written_ = 0;
+        }
+        if (limit == 0) {
             return;
         }
-        std::error_code error;
-        fs::create_directories(root_ / "size", error);
-        appendText(root_ / "size" / "added", std::string((written_ + 1023) / 1024, '.'));
-        written_                = 0;
-        const auto     added    = fs::file_size(root_ / "size" / "added", error);
+        auto added = fs::file_size(root_ / "size" / "added", error);
+        if (error) {
+            added = 0;
+        }
         const auto     measured = readFile(root_ / "size" / "measured");
         std::uintmax_t size     = 0;
-        if (limit == 0
-            || (measured && !error && std::from_chars(measured->data(), measured->data() + measured->size(), size).ec == std::errc{}
-                && size + added * 1024 <= limit)) {
+        if (measured && std::from_chars(measured->data(), measured->data() + measured->size(), size).ec == std::errc{} && size + added * 1024 <= limit) {
             return;
         }
         cleanup(limit);
@@ -1114,17 +1118,18 @@ private:
         }
 
         // The most recently used entries are kept, with the blobs they need, until they fill nine
-        // tenths of the limit: the next eviction is then not due after the next compilation.
-        // Everything older goes, and so do the blobs no entry that is kept refers to.
+        // tenths of the limit: the next eviction is then not due after the next compilation. An
+        // entry that does not fit in the room left is evicted, and older ones that do are still
+        // kept, so that one large entry does not flush the cache. The blobs no entry that is kept
+        // refers to go too.
         std::ranges::sort(roots, [](const Item& left, const Item& right) {
             return left.time > right.time;
         });
         const std::uintmax_t            target = limit / 10 * 9;
         std::unordered_set<std::string> kept;
         std::uintmax_t                  size = 0;
-        bool                            full = false;
         for (const auto& root : roots) {
-            if (!full) {
+            if (size + root.size <= target) {
                 const auto     references = root.action ? referencedBlobs(root.path, root.path.filename().string()) : std::vector<std::string>{};
                 std::uintmax_t cost       = root.size;
                 for (const auto& hash : references) {
@@ -1137,7 +1142,6 @@ private:
                     kept.insert(references.begin(), references.end());
                     continue;
                 }
-                full = true;
             }
             std::error_code removeError;
             if (fs::remove(root.path, removeError)) {

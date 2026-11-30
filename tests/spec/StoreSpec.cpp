@@ -632,6 +632,52 @@ const speclab::Register blobReused{"Storage: a blob stored again is touched, so 
                                            .Execute();
                                    }};
 
+const speclab::Register evictionLargeEntry{
+    "Storage: an entry larger than the room left is evicted alone, older ones that fit are kept",
+    "unit,store,eviction",
+    [] {
+        return speclab::Test<EvictionSandbox>("STORE-021")
+            .Given("a small entry, then a large one used after it",
+                   [](EvictionSandbox& sandbox) {
+                       sandbox.ownOldest = sandbox.store.casPut(std::string(1000, 'a'));
+                       sandbox.ownNewest = sandbox.store.casPut(std::string(10'000, 'c'));
+                       sandbox.oldest    = storeEntry(sandbox.store, "small", {sandbox.ownOldest}, std::chrono::hours{2});
+                       sandbox.newest    = storeEntry(sandbox.store, "large", {sandbox.ownNewest}, std::chrono::hours{1});
+                   })
+            .When("the cache is cleaned up with room for the small one only",
+                  [](EvictionSandbox& sandbox) {
+                      sandbox.eviction = sandbox.store.cleanup(4000).value();
+                  })
+            .Then("the large entry is evicted and the small one kept",
+                  [](EvictionSandbox& sandbox) {
+                      Checks checks;
+                      checks.expect(!sandbox.store.actionGet(sandbox.newest) && !sandbox.store.casHas(sandbox.ownNewest), "large entry evicted");
+                      checks.expect(sandbox.store.actionGet(sandbox.oldest) && sandbox.store.casHas(sandbox.ownOldest), "small entry kept");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
+const speclab::Register evictionOnHit{"Storage: a limit lowered since the last measure applies to a call that stores nothing", "unit,store,eviction", [] {
+                                          return speclab::Test<EvictionSandbox>("STORE-022")
+                                              .Given("an entry of 600 KiB, accounted for under a limit of 1 MiB",
+                                                     [](EvictionSandbox& sandbox) {
+                                                         sandbox.oldest = digestOf("entry");
+                                                         sandbox.store.actionPut(sandbox.oldest, std::string(std::size_t{600} * 1024, 'x'));
+                                                         sandbox.store.enforceLimit(1 << 20);
+                                                     })
+                                              .When("a call that stores nothing ends under a limit of 100 KiB",
+                                                    [](EvictionSandbox& sandbox) {
+                                                        Store other{sandbox.store.root()};
+                                                        other.enforceLimit(100 * 1024);
+                                                    })
+                                              .Then("the entry is evicted",
+                                                    [](EvictionSandbox& sandbox) {
+                                                        Assertions::assertTrue(!sandbox.store.actionGet(sandbox.oldest), "entry evicted");
+                                                    })
+                                              .Execute();
+                                      }};
+
 const speclab::Register evictionNotDue{"Storage: a cache within its limit is left as it is", "unit,store,eviction", [] {
                                            return speclab::Test<EvictionSandbox>("STORE-018")
                                                .Given("an entry",

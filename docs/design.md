@@ -37,7 +37,8 @@ The local cache records no access times of its own. A hit sets the modification 
 ActionResult it served and of the manifest that led to it, and eviction orders entries by that time:
 ActionResults, manifests, memoised digests and include search paths alike. It keeps the most recent
 ones, with every blob an ActionResult kept refers to (its Action and Command messages and its
-outputs), until they fill nine tenths of the limit, and removes the rest. A blob is removed when no
+outputs), until they fill nine tenths of the limit, and removes the rest. An entry too large for the
+room left is removed without stopping there: older ones that fit are kept. A blob is removed when no
 ActionResult that is kept refers to it.
 
 A concurrent compilation stores its outputs before its ActionResult, and may reuse a blob that an

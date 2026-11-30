@@ -312,10 +312,12 @@ cppmcache --cleanup        # or -c: evicts now, if the cache exceeds the limit
 - When the cache exceeds its limit, the entries used least recently are removed until it holds nine
   tenths of the limit, so that the next eviction is not due at the next compilation. A hit counts
   as a use. The blobs an entry needs, its objects and BMIs, are kept as long as one entry that is
-  kept refers to them.
+  kept refers to them. An entry too large for the room left is evicted, and older ones that fit
+  are still kept.
 - The cache counts what each call stores, and only walks its files to measure itself when that
-  count, added to the size it last measured, passes the limit. One process evicts at a time; the
-  others go on compiling.
+  count, added to the size it last measured, passes the limit. Every call checks it, hits included,
+  so a limit lowered since applies at the next call. One process evicts at a time; the others go on
+  compiling.
 - Memoised digests and include search paths are evicted with the rest, by the time they were
   written: they only cost a computation to replace.
 - What is stored while the limit is `0` is counted too, so a limit set later applies at once.
