@@ -31,6 +31,31 @@ from the module mapping (`-fmodule-mapper=` for GCC, `-fmodule-file=name=path` f
 they come from the JSON report of `/sourceDependencies`, which cppmcache adds to the command, and
 from the `/reference name=path` options. There is no preprocessor pass.
 
+## Eviction
+
+The local cache records no access times of its own. A hit sets the modification time of the
+ActionResult it served and of the manifest that led to it, and eviction orders entries by that time:
+ActionResults, manifests, memoised digests and include search paths alike. It keeps the most recent
+ones, with every blob an ActionResult kept refers to (its Action and Command messages and its
+outputs), until they fill nine tenths of the limit, and removes the rest. An entry too large for the
+room left is removed without stopping there: older ones that fit are kept. A blob is removed when no
+ActionResult that is kept refers to it.
+
+A concurrent compilation stores its outputs before its ActionResult, and may reuse a blob that an
+evicted entry referred to. Storing a blob that exists sets its time, and eviction spares any blob
+written or touched since it began. A compilation whose outputs were stored just before that, or that
+touches a blob between the moment the eviction checks its time and the moment it removes it, is not
+protected: its ActionResult then names a missing blob, which a lookup treats as a miss, and the next
+compilation stores it again. The lock is a lock of the system on `size/lock` (`flock`,
+`LockFileEx`), which the system releases when the process that holds it ends, killed or not.
+
+Measuring the cache means walking its files, which would cost more than a hit if done at every call.
+Each call that stores something appends one byte per KiB it stored to `size/added`, at the latest
+when it ends or once it has stored 64 KiB, so a call that is killed leaves less than that uncounted; when that plus
+the size last measured (`size/measured`) passes the limit, the call takes the lock, measures the
+cache and evicts; a call that finds the lock taken goes on without evicting. Removing a file that
+another process is restoring makes that restoration fail, and the compiler runs instead.
+
 ## Hashing files
 
 Checking an entry means hashing every header and BMI it names, and a BMI can be large: the one of

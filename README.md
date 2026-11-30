@@ -78,6 +78,8 @@ cppmcache_enable(my_library my_executable)
 
 `cppmcache -s` shows the statistics, with the reasons why compilations were not cached, the most
 frequent first; `-z` zeroes them and `-C` clears the cache ([statistics](docs/usage.md#reading-the-statistics)).
+The cache keeps itself under 5 GiB by evicting the entries used least recently; `CPPMCACHE_MAXSIZE`
+changes the limit ([eviction](docs/usage.md#bounding-the-size-of-the-cache)).
 
 ## Supported compilers
 
@@ -120,6 +122,7 @@ in [docs/usage.md](docs/usage.md).
 | Variable                      | Effect                                                          |
 |-------------------------------|-----------------------------------------------------------------|
 | `CPPMCACHE_DIR`               | cache directory (default: `~/.cache/cppmcache`; `~/Library/Caches/cppmcache` on macOS; `%LOCALAPPDATA%\cppmcache` on Windows) |
+| `CPPMCACHE_MAXSIZE`           | size of the local cache beyond which the entries used least recently are evicted: `500M`, `5G`, `0` for no limit (default: `5G`, powers of 1024) |
 | `CPPMCACHE_BASEDIR`           | absolute directory under which paths are made relative          |
 | `CPPMCACHE_COMPILERCHECK`     | `content`: identify the compiler by the digest of its executable |
 | `CPPMCACHE_REMOTE`            | URL of a remote cache                                           |
@@ -149,7 +152,7 @@ The full description is in [docs/design.md](docs/design.md).
 
 ## Limits to know about
 
-- It is a prototype: the size of the local cache is not bounded, and the format may change.
+- It is a prototype: the format of the cache may change.
 - Early cutoff needs the compiler to produce an identical BMI. With GCC, moving a declaration of an
   interface changes it; with Clang, so does any edit that changes the length of the file, and with
   MSVC even a comment edited in place

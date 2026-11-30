@@ -10,7 +10,11 @@
  * - `manifest/ab/<sha256>`: manifests, indexed by the manifest key;
  * - `stat/ab/<sha256>`: digests memoised by (path, size, modification time);
  * - `stats/<counter>`: one byte appended per event;
+ * - `search/ab/<sha256>`: include search paths memoised per compiler and options;
+ * - `stats/<counter>`: one byte appended per event;
  * - `stats/<outcome>.reasons/<reason>`: the same, per reason a compilation was not cached;
+ * - `size/measured`: the size of the cache when it was last measured, in bytes;
+ * - `size/added`: one byte appended per KiB stored since then;
  * - `tmp/`: temporary files.
  */
 export module cppmcache.store;
@@ -19,6 +23,8 @@ import std;
 import cppmcache.bmi;
 import cppmcache.files;
 import cppmcache.hash;
+import cppmcache.proto;
+import cppmcache.reapi;
 
 namespace fs = std::filesystem;
 
@@ -37,7 +43,36 @@ struct Config {
     std::string remoteUrl;
     bool        remoteReadOnly      = false;
     int         remoteTimeoutMillis = 10'000;
+    // Size beyond which the least recently used entries are evicted, in bytes. Zero: no limit.
+    std::uintmax_t maxSize = std::uintmax_t{5} << 30;
 };
+
+// A size as CPPMCACHE_MAXSIZE takes it: a whole number of bytes, or followed by K, M, G or T, powers
+// of 1024, optionally written Ki, KiB or KB and so on. Nothing for any other text.
+std::optional<std::uintmax_t> parseSize(std::string_view text) {
+    std::uintmax_t value    = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end == text.data()) {
+        return std::nullopt;
+    }
+    std::string unit{text.substr(static_cast<std::size_t>(end - text.data()))};
+    for (char& c : unit) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    constexpr std::array<std::string_view, 5> prefixes{"", "K", "M", "G", "T"};
+    for (std::size_t power = 0; power < prefixes.size(); ++power) {
+        const std::string prefix{prefixes[power]};
+        const bool        matches = power == 0 ? (unit.empty() || unit == "B")
+                                               : (unit == prefix || unit == prefix + "I" || unit == prefix + "IB" || unit == prefix + "B");
+        if (matches) {
+            if (value > (std::numeric_limits<std::uintmax_t>::max() >> (10 * power))) {
+                return std::nullopt;
+            }
+            return value << (10 * power);
+        }
+    }
+    return std::nullopt;
+}
 
 // Why a compilation was not cached. `category` is what the statistics count: a short phrase that
 // does not depend on the files of the project, such as "unsupported option /Zi". `detail` adds what
@@ -96,6 +131,11 @@ Config loadConfig() {
         int value = 0;
         if (std::from_chars(timeout->data(), timeout->data() + timeout->size(), value).ec == std::errc{} && value > 0) {
             config.remoteTimeoutMillis = value;
+        }
+    }
+    if (const auto maxSize = environment("CPPMCACHE_MAXSIZE")) {
+        if (const auto value = parseSize(*maxSize)) {
+            config.maxSize = *value;
         }
     }
     return config;
@@ -541,6 +581,13 @@ std::chrono::nanoseconds settleDelay(std::int64_t stampNanoseconds) {
     return std::chrono::seconds{2};
 }
 
+// What an eviction found and did. `before` and `after` are sizes in bytes.
+struct Eviction {
+    std::uintmax_t before  = 0;
+    std::uintmax_t after   = 0;
+    std::uintmax_t removed = 0;  // files
+};
+
 class Store {
 public:
     explicit Store(fs::path root) : root_(std::move(root)) {}
@@ -566,9 +613,12 @@ public:
         return digest;
     }
 
-    // Stores a blob whose digest the caller has already computed.
+    // Stores a blob whose digest the caller has already computed. A blob already there gets the
+    // current time: an eviction in progress then knows that a new entry may be about to use it.
     void casPut(std::string_view content, const Digest& digest) {
-        if (!casHas(digest)) {
+        std::error_code error;
+        fs::last_write_time(casPath(digest), fs::file_time_type::clock::now(), error);
+        if (error) {
             writeAtomic(casPath(digest), content);
         }
     }
@@ -742,20 +792,79 @@ public:
         for (const char* directory : {"cas", "ac", "manifest", "stat", "search", "tmp"}) {
             fs::remove_all(root_ / directory, error);
         }
+        // The lock file stays: removing a file that a process has locked would let another one
+        // lock a new file of the same name, and evict at the same time.
+        fs::remove(root_ / "size" / "added", error);
+        fs::remove(root_ / "size" / "measured", error);
     }
 
-    // Total size and number of files of the CAS.
-    std::pair<std::uintmax_t, std::uintmax_t> casUsage() const {
-        std::uintmax_t  bytes = 0;
-        std::uintmax_t  files = 0;
-        std::error_code error;
-        for (fs::recursive_directory_iterator it{root_ / "cas", error}, end; !error && it != end; it.increment(error)) {
-            if (it->is_regular_file(error)) {
-                bytes += it->file_size(error);
-                ++files;
+    // Total size and number of files of the cache, counters and temporary files left out.
+    std::pair<std::uintmax_t, std::uintmax_t> usage() const {
+        std::uintmax_t bytes = 0;
+        std::uintmax_t files = 0;
+        for (const char* kind : {"cas", "ac", "manifest", "stat", "search"}) {
+            std::error_code error;
+            for (fs::recursive_directory_iterator it{root_ / kind, error}, end; !error && it != end; it.increment(error)) {
+                std::error_code itemError;
+                if (it->is_regular_file(itemError) && !it->path().filename().string().contains(".tmp.")) {
+                    bytes += it->file_size(itemError);
+                    ++files;
+                }
             }
         }
         return {bytes, files};
+    }
+
+    // --- Eviction ----------------------------------------------------------------------------
+
+    // Records that an entry was used, for the eviction of the least recently used ones: its file
+    // gets the current time.
+    void actionUsed(const Digest& action) {
+        std::error_code error;
+        fs::last_write_time(shard("ac", action.hash), fs::file_time_type::clock::now(), error);
+    }
+    void manifestUsed(std::string_view key) {
+        std::error_code error;
+        fs::last_write_time(shard("manifest", key), fs::file_time_type::clock::now(), error);
+    }
+
+    // Counts what this process stored, and evicts if the cache may now exceed `limit`. The size is
+    // measured by walking the cache, which only happens when the size last measured plus what was
+    // stored since passes the limit, or when it was never measured. That is checked even when this
+    // process stored nothing, so that a limit lowered since applies on hits too.
+    //
+    // What is stored without a limit is counted all the same, so that a limit set later starts from
+    // the right size.
+    void enforceLimit(std::uintmax_t limit) {
+        std::error_code error;
+        flushWritten();
+        if (limit == 0) {
+            return;
+        }
+        auto added = fs::file_size(root_ / "size" / "added", error);
+        if (error) {
+            added = 0;
+        }
+        const auto     measured = readFile(root_ / "size" / "measured");
+        std::uintmax_t size     = 0;
+        if (measured && std::from_chars(measured->data(), measured->data() + measured->size(), size).ec == std::errc{} && size + added * 1024 <= limit) {
+            return;
+        }
+        cleanup(limit);
+    }
+
+    // Evicts the least recently used entries until the cache holds at most nine tenths of `limit`,
+    // if it holds more than `limit`. Nothing if another process is already doing it.
+    std::optional<Eviction> cleanup(std::uintmax_t limit) {
+        // A lock of the system, which it releases when the process ends: one that was killed
+        // during an eviction leaves no lock behind.
+        std::error_code error;
+        fs::create_directories(root_ / "size", error);
+        const auto lock = FileLock::tryAcquire(root_ / "size" / "lock");
+        if (!lock) {
+            return std::nullopt;
+        }
+        return evictLocked(limit);
     }
 
     fs::path temporaryFile(std::string_view suffix) const {
@@ -769,7 +878,7 @@ private:
     // space, then the computed-probe, paste-join and binary flags; then one line per probed header
     // name, prefixed with "n ", one per name tested in quotes, prefixed with "q ", and one per paste
     // piece, prefixed with "p ".
-    static void writeMemo(const fs::path& memo, const FileInfo& info) {
+    void writeMemo(const fs::path& memo, const FileInfo& info) {
         std::string record = std::format("{} {} {} {}{}{}",
                                          info.digest.hash,
                                          info.timeMacros ? '1' : '0',
@@ -877,7 +986,30 @@ private:
         return temporary;
     }
 
-    static void writeAtomic(const fs::path& destination, std::string_view content) {
+    // Writes a file of the store, and counts what it adds to the size of the cache. The count is
+    // kept in the process until it reaches 64 KiB: a process killed before enforceLimit() leaves
+    // less than that uncounted.
+    void writeAtomic(const fs::path& destination, std::string_view content) {
+        if (writeFileAtomic(destination, content)) {
+            written_ += content.size();
+            if (written_ >= std::uintmax_t{64} * 1024) {
+                flushWritten();
+            }
+        }
+    }
+
+    // Adds what this process stored to `size/added`, one byte per KiB begun.
+    void flushWritten() {
+        if (written_ == 0) {
+            return;
+        }
+        std::error_code error;
+        fs::create_directories(root_ / "size", error);
+        appendText(root_ / "size" / "added", std::string((written_ + 1023) / 1024, '.'));
+        written_ = 0;
+    }
+
+    static bool writeFileAtomic(const fs::path& destination, std::string_view content) {
         std::error_code error;
         fs::create_directories(destination.parent_path(), error);
         const fs::path temporary = siblingTemporary(destination);
@@ -887,16 +1019,167 @@ private:
             if (!output) {
                 output.close();
                 fs::remove(temporary, error);
-                return;
+                return false;
             }
         }
         fs::rename(temporary, destination, error);
         if (error) {
             fs::remove(temporary, error);
+            return false;
         }
+        return true;
     }
 
-    fs::path root_;
+    // What an ActionCache entry keeps alive in the CAS, each blob once: its Action message, whose
+    // digest is its key, the Command that message names, and its outputs.
+    std::vector<std::string> referencedBlobs(const fs::path& entry, std::string_view actionHash) const {
+        std::vector<std::string> blobs{std::string{actionHash}};
+        if (const auto action = readFile(shard("cas", actionHash))) {
+            ProtoReader reader{*action};
+            while (const auto field = reader.next()) {
+                if (field->number == 1 && field->wire == 2) {
+                    if (const auto command = decodeDigest(field->data)) {
+                        blobs.push_back(command->hash);
+                    }
+                }
+            }
+        }
+        if (const auto bytes = readFile(entry)) {
+            if (const auto result = ActionResult::decode(*bytes)) {
+                for (const auto& file : result->outputFiles) {
+                    blobs.push_back(file.digest.hash);
+                }
+            }
+        }
+        // One blob can be two outputs, such as a BMI recorded under the module's name and as the
+        // BMI the command names: it is counted once.
+        std::ranges::sort(blobs);
+        const auto duplicates = std::ranges::unique(blobs);
+        blobs.erase(duplicates.begin(), duplicates.end());
+        return blobs;
+    }
+
+    Eviction evictLocked(std::uintmax_t limit) {
+        using Clock     = fs::file_time_type::clock;
+        const auto now  = Clock::now();
+        const auto aged = [&](fs::file_time_type time, std::chrono::seconds age) {
+            return now - time > age;
+        };
+        std::error_code error;
+        // What is stored after this point is counted again from zero. The former measure goes first:
+        // an eviction killed before it writes the new one leaves none, and the next call measures.
+        fs::remove(root_ / "size" / "measured", error);
+        fs::remove(root_ / "size" / "added", error);
+
+        // Temporary files that a process left behind when it was killed.
+        for (fs::directory_iterator item{root_ / "tmp", error}; !error && item != fs::directory_iterator{}; item.increment(error)) {
+            std::error_code itemError;
+            if (aged(item->last_write_time(itemError), temporaryLifetime) && !itemError) {
+                fs::remove(item->path(), itemError);
+            }
+        }
+
+        struct Item {
+            fs::path           path;
+            std::uintmax_t     size = 0;
+            fs::file_time_type time;
+            bool               action = false;
+        };
+        std::vector<Item>                     roots;
+        std::unordered_map<std::string, Item> blobs;
+        Eviction                              result;
+        const auto                            walk = [&](std::string_view kind, const auto& visit) {
+            std::error_code walkError;
+            for (fs::recursive_directory_iterator it{root_ / kind, walkError}, end; !walkError && it != end; it.increment(walkError)) {
+                std::error_code itemError;
+                if (!it->is_regular_file(itemError)) {
+                    continue;
+                }
+                Item item{it->path(), it->file_size(itemError), it->last_write_time(itemError)};
+                if (itemError) {
+                    continue;
+                }
+                // The temporary sibling of a file being written, or one left behind.
+                if (item.path.filename().string().contains(".tmp.")) {
+                    if (aged(item.time, temporaryLifetime)) {
+                        fs::remove(item.path, itemError);
+                    }
+                    continue;
+                }
+                result.before += item.size;
+                visit(std::move(item));
+            }
+        };
+        walk("cas", [&](Item item) {
+            blobs.emplace(item.path.filename().string(), std::move(item));
+        });
+        for (const char* kind : {"ac", "manifest", "stat", "search"}) {
+            walk(kind, [&](Item item) {
+                item.action = std::string_view{kind} == "ac";
+                roots.push_back(std::move(item));
+            });
+        }
+        result.after = result.before;
+        if (limit == 0 || result.before <= limit) {
+            writeFileAtomic(root_ / "size" / "measured", std::to_string(result.after));
+            return result;
+        }
+
+        // The most recently used entries are kept, with the blobs they need, until they fill nine
+        // tenths of the limit: the next eviction is then not due after the next compilation. An
+        // entry that does not fit in the room left is evicted, and older ones that do are still
+        // kept, so that one large entry does not flush the cache. The blobs no entry that is kept
+        // refers to go too.
+        std::ranges::sort(roots, [](const Item& left, const Item& right) {
+            return left.time > right.time;
+        });
+        const std::uintmax_t            target = limit / 10 * 9;
+        std::unordered_set<std::string> kept;
+        std::uintmax_t                  size = 0;
+        for (const auto& root : roots) {
+            if (size + root.size <= target) {
+                const auto     references = root.action ? referencedBlobs(root.path, root.path.filename().string()) : std::vector<std::string>{};
+                std::uintmax_t cost       = root.size;
+                for (const auto& hash : references) {
+                    if (const auto blob = blobs.find(hash); blob != blobs.end() && !kept.contains(hash)) {
+                        cost += blob->second.size;
+                    }
+                }
+                if (size + cost <= target) {
+                    size += cost;
+                    kept.insert(references.begin(), references.end());
+                    continue;
+                }
+            }
+            std::error_code removeError;
+            if (fs::remove(root.path, removeError)) {
+                result.after -= root.size;
+                ++result.removed;
+            }
+        }
+        // A compilation running meanwhile may be storing a blob, or using one again, for an entry it
+        // has not written yet: such a blob has been written or touched since the eviction began, and
+        // is left alone. One that a compilation stored just before is not, and that entry will miss.
+        for (const auto& [hash, blob] : blobs) {
+            std::error_code timeError;
+            if (kept.contains(hash) || fs::last_write_time(blob.path, timeError) >= now || timeError) {
+                continue;
+            }
+            std::error_code removeError;
+            if (fs::remove(blob.path, removeError)) {
+                result.after -= blob.size;
+                ++result.removed;
+            }
+        }
+        writeFileAtomic(root_ / "size" / "measured", std::to_string(result.after));
+        return result;
+    }
+
+    // How long a temporary file is kept.
+    static constexpr std::chrono::seconds temporaryLifetime{24 * 3600};
+
+    fs::path       root_;
+    std::uintmax_t written_ = 0;  // bytes this process added to the cache, not counted in `size/added` yet
 };
 
 }  // namespace cppmcache

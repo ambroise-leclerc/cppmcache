@@ -157,8 +157,8 @@ runs:
           echo "cache-directory=$(native "$cache_directory")"
         } >> "$GITHUB_OUTPUT"
 
-    # A new entry is saved by every run and the most recent one is restored: cppmcache has no
-    # eviction yet, so the saved cache grows until GitHub's own limits remove old entries.
+    # A new entry is saved by every run and the most recent one is restored. The cache directory is
+    # bounded by CPPMCACHE_MAXSIZE, 5 GiB unless the workflow sets it.
     - name: Restore and save the cache directory
       if: inputs.cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -46,15 +46,21 @@ void usage() {
     std::println("  cppmcache -s | --show-stats     shows the statistics");
     std::println("  cppmcache --print-stats         statistics in 'name<TAB>value' format");
     std::println("  cppmcache -z | --zero-stats     resets the counters to zero");
+    std::println("  cppmcache -c | --cleanup        evicts the least recently used entries if the cache");
+    std::println("                                  exceeds CPPMCACHE_MAXSIZE");
     std::println("  cppmcache -C | --clear          empties the cache");
     std::println("  cppmcache --version             shows the version");
     std::println("");
-    std::println("Environment: CPPMCACHE_DIR, CPPMCACHE_DISABLE, CPPMCACHE_RECACHE, CPPMCACHE_LOG,");
+    std::println("Environment: CPPMCACHE_DIR, CPPMCACHE_MAXSIZE, CPPMCACHE_DISABLE, CPPMCACHE_RECACHE, CPPMCACHE_LOG,");
     std::println("             CPPMCACHE_BASEDIR, CPPMCACHE_COMPILERCHECK,");
     std::println("             CPPMCACHE_REMOTE, CPPMCACHE_REMOTE_READ_ONLY, CPPMCACHE_REMOTE_TIMEOUT_MS");
 }
 
-void showStats(const cppmcache::Store& store) {
+std::string mebibytes(std::uintmax_t bytes) {
+    return std::format("{:.1f} MiB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+}
+
+void showStats(const cppmcache::Store& store, std::uintmax_t maxSize) {
     const auto hits   = store.counter("hit");
     const auto misses = store.counter("miss");
     std::println("Cache directory: {}", store.root().string());
@@ -64,8 +70,8 @@ void showStats(const cppmcache::Store& store) {
     if (hits + misses > 0) {
         std::println("{:<32} {:>7.1f} %", "Hit rate", 100.0 * static_cast<double>(hits) / static_cast<double>(hits + misses));
     }
-    const auto [bytes, files] = store.casUsage();
-    std::println("{:<32} {:>8} files, {:.1f} MiB", "CAS contents", files, static_cast<double>(bytes) / (1024.0 * 1024.0));
+    const auto [bytes, files] = store.usage();
+    std::println("{:<32} {:>8} files, {} of {}", "Cache size", files, mebibytes(bytes), maxSize == 0 ? std::string{"no limit"} : mebibytes(maxSize));
     // Why compilations were not cached, the most frequent reasons first.
     constexpr std::size_t shown = 10;
     for (const auto& [outcome, heading] : {
@@ -110,7 +116,7 @@ int run(int argc, char** argv) {
         return 0;
     }
     if (first == "-s" || first == "--show-stats") {
-        showStats(cppmcache::Store{config.directory});
+        showStats(cppmcache::Store{config.directory}, config.maxSize);
         return 0;
     }
     if (first == "--print-stats") {
@@ -118,6 +124,8 @@ int run(int argc, char** argv) {
         for (const auto& [name, label] : counters) {
             std::println("{}\t{}", name, store.counter(name));
         }
+        std::println("cache_size\t{}", store.usage().first);
+        std::println("max_size\t{}", config.maxSize);
         for (const char* outcome : {"passthrough", "uncacheable"}) {
             for (const auto& [reason, count] : store.reasons(outcome)) {
                 std::println("{}:{}\t{}", outcome, reason, count);
@@ -128,6 +136,19 @@ int run(int argc, char** argv) {
     if (first == "-z" || first == "--zero-stats") {
         cppmcache::Store{config.directory}.zeroCounters();
         return 0;
+    }
+    if (first == "-c" || first == "--cleanup") {
+        cppmcache::Store store{config.directory};
+        if (const auto eviction = store.cleanup(config.maxSize)) {
+            std::println("Cache size {} before, {} after; {} files removed (limit {})",
+                         mebibytes(eviction->before),
+                         mebibytes(eviction->after),
+                         eviction->removed,
+                         config.maxSize == 0 ? std::string{"none"} : mebibytes(config.maxSize));
+            return 0;
+        }
+        std::println(std::cerr, "cppmcache: another process is cleaning the cache up");
+        return 1;
     }
     if (first == "-C" || first == "--clear") {
         cppmcache::Store{config.directory}.clear();

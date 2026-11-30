@@ -1010,6 +1010,9 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
     }
     emit(std::cout, result->stdoutRaw);
     emit(std::cerr, result->stderrRaw);
+    // The eviction keeps the entries used most recently.
+    store.actionUsed(actionDigest);
+    store.manifestUsed(context.manifestKey);
     store.count("hit");
     if (fromRemote) {
         store.count("remote_hit");
@@ -1755,6 +1758,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         const Reason reason{std::move(category), std::move(detail)};
         store.count("passthrough");
         store.countReason("passthrough", reason);
+        // The digests memoised so far count towards the size of the cache.
+        store.enforceLimit(config.maxSize);
         if (config.log.empty()) {
             return execute(original);
         }
@@ -2005,12 +2010,14 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         if (const auto exitCode = lookup(context)) {
             reportRemote();
             removeOwnResponseFile();
+            store.enforceLimit(config.maxSize);
             return *exitCode;
         }
     }
     const int exitCode = compileAndStore(context);
     reportRemote();
     removeOwnResponseFile();
+    store.enforceLimit(config.maxSize);
     return exitCode;
 }
 
