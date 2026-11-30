@@ -1066,7 +1066,9 @@ private:
             return now - time > age;
         };
         std::error_code error;
-        // What is stored after this point is counted again from zero.
+        // What is stored after this point is counted again from zero. The former measure goes first:
+        // an eviction killed before it writes the new one leaves none, and the next call measures.
+        fs::remove(root_ / "size" / "measured", error);
         fs::remove(root_ / "size" / "added", error);
 
         // Temporary files that a process left behind when it was killed.
