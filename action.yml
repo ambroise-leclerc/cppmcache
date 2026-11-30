@@ -23,10 +23,29 @@ inputs:
   cache:
     description: Keep the cache directory between workflow runs with actions/cache ("true" or "false").
     default: "true"
+  save:
+    description: >-
+      Which runs save the cache directory at the end of the job: "always", "never", or the name of the
+      only branch whose runs save it. Every run restores the most recent cache it can see. The
+      default is the repository's default branch, so that pull requests restore what it saved and
+      save nothing.
+    default: ${{ github.event.repository.default_branch }}
+  max-size:
+    description: >-
+      Size of the cache directory beyond which the entries used least recently are evicted
+      (CPPMCACHE_MAXSIZE), such as 500M or 2G. It is applied to the restored cache and as the job
+      compiles, so the saved cache does not exceed it. Empty for cppmcache's default, 5G.
+    default: 1G
+  compiler:
+    description: >-
+      The compiler the job will use, such as g++-16, clang++ or cl: what it prints as its version
+      becomes part of the key of the saved cache, so that two compilers on one runner do not share
+      one. Empty to use the CXX environment variable, if set.
+    default: ""
   cache-key:
     description: >-
-      Text added to the key of the saved cache. Give jobs that must not share a cache different values, for example
-      the compiler of a matrix job.
+      Text added to the key of the saved cache. Give jobs that must not share a cache different
+      values, when the compiler alone does not tell them apart.
     default: ""
   base-directory:
     description: >-
@@ -50,6 +69,14 @@ outputs:
   cache-directory:
     description: The cache directory (CPPMCACHE_DIR).
     value: ${{ steps.install.outputs.cache-directory }}
+  cache-key:
+    description: >-
+      The key under which the cache is saved, without the identifier of the run that ends it. Empty
+      when cache is "false".
+    value: ${{ steps.policy.outputs.key }}
+  saves:
+    description: Whether this run saves the cache at the end of the job, "true" or "false".
+    value: ${{ steps.policy.outputs.saves }}
 
 runs:
   using: composite
@@ -62,6 +89,7 @@ runs:
         CPPMCACHE_SETUP_SHA256SUMS: ${{ inputs.sha256sums }}
         CPPMCACHE_SETUP_BASE: ${{ inputs.base-directory }}
         CPPMCACHE_SETUP_REMOTE: ${{ inputs.remote }}
+        CPPMCACHE_SETUP_MAX_SIZE: ${{ inputs.max-size }}
         CPPMCACHE_SETUP_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
@@ -150,6 +178,7 @@ runs:
           echo "CPPMCACHE_COMPILERCHECK=content"
           if [ -n "$CPPMCACHE_SETUP_BASE" ]; then echo "CPPMCACHE_BASEDIR=${CPPMCACHE_SETUP_BASE}"; fi
           if [ -n "$CPPMCACHE_SETUP_REMOTE" ]; then echo "CPPMCACHE_REMOTE=${CPPMCACHE_SETUP_REMOTE}"; fi
+          if [ -n "$CPPMCACHE_SETUP_MAX_SIZE" ]; then echo "CPPMCACHE_MAXSIZE=${CPPMCACHE_SETUP_MAX_SIZE}"; fi
         } >> "$GITHUB_ENV"
         {
           echo "version=${version}"
@@ -157,13 +186,83 @@ runs:
           echo "cache-directory=$(native "$cache_directory")"
         } >> "$GITHUB_OUTPUT"
 
-    # A new entry is saved by every run and the most recent one is restored. The cache directory is
-    # bounded by CPPMCACHE_MAXSIZE, 5 GiB unless the workflow sets it.
-    - name: Restore and save the cache directory
+    # The key names the platform and the compiler. Whether this run saves is decided here, because
+    # actions/cache saves in its post step, which a later step cannot prevent.
+    - name: Choose the key of the cache and whether this run saves it
+      id: policy
       if: inputs.cache == 'true'
+      shell: bash
+      env:
+        CPPMCACHE_SETUP_SAVE: ${{ inputs.save }}
+        CPPMCACHE_SETUP_COMPILER: ${{ inputs.compiler }}
+        CPPMCACHE_SETUP_CACHE_KEY: ${{ inputs.cache-key }}
+      run: |
+        set -euo pipefail
+        compiler="${CPPMCACHE_SETUP_COMPILER:-${CXX:-}}"
+        compiler_part="any-compiler"
+        if [ -n "$compiler" ]; then
+          name="$(basename "$compiler")"
+          name="${name%.exe}"
+          # cl prints its version when run without arguments, on its standard error, and fails.
+          case "$name" in
+            cl|CL) banner="$("$compiler" 2>&1 < /dev/null | head -n 1 || true)" ;;
+            *)     banner="$("$compiler" --version 2>&1 < /dev/null | head -n 1 || true)" ;;
+          esac
+          banner="$(printf '%s' "$banner" | tr -d '\r')"
+          if [ -z "$banner" ]; then
+            echo "::warning::${compiler} printed no version: the key of the cache names it but not its version."
+          fi
+          if command -v sha256sum > /dev/null; then
+            digest="$(printf '%s' "$banner" | sha256sum | cut -c1-12)"
+          else
+            digest="$(printf '%s' "$banner" | shasum -a 256 | cut -c1-12)"
+          fi
+          compiler_part="$(printf '%s' "$name" | tr -c 'A-Za-z0-9._+-' '_')-${digest}"
+        fi
+        key="cppmcache-${RUNNER_OS}-${RUNNER_ARCH}-${compiler_part}-${CPPMCACHE_SETUP_CACHE_KEY}-"
+        case "$CPPMCACHE_SETUP_SAVE" in
+          always) saves=true ;;
+          never)  saves=false ;;
+          # The event of this run names no repository, and so no default branch.
+          "")     echo "::notice::No branch to save the cache from: this run does not save it."; saves=false ;;
+          *)
+            if [ "${GITHUB_REF:-}" = "refs/heads/${CPPMCACHE_SETUP_SAVE}" ]; then saves=true; else saves=false; fi ;;
+        esac
+        echo "Cache key ${key}, saved by this run: ${saves}"
+        {
+          echo "key=${key}"
+          echo "saves=${saves}"
+        } >> "$GITHUB_OUTPUT"
+
+    # A new entry is saved by each run allowed to, and the most recent one is restored.
+    - name: Restore the cache directory, and save it at the end of the job
+      if: inputs.cache == 'true' && steps.policy.outputs.saves == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/cppmcache-cache
-        key: cppmcache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: |
-          cppmcache-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-
+        key: ${{ steps.policy.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.policy.outputs.key }}
+
+    - name: Restore the cache directory
+      if: inputs.cache == 'true' && steps.policy.outputs.saves != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/cppmcache-cache
+        key: ${{ steps.policy.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.policy.outputs.key }}
+
+    # The restored cache may have been saved under a larger limit. During the job, each compilation
+    # that stores something evicts as needed, so the saved cache stays within the limit as well.
+    # cppmcache evicts since 0.4.0; an older one is left as it is.
+    - name: Bring the restored cache within its limit
+      if: inputs.cache == 'true'
+      shell: bash
+      env:
+        CPPMCACHE_SETUP_INSTALLED: ${{ steps.install.outputs.version }}
+      run: |
+        set -euo pipefail
+        if printf '0.4.0\n%s\n' "$CPPMCACHE_SETUP_INSTALLED" | sort -V -C; then
+          cppmcache --cleanup
+        else
+          echo "cppmcache ${CPPMCACHE_SETUP_INSTALLED} does not evict: the restored cache is left as it is."
+        fi
