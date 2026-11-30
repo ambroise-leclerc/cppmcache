@@ -55,7 +55,7 @@ Method, full tables and the cases where cppmcache gains nothing are in
 **In GitHub Actions**, with a released binary and the cache kept between runs:
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.3.0
+- uses: ambroise-leclerc/cppmcache@v0.4.0
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
 - run: cmake --build build
 - run: cppmcache -s
