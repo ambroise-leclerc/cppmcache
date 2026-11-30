@@ -31,6 +31,22 @@ from the module mapping (`-fmodule-mapper=` for GCC, `-fmodule-file=name=path` f
 they come from the JSON report of `/sourceDependencies`, which cppmcache adds to the command, and
 from the `/reference name=path` options. There is no preprocessor pass.
 
+## Eviction
+
+The local cache records no access times of its own. A hit sets the modification time of the
+ActionResult it served and of the manifest that led to it, and eviction orders entries by that time:
+ActionResults, manifests, memoised digests and include search paths alike. It keeps the most recent
+ones, with every blob an ActionResult kept refers to (its Action and Command messages and its
+outputs), until they fill nine tenths of the limit, and removes the rest. A blob is removed when no
+ActionResult that is kept refers to it, unless nothing referred to it at all and it is less than an
+hour old: a concurrent compilation stores its outputs before its ActionResult.
+
+Measuring the cache means walking its files, which would cost more than a hit if done at every call.
+Each call that stores something appends one byte per KiB it stored to `size/added`; when that plus
+the size last measured (`size/measured`) passes the limit, the call takes the lock, a directory that
+another process cannot create at the same time, measures the cache and evicts. Removing a file that
+another process is restoring makes that restoration fail, and the compiler runs instead.
+
 ## Hashing files
 
 Checking an entry means hashing every header and BMI it names, and a BMI can be large: the one of

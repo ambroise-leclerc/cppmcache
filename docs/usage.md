@@ -31,8 +31,8 @@ steps, and its outputs are `version`, `path` and `cache-directory`.
 - Binaries are published for Linux x86_64 (glibc 2.38 or later: Ubuntu 24.04, Debian 13), macOS 15
   or later on Apple Silicon, and Windows x86_64. On another platform, build cppmcache inside your
   build with CPM, as below.
-- Every run saves a new copy of the cache and restores the most recent one. cppmcache has no
-  eviction yet, so that copy grows until GitHub's own limits remove old ones.
+- Every run saves a new copy of the cache and restores the most recent one. The copy is bounded by
+  `CPPMCACHE_MAXSIZE`, 5 GiB by default, which the action does not set.
 - Each release carries a `SHA256SUMS` file, which the action checks, and a build provenance
   attestation: `gh attestation verify <archive> --repo ambroise-leclerc/cppmcache`.
 - That file comes from the same release as the archive, so it detects a corrupted download but not
@@ -298,6 +298,33 @@ A macro built by token pasting is found when the paste is written in a macro bod
 (`CAT(__DA, TE__)`). A name spelt from three pieces or more, each handed to a paste as an
 argument, is not found.
 
+## Bounding the size of the cache
+
+The local cache holds at most `CPPMCACHE_MAXSIZE`, 5 GiB by default. A size is a number of bytes,
+or of KiB, MiB, GiB or TiB with the suffix `K`, `M`, `G` or `T` (`Ki`, `KiB` and `KB` are read the
+same: all are powers of 1024). `0` removes the limit.
+
+```sh
+export CPPMCACHE_MAXSIZE=2G
+cppmcache --cleanup        # or -c: evicts now, if the cache exceeds the limit
+```
+
+- When the cache exceeds its limit, the entries used least recently are removed until it holds nine
+  tenths of the limit, so that the next eviction is not due at the next compilation. A hit counts
+  as a use. The blobs an entry needs, its objects and BMIs, are kept as long as one entry that is
+  kept refers to them.
+- The cache counts what each call stores, and only walks its files to measure itself when that
+  count, added to the size it last measured, passes the limit. One process evicts at a time; the
+  others go on compiling.
+- Memoised digests and include search paths are evicted with the rest, by the time they were
+  written: they only cost a computation to replace.
+- An entry being evicted while another process restores it is not an error: that process compiles
+  instead, as on a miss.
+- A blob that no entry refers to is kept for an hour, because a compilation running at the same
+  time may have stored it and not yet its entry. Temporary files that a killed process left behind
+  are removed after a day.
+- `cppmcache -s` shows the size of the cache and its limit; `--print-stats` gives both in bytes.
+
 ## Reading the statistics
 
 Every compilation has one outcome, and the same word names it in the statistics and in the log:
@@ -334,6 +361,8 @@ added. A program should ignore the names it does not know.
 | `remote_miss`      | lookups that the remote cache could not answer either      |
 | `remote_store`     | results published to the remote cache                      |
 | `remote_error`     | failed requests to the remote cache, each one counted      |
+| `cache_size`       | size of the local cache, in bytes (not a counter)          |
+| `max_size`         | the limit of `CPPMCACHE_MAXSIZE`, in bytes; 0 for none     |
 
 Then come the reasons, one line each: `passthrough:<reason>` or `uncacheable:<reason>`, followed by
 the count. A reason is a short phrase without file names, such as `unsupported option -fprofile-*`;
@@ -437,7 +466,6 @@ cmake --install build --prefix ~/.local
   prints for `--version`, which is part of the key. A program of that name that only wraps a
   compiler and adds options of its own, chosen by its environment, would not be seen: the key
   would not follow those options. A script is always passed through.
-- No eviction: the size of the local cache is not bounded.
 - The remote cache has no TLS, no authentication and no compression, and it speaks HTTP, not the
   gRPC interface of the Remote Execution API. Uploads are synchronous: a miss waits for them.
 - A restored dependency file is rewritten, not copied: the same dependencies, laid out differently.
