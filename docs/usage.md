@@ -318,11 +318,12 @@ cppmcache --cleanup        # or -c: evicts now, if the cache exceeds the limit
   others go on compiling.
 - Memoised digests and include search paths are evicted with the rest, by the time they were
   written: they only cost a computation to replace.
+- What is stored while the limit is `0` is counted too, so a limit set later applies at once.
 - An entry being evicted while another process restores it is not an error: that process compiles
-  instead, as on a miss.
-- A blob that no entry refers to is kept for an hour, because a compilation running at the same
-  time may have stored it and not yet its entry. Temporary files that a killed process left behind
-  are removed after a day.
+  instead, as on a miss. A blob that a compilation stores, or stores again, while an eviction runs
+  is spared; one it stored just before the eviction began may be removed before its entry is
+  written, and that entry then misses once. Temporary files that a killed process left behind are
+  removed after a day.
 - `cppmcache -s` shows the size of the cache and its limit; `--print-stats` gives both in bytes.
 
 ## Reading the statistics

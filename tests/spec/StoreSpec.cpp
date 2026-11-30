@@ -587,10 +587,10 @@ const speclab::Register evictionOrder{
                        sandbox.middle = storeEntry(store, "middle", {sandbox.ownMiddle}, std::chrono::hours{2});
                        sandbox.newest = storeEntry(store, "newest", {sandbox.ownNewest, sandbox.shared}, std::chrono::hours{1});
                    })
-            .When("the oldest one is used, then the cache is cleaned up with room for one entry beside the recent blob",
+            .When("the oldest one is used, then the cache is cleaned up with room for one entry",
                   [](EvictionSandbox& sandbox) {
                       sandbox.store.actionUsed(sandbox.oldest);
-                      sandbox.eviction = sandbox.store.cleanup(4000).value();
+                      sandbox.eviction = sandbox.store.cleanup(2800).value();
                   })
             .Then("the entry used last is kept with its blobs, the others and what only they used are gone",
                   [](EvictionSandbox& sandbox) {
@@ -602,15 +602,35 @@ const speclab::Register evictionOrder{
                       checks.expect(!store.actionGet(sandbox.middle) && !store.actionGet(sandbox.newest), "the others are evicted");
                       checks.expect(!store.casHas(sandbox.ownMiddle) && !store.casHas(sandbox.ownNewest), "with the outputs only they used");
                       checks.expect(!store.casHas(sandbox.newest) && !store.casHas(sandbox.middle), "and their Action");
-                      checks.expect(store.casHas(sandbox.youngOrphan), "a recent blob no entry refers to is left alone");
-                      checks.expect(!store.casHas(sandbox.oldOrphan), "an old one is removed");
-                      checks.expect(sandbox.eviction.after <= 4000 && sandbox.eviction.before > 4000, "sizes reported");
+                      checks.expect(!store.casHas(sandbox.youngOrphan) && !store.casHas(sandbox.oldOrphan), "blobs no entry refers to are removed");
+                      checks.expect(sandbox.eviction.after <= 2800 && sandbox.eviction.before > 2800, "sizes reported");
                       checks.expect(sandbox.eviction.after == store.usage().first, "the size reported is the size left");
                       checks.expect(readFile(store.root() / "size" / "measured") == std::to_string(sandbox.eviction.after), "and it is recorded");
                       checks.raise();
                   })
             .Execute();
     }};
+
+const speclab::Register blobReused{"Storage: a blob stored again is touched, so that an eviction in progress spares it", "unit,store,eviction", [] {
+                                       return speclab::Test<EvictionSandbox>("STORE-020")
+                                           .Given("a blob stored an hour ago",
+                                                  [](EvictionSandbox& sandbox) {
+                                                      sandbox.shared = sandbox.store.casPut("blob");
+                                                      fs::last_write_time(sandbox.store.casPath(sandbox.shared),
+                                                                          fs::file_time_type::clock::now() - std::chrono::hours{1});
+                                                  })
+                                           .When("it is stored again",
+                                                 [](EvictionSandbox& sandbox) {
+                                                     sandbox.store.casPut("blob");
+                                                 })
+                                           .Then("its time is the current time",
+                                                 [](EvictionSandbox& sandbox) {
+                                                     const auto age = fs::file_time_type::clock::now()
+                                                                      - fs::last_write_time(sandbox.store.casPath(sandbox.shared));
+                                                     Assertions::assertTrue(age < std::chrono::minutes{1}, "time refreshed");
+                                                 })
+                                           .Execute();
+                                   }};
 
 const speclab::Register evictionNotDue{"Storage: a cache within its limit is left as it is", "unit,store,eviction", [] {
                                            return speclab::Test<EvictionSandbox>("STORE-018")

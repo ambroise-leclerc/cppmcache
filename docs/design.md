@@ -38,8 +38,14 @@ ActionResult it served and of the manifest that led to it, and eviction orders e
 ActionResults, manifests, memoised digests and include search paths alike. It keeps the most recent
 ones, with every blob an ActionResult kept refers to (its Action and Command messages and its
 outputs), until they fill nine tenths of the limit, and removes the rest. A blob is removed when no
-ActionResult that is kept refers to it, unless nothing referred to it at all and it is less than an
-hour old: a concurrent compilation stores its outputs before its ActionResult.
+ActionResult that is kept refers to it.
+
+A concurrent compilation stores its outputs before its ActionResult, and may reuse a blob that an
+evicted entry referred to. Storing a blob that exists sets its time, and eviction spares any blob
+written or touched since it began. A compilation whose outputs were stored just before that is not
+protected: its ActionResult then names a missing blob, which a lookup treats as a miss, and the next
+compilation stores it again. A lock taken by a process that was killed is renamed aside after ten
+minutes, which only one process can do, before the lock is created again.
 
 Measuring the cache means walking its files, which would cost more than a hit if done at every call.
 Each call that stores something appends one byte per KiB it stored to `size/added`; when that plus

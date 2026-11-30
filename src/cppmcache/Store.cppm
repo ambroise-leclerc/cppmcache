@@ -613,9 +613,12 @@ public:
         return digest;
     }
 
-    // Stores a blob whose digest the caller has already computed.
+    // Stores a blob whose digest the caller has already computed. A blob already there gets the
+    // current time: an eviction in progress then knows that a new entry may be about to use it.
     void casPut(std::string_view content, const Digest& digest) {
-        if (!casHas(digest)) {
+        std::error_code error;
+        fs::last_write_time(casPath(digest), fs::file_time_type::clock::now(), error);
+        if (error) {
             writeAtomic(casPath(digest), content);
         }
     }
@@ -824,8 +827,11 @@ public:
     // Counts what this process stored, and evicts if the cache may now exceed `limit`. The size is
     // measured by walking the cache, which only happens when the size last measured plus what was
     // stored since passes the limit.
+    //
+    // What is stored without a limit is counted all the same, so that a limit set later starts from
+    // the right size.
     void enforceLimit(std::uintmax_t limit) {
-        if (limit == 0 || written_ == 0) {
+        if (written_ == 0) {
             return;
         }
         std::error_code error;
@@ -835,8 +841,9 @@ public:
         const auto     added    = fs::file_size(root_ / "size" / "added", error);
         const auto     measured = readFile(root_ / "size" / "measured");
         std::uintmax_t size     = 0;
-        if (measured && !error && std::from_chars(measured->data(), measured->data() + measured->size(), size).ec == std::errc{}
-            && size + added * 1024 <= limit) {
+        if (limit == 0
+            || (measured && !error && std::from_chars(measured->data(), measured->data() + measured->size(), size).ec == std::errc{}
+                && size + added * 1024 <= limit)) {
             return;
         }
         cleanup(limit);
@@ -846,7 +853,8 @@ public:
     // if it holds more than `limit`. Nothing if another process is already doing it.
     std::optional<Eviction> cleanup(std::uintmax_t limit) {
         // A directory serves as the lock: creating one is atomic everywhere. One left by a process
-        // that was killed is taken over after a while.
+        // that was killed is moved aside after a while, which only one process can do, and the lock
+        // is then created again, which only one process can do either.
         const fs::path  lock = root_ / "size" / "lock";
         std::error_code error;
         fs::create_directories(root_ / "size", error);
@@ -855,7 +863,15 @@ public:
             if (error || fs::file_time_type::clock::now() - time < std::chrono::minutes{10}) {
                 return std::nullopt;
             }
-            fs::last_write_time(lock, fs::file_time_type::clock::now(), error);
+            const fs::path stale = siblingTemporary(lock);
+            fs::rename(lock, stale, error);
+            if (error) {
+                return std::nullopt;
+            }
+            fs::remove_all(stale, error);
+            if (!fs::create_directory(lock, error)) {
+                return std::nullopt;
+            }
         }
         const auto result = evictLocked(limit);
         fs::remove(lock, error);
@@ -1099,50 +1115,42 @@ private:
 
         // The most recently used entries are kept, with the blobs they need, until they fill nine
         // tenths of the limit: the next eviction is then not due after the next compilation.
-        // Everything older goes. A blob that no entry refers to may belong to a compilation that has
-        // stored its outputs and not yet its ActionResult: it is left alone for a while, and what it
-        // takes counts against the room left.
+        // Everything older goes, and so do the blobs no entry that is kept refers to.
         std::ranges::sort(roots, [](const Item& left, const Item& right) {
             return left.time > right.time;
         });
-        std::vector<std::vector<std::string>> references;
-        std::unordered_set<std::string>       referenced;
-        for (const auto& root : roots) {
-            references.push_back(root.action ? referencedBlobs(root.path, root.path.filename().string()) : std::vector<std::string>{});
-            referenced.insert(references.back().begin(), references.back().end());
-        }
-        std::uintmax_t size = 0;
-        for (const auto& [hash, blob] : blobs) {
-            if (!referenced.contains(hash) && !aged(blob.time, orphanLifetime)) {
-                size += blob.size;
-            }
-        }
         const std::uintmax_t            target = limit / 10 * 9;
         std::unordered_set<std::string> kept;
+        std::uintmax_t                  size = 0;
         bool                            full = false;
-        for (std::size_t i = 0; i < roots.size(); ++i) {
+        for (const auto& root : roots) {
             if (!full) {
-                std::uintmax_t cost = roots[i].size;
-                for (const auto& hash : references[i]) {
+                const auto     references = root.action ? referencedBlobs(root.path, root.path.filename().string()) : std::vector<std::string>{};
+                std::uintmax_t cost       = root.size;
+                for (const auto& hash : references) {
                     if (const auto blob = blobs.find(hash); blob != blobs.end() && !kept.contains(hash)) {
                         cost += blob->second.size;
                     }
                 }
                 if (size + cost <= target) {
                     size += cost;
-                    kept.insert(references[i].begin(), references[i].end());
+                    kept.insert(references.begin(), references.end());
                     continue;
                 }
                 full = true;
             }
             std::error_code removeError;
-            if (fs::remove(roots[i].path, removeError)) {
-                result.after -= roots[i].size;
+            if (fs::remove(root.path, removeError)) {
+                result.after -= root.size;
                 ++result.removed;
             }
         }
+        // A compilation running meanwhile may be storing a blob, or using one again, for an entry it
+        // has not written yet: such a blob has been written or touched since the eviction began, and
+        // is left alone. One that a compilation stored just before is not, and that entry will miss.
         for (const auto& [hash, blob] : blobs) {
-            if (kept.contains(hash) || (!referenced.contains(hash) && !aged(blob.time, orphanLifetime))) {
+            std::error_code timeError;
+            if (kept.contains(hash) || fs::last_write_time(blob.path, timeError) >= now || timeError) {
                 continue;
             }
             std::error_code removeError;
@@ -1155,9 +1163,8 @@ private:
         return result;
     }
 
-    // How long a temporary file, and a blob that no entry refers to, are kept.
+    // How long a temporary file is kept.
     static constexpr std::chrono::seconds temporaryLifetime{24 * 3600};
-    static constexpr std::chrono::seconds orphanLifetime{3600};
 
     fs::path       root_;
     std::uintmax_t written_ = 0;  // bytes this process added to the cache, not counted in `size/added` yet
