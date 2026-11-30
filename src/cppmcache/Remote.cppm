@@ -29,7 +29,7 @@ using EnvironmentLookup = std::function<std::optional<std::string>(const char*)>
 namespace detail {
 
 // The secret named `name`: the value of that variable, or the content of the file named by
-// `name`_FILE without its trailing white space. Nothing when neither is set. An error never
+// `name`_FILE without its final line break. Nothing when neither is set. An error never
 // repeats the secret.
 std::expected<std::optional<std::string>, std::string> secret(const EnvironmentLookup& lookup, const std::string& name) {
     const std::string fileName = name + "_FILE";
@@ -53,7 +53,10 @@ std::expected<std::optional<std::string>, std::string> secret(const EnvironmentL
         if (input.bad()) {
             return std::unexpected(std::format("cannot read the file named by {}", fileName));
         }
-        while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ' || text.back() == '\t')) {
+        // One line break, as an editor or `echo` leaves it: a space may belong to a password.
+        if (text.ends_with("\r\n")) {
+            text.resize(text.size() - 2);
+        } else if (text.ends_with('\n')) {
             text.pop_back();
         }
     }

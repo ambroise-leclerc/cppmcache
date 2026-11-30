@@ -170,7 +170,7 @@ const speclab::Register credentials{"HTTP: credentials of the remote cache", "un
                                                                     "a value and a file for the same secret");
                                                       checks.raise();
                                                   })
-                                            .Then("a secret is read from the file that NAME_FILE names, without its trailing line break",
+                                            .Then("a secret is read from the file that NAME_FILE names, without its final line break",
                                                   [] {
                                                       const auto directory = std::filesystem::temp_directory_path()
                                                                              / std::format("cppmcache-spec-http-{}", std::random_device{}());
@@ -179,7 +179,7 @@ const speclab::Register credentials{"HTTP: credentials of the remote cache", "un
                                                       const auto password = directory / "password";
                                                       const auto empty    = directory / "empty";
                                                       std::ofstream{token, std::ios::binary} << "from-file\r\n";
-                                                      std::ofstream{password, std::ios::binary} << "pw\n";
+                                                      std::ofstream{password, std::ios::binary} << "pw \n";
                                                       std::ofstream{empty, std::ios::binary} << "\n";
                                                       Checks checks;
                                                       checks.expect(remoteAuthorization(environmentOf({
@@ -191,8 +191,8 @@ const speclab::Register credentials{"HTTP: credentials of the remote cache", "un
                                                                         {         "CPPMCACHE_REMOTE_USER",               "u"},
                                                                         {"CPPMCACHE_REMOTE_PASSWORD_FILE", password.string()}
                                                       }))
-                                                                        == "Basic " + base64("u:pw"),
-                                                                    "password file");
+                                                                        == "Basic " + base64("u:pw "),
+                                                                    "password file: the line break goes, a trailing space stays");
                                                       checks.expect(!remoteAuthorization(environmentOf({
                                                                         {"CPPMCACHE_REMOTE_TOKEN_FILE", empty.string()}
                                                       })),
