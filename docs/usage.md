@@ -233,6 +233,38 @@ it, since clang-cl writes the debug information in the object, as `/Z7` does. cl
 (`/interface`, `/ifcOutput`, `/reference`), `/sourceDependencies`, and Clang's own options handed
 over with `/clang:` or `-Xclang` are passed through.
 
+## GCC module mappers
+
+GCC learns where the BMI of each module is from a module mapper. cppmcache caches the commands
+whose mapper is a file, `-fmodule-mapper=<file>`, which is what CMake writes. The other forms are
+passed through, counted under `-fmodule-mapper is not a file`:
+
+| Form                                | What GCC talks to                                   |
+|-------------------------------------|-----------------------------------------------------|
+| `<file>?<ident>`                    | a file, read for one identifier                     |
+| `\|<program> [args]`                | a program GCC starts                                |
+| `<>`, `<>N`, `<IN>OUT`              | its standard streams or other descriptors           |
+| `=<socket>`, `<host>:<port>`        | a server on a local or TCP socket                   |
+
+Why they are not cached:
+
+- **The key needs the BMIs before the compiler runs.** An entry names each imported module by its
+  name and the digest of its BMI. To check one, cppmcache must know where each BMI is now; with a
+  file it reads the file, with the others it would have to ask the mapper itself, in GCC's place,
+  with the module mapper protocol (`HELLO`, `MODULE-IMPORT`…).
+- **Asking is not free of effects.** The one build system known to use these forms, build2, talks
+  to GCC over its standard streams (`<>`) from inside the build, and answers a request by building
+  what is asked for, header units in particular. A launcher would have to sit between the two and
+  relay the conversation, answering in GCC's place on a hit, which changes what the build system
+  sees and when. A wrong answer there breaks the build rather than costing a miss.
+- **A program or a socket server is outside the command.** What it answers depends on its own
+  state and arguments, which the key cannot see.
+- A file read for one identifier (`?<ident>`) could be read as GCC reads it; no build system is
+  known to write one, and it is passed through until one does.
+
+Supporting the other forms would mean proxying the protocol between GCC and the build system. It
+will be reconsidered when a build system in use needs it.
+
 ## Header units
 
 GCC's header units are cached: `-fmodule-header` compiles a header into a BMI that the module map

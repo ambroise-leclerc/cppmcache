@@ -179,6 +179,16 @@ const speclab::Register uncacheableCommands{
                       checks.expect(bypassed(CompilerKind::gcc, {"-E", "a.cpp"}), "preprocessing only");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "@absent.rsp"}), "unreadable response file");
                       checks.expect(bypassed(CompilerKind::gcc, {"-c", "a.cpp", "-fmodule-mapper=|server"}), "mapper that is not a file");
+                      for (const char* mapper : {"-fmodule-mapper=<>",
+                                                 "-fmodule-mapper=<>3",
+                                                 "-fmodule-mapper==/run/mapper.sock",
+                                                 "-fmodule-mapper=localhost:4000",
+                                                 "-fmodule-mapper=:4000",
+                                                 "-fmodule-mapper=map.txt?build"}) {
+                          checks.expect(parseCommand(CompilerKind::gcc, {"-c", "a.cpp", mapper}).passthrough->category == "-fmodule-mapper is not a file",
+                                        mapper);
+                      }
+                      checks.expect(!parseCommand(CompilerKind::gcc, {"-c", "a.cpp", "-fmodule-mapper=out/a.o.modmap"}).passthrough, "a file mapper is cached");
                       checks.expect(bypassed(CompilerKind::gcc, {"a.cppm", "--precompile", "-o", "a.pcm"}), "--precompile is Clang's");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodules"}), "Clang implicit modules");
                       checks.expect(bypassed(CompilerKind::clang, {"-c", "a.cpp", "-fmodule-file=a="}), "-fmodule-file with a name and no file");

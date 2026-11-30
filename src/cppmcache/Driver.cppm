@@ -578,7 +578,16 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         if (invocation.depTarget.empty()) {
             invocation.depTarget = detail::makeEscape(invocation.object);
         }
-        if (!invocation.moduleMap.empty() && (invocation.moduleMap.find_first_of("|<=?") != std::string::npos || invocation.moduleMap.empty())) {
+        // A program (`|`), the standard streams or other descriptors (`<`), a local socket (`=`), a
+        // file with an identifier (`?`), or a TCP socket (`host:port`): docs/usage.md, "GCC module
+        // mappers", says why only a plain file is read.
+        const std::string_view mapper = invocation.moduleMap;
+        const auto             colon  = mapper.rfind(':');
+        const bool             tcp    = colon != std::string_view::npos && colon + 1 < mapper.size() && !mapper.substr(0, colon).contains('/')
+                         && std::ranges::all_of(mapper.substr(colon + 1), [](char c) {
+                                return c >= '0' && c <= '9';
+                            });
+        if (!mapper.empty() && (mapper.find_first_of("|<=?") != std::string_view::npos || tcp)) {
             bypass("-fmodule-mapper is not a file", invocation.moduleMap);
         }
     }
