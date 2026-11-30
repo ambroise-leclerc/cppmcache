@@ -38,16 +38,15 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work)
         (directory / "probe.cpp").write_text("int probe() { return 17; }\n")
-        environment = dict(
-            os.environ,
+        # Nothing inherited may reach the public server, credentials above all, and roots given to
+        # OpenSSL by the environment would hide a binary that cannot find the system's.
+        environment = {name: value for name, value in os.environ.items() if not name.startswith(("CPPMCACHE_", "SSL_CERT_"))}
+        environment.update(
             CPPMCACHE_DIR=str(directory / "cache"),
             CPPMCACHE_LOG=str(directory / "cppmcache.log"),
             CPPMCACHE_REMOTE=os.environ.get("CPPMCACHE_CHECK_TLS_URL", DEFAULT_URL),
             CPPMCACHE_REMOTE_READ_ONLY="1",
         )
-        # Roots given to OpenSSL by the environment would hide a binary that cannot find the system's.
-        for name in ("CPPMCACHE_REMOTE_CA_CERT", "SSL_CERT_FILE", "SSL_CERT_DIR", "CPPMCACHE_DISABLE", "CPPMCACHE_REMOTE_TOKEN"):
-            environment.pop(name, None)
         if args.family == "msvc":
             command = [str(binary), args.compiler, "/nologo", "/c", "probe.cpp", "/Foprobe.obj"]
         else:
