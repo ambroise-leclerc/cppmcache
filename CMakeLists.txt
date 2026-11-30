@@ -41,6 +41,7 @@ endif()
 option(CPPMCACHE_BUILD_TESTS "Build the cppmcache test suite" ${PROJECT_IS_TOP_LEVEL})
 option(CPPMCACHE_INSTALL "Generate the install rules of cppmcache" ${PROJECT_IS_TOP_LEVEL})
 option(CPPMCACHE_REMOTE "Build the remote cache client (fetches stdnet)" ON)
+option(CPPMCACHE_GLIBC_COMPAT "Linux: let a binary linked with a static libstdc++ run with glibc 2.35 (src/GlibcCompat.cpp)" OFF)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake)
 
@@ -109,6 +110,11 @@ add_executable(cppmcache::cppmcache ALIAS cppmcache)
 target_link_libraries(cppmcache PRIVATE cppmcache_core)
 target_compile_definitions(cppmcache PRIVATE CPPMCACHE_VERSION="${PROJECT_VERSION}")
 cppmcache_configure_target(cppmcache)
+if(CPPMCACHE_GLIBC_COMPAT)
+    # A classic translation unit: it includes C headers.
+    target_sources(cppmcache PRIVATE src/GlibcCompat.cpp)
+    set_source_files_properties(src/GlibcCompat.cpp PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+endif()
 
 # cppmcache_enable(), for projects that import cppmcache.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CppmcacheLauncher.cmake)

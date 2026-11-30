@@ -49,9 +49,12 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   0.4, which does not evict, the cache is left as it is.
 - **The statistics** are not printed by the action at the end of the job: a composite action has no
   step of its own there. Add a step `cppmcache -s` with `if: always()`, as above.
-- Binaries are published for Linux x86_64 (glibc 2.38 or later: Ubuntu 24.04, Debian 13), macOS 15
-  or later on Apple Silicon, and Windows x86_64. On another platform, build cppmcache inside your
-  build with CPM, as below.
+- Binaries are published for Linux x86_64 and aarch64 (glibc 2.35 or later: Ubuntu 22.04,
+  Debian 12), macOS 15 or later on Apple Silicon and on Intel, and Windows x86_64. On another
+  platform, build cppmcache inside your build with CPM, as below. The Linux binaries link the C++
+  runtime statically and the C library dynamically, since the remote cache resolves host names;
+  the few functions of a newer glibc that the static C++ runtime asks for are supplied by the binary
+  itself (`CPPMCACHE_GLIBC_COMPAT`, `src/GlibcCompat.cpp`).
 - Each release carries a `SHA256SUMS` file, which the action checks, and a build provenance
   attestation: `gh attestation verify <archive> --repo ambroise-leclerc/cppmcache`.
 - That file comes from the same release as the archive, so it detects a corrupted download but not
@@ -62,13 +65,15 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   for its own archive:
 
   ```yaml
-  - uses: ambroise-leclerc/cppmcache@<commit>   # v0.3.0
+  - uses: ambroise-leclerc/cppmcache@<commit>   # v0.4.0
     with:
-      version: 0.3.0
+      version: 0.4.0
       sha256sums: |
-        <sha256>  cppmcache-0.3.0-linux-x86_64.tar.gz
-        <sha256>  cppmcache-0.3.0-macos-arm64.tar.gz
-        <sha256>  cppmcache-0.3.0-windows-x86_64.zip
+        <sha256>  cppmcache-0.4.0-linux-x86_64.tar.gz
+        <sha256>  cppmcache-0.4.0-linux-aarch64.tar.gz
+        <sha256>  cppmcache-0.4.0-macos-arm64.tar.gz
+        <sha256>  cppmcache-0.4.0-macos-x86_64.tar.gz
+        <sha256>  cppmcache-0.4.0-windows-x86_64.zip
   ```
 
 - The token the action is given serves only to look up the latest release; it is removed from the
