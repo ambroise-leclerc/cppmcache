@@ -12,33 +12,48 @@ import std;
 
 export namespace cppmcache {
 
-// An `http://host[:port][/prefix]` URL. The prefix has no trailing slash.
+// An `http[s]://host[:port][/prefix]` URL. The prefix has no trailing slash.
 struct HttpUrl {
     std::string   host;
     std::uint16_t port = 80;
     std::string   prefix;
+    bool          secure = false;  // https: TLS
+
+    std::uint16_t defaultPort() const {
+        return secure ? 443 : 80;
+    }
 
     // Value of the Host header: the port is only written when it is not the default one.
     std::string authority() const {
         const std::string name = host.contains(':') ? std::format("[{}]", host) : host;
-        return port == 80 ? name : std::format("{}:{}", name, port);
+        return port == defaultPort() ? name : std::format("{}:{}", name, port);
+    }
+
+    // The URL as it may be shown: it never holds credentials, which the parser refuses.
+    std::string text() const {
+        return std::format("{}://{}{}", secure ? "https" : "http", authority(), prefix);
     }
 };
 
-// Parses an HTTP URL. Only the `http` scheme is accepted: there is no TLS.
+// Parses an `http://` or `https://` URL. Credentials (`user:password@`), a query and a fragment are
+// refused.
 std::optional<HttpUrl> parseHttpUrl(std::string_view text) {
-    constexpr std::string_view scheme = "http://";
-    if (!text.starts_with(scheme)) {
+    HttpUrl url;
+    if (text.starts_with("https://")) {
+        url.secure = true;
+        url.port   = 443;
+        text.remove_prefix(8);
+    } else if (text.starts_with("http://")) {
+        text.remove_prefix(7);
+    } else {
         return std::nullopt;
     }
-    text.remove_prefix(scheme.size());
     const auto             slash     = text.find('/');
     std::string_view       authority = text.substr(0, slash);
     const std::string_view path      = slash == std::string_view::npos ? std::string_view{} : text.substr(slash);
     if (authority.empty() || authority.contains('@') || path.contains('?') || path.contains('#')) {
         return std::nullopt;
     }
-    HttpUrl          url;
     std::string_view port;
     if (authority.starts_with('[')) {
         // IPv6 literal: [::1]:8080
@@ -80,10 +95,45 @@ std::optional<HttpUrl> parseHttpUrl(std::string_view text) {
     return url;
 }
 
+// Why a value of CPPMCACHE_REMOTE was refused, without repeating the value: it may hold a password.
+std::string describeRejectedUrl(std::string_view text) {
+    if (!text.starts_with("http://") && !text.starts_with("https://")) {
+        return "CPPMCACHE_REMOTE is not an http:// or https:// URL";
+    }
+    const auto authorityEnd = text.find('/', text.find("//") + 2);
+    if (text.substr(0, authorityEnd).contains('@')) {
+        return "CPPMCACHE_REMOTE holds credentials, which are refused in a URL: use CPPMCACHE_REMOTE_TOKEN or CPPMCACHE_REMOTE_USER";
+    }
+    return "CPPMCACHE_REMOTE is not a valid URL (host, port, no query or fragment)";
+}
+
+// Standard Base64 with padding (RFC 4648 §4), as HTTP Basic authentication needs it.
+std::string base64(std::string_view bytes) {
+    constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string                encoded;
+    encoded.reserve((bytes.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::size_t count = std::min<std::size_t>(3, bytes.size() - i);
+        std::uint32_t     group = 0;
+        for (std::size_t j = 0; j < 3; ++j) {
+            group = (group << 8) | (j < count ? static_cast<unsigned char>(bytes[i + j]) : 0U);
+        }
+        for (std::size_t j = 0; j < 4; ++j) {
+            encoded += j <= count ? alphabet[(group >> (18 - 6 * j)) & 0x3F] : '=';
+        }
+    }
+    return encoded;
+}
+
 // Formats a request. `target` is appended to the URL's prefix and starts with a slash. A body is
-// sent with PUT only, with its exact length.
-std::string formatHttpRequest(std::string_view method, const HttpUrl& url, std::string_view target, std::string_view body = {}) {
+// sent with PUT only, with its exact length. `authorization`, when not empty, is the value of the
+// Authorization header.
+std::string
+formatHttpRequest(std::string_view method, const HttpUrl& url, std::string_view target, std::string_view body = {}, std::string_view authorization = {}) {
     std::string request = std::format("{} {}{} HTTP/1.1\r\nHost: {}\r\nUser-Agent: cppmcache\r\nAccept: */*\r\n", method, url.prefix, target, url.authority());
+    if (!authorization.empty()) {
+        request += std::format("Authorization: {}\r\n", authorization);
+    }
     if (method == "PUT") {
         request += std::format("Content-Type: application/octet-stream\r\nContent-Length: {}\r\n", body.size());
     }

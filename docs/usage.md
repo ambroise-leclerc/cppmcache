@@ -54,7 +54,9 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   platform, build cppmcache inside your build with CPM, as below. The Linux binaries link the C++
   runtime statically and the C library dynamically, since the remote cache resolves host names;
   the few functions of a newer glibc that the static C++ runtime asks for are supplied by the binary
-  itself (`CPPMCACHE_GLIBC_COMPAT`, `src/GlibcCompat.cpp`).
+  itself (`CPPMCACHE_GLIBC_COMPAT`, `src/GlibcCompat.cpp`). The Linux and macOS binaries carry
+  OpenSSL, linked statically, and find the system's roots wherever the distribution keeps them
+  (`SSL_CERT_FILE` overrides it); the Windows binary uses Schannel and the Windows certificate store.
 - Each release carries a `SHA256SUMS` file, which the action checks, and a build provenance
   attestation: `gh attestation verify <archive> --repo ambroise-leclerc/cppmcache`.
 - That file comes from the same release as the archive, so it detects a corrupted download but not
@@ -133,10 +135,39 @@ export CPPMCACHE_REMOTE=http://localhost:8080
 - A result missing locally is fetched from the server, checked against its digest, and kept in the
   local cache. A new result is published after it has been stored locally, unless the cache is
   read-only.
-- The server never fails a build. If it cannot be reached, cppmcache counts a remote error, leaves
-  it alone for the rest of that compilation, and carries on with the local cache.
-- **There is no TLS and no authentication.** Only `http://` URLs are accepted: use it on a network
-  you trust, or through a tunnel.
+- The server never fails a build. If it cannot be reached, or refuses the credentials, cppmcache
+  counts a remote error, leaves it alone for the rest of that compilation, and carries on with the
+  local cache.
+
+### TLS and credentials
+
+An `https://` URL makes every connection TLS 1.3, and the server is authenticated with the Web PKI:
+its certificate must chain to a trusted root and name the host of the URL, and be within its dates.
+The roots are the system's, or only those of `CPPMCACHE_REMOTE_CA_CERT`, a PEM file, for a server
+whose certificate comes from a private authority. There is no option to skip the verification.
+
+```sh
+export CPPMCACHE_REMOTE=https://cache.example.com
+export CPPMCACHE_REMOTE_TOKEN_FILE=/run/secrets/cache-token   # or CPPMCACHE_REMOTE_TOKEN=...
+```
+
+| Variable                          | Sent as                                                    |
+|-----------------------------------|------------------------------------------------------------|
+| `CPPMCACHE_REMOTE_TOKEN`          | `Authorization: Bearer <token>`                            |
+| `CPPMCACHE_REMOTE_USER` and `CPPMCACHE_REMOTE_PASSWORD` | `Authorization: Basic …` (RFC 7617), as bazel-remote's `--htpasswd_file` expects |
+
+- Each secret can be given in a file instead, named by the same variable followed by `_FILE`
+  (`CPPMCACHE_REMOTE_TOKEN_FILE`, `CPPMCACHE_REMOTE_PASSWORD_FILE`); a trailing line break is
+  ignored. A token and a user are exclusive.
+- Credentials in the URL (`https://user:password@host`) are refused, and no message, log line or
+  statistic repeats a URL as it was given, a token or a password.
+- Credentials are sent over `http://` too, in clear text: keep that to a network you trust.
+- In GitHub Actions, pass a secret through the environment of the build step:
+  `env: CPPMCACHE_REMOTE_TOKEN: ${{ secrets.CACHE_TOKEN }}`.
+
+The TLS of a build depends on its platform: Schannel on Windows (Windows 10 has no TLS 1.3 client:
+Windows 11 or Windows Server 2022 is needed), OpenSSL 3 elsewhere. The released binaries carry
+what they need; see [Building it](#building-it) for a build of your own.
 
 ## Importing it with CPM
 
@@ -495,6 +526,10 @@ cmake --install build --prefix ~/.local
 `-DCPPMCACHE_BUILD_TESTS=OFF` leaves the test suite, and its SpecLab download, out of the build.
 `-DCPPMCACHE_REMOTE=OFF` leaves out the remote cache client and the download of
 [stdnet](https://github.com/ambroise-leclerc/stdnet), the networking library it is built on.
+`CPPMCACHE_TLS` chooses the TLS of `https://` URLs: `AUTO` (the default) takes Schannel on Windows
+and OpenSSL 3 elsewhere when CMake finds it (`OPENSSL_ROOT_DIR` points it to one, and
+`OPENSSL_USE_STATIC_LIBS=ON` links it statically); without OpenSSL the client accepts `http://`
+only, and the configure step says so. `openssl` or `schannel` require one, and `OFF` leaves TLS out.
 
 ## Known limitations
 
@@ -540,6 +575,8 @@ cmake --install build --prefix ~/.local
   prints for `--version`, which is part of the key. A program of that name that only wraps a
   compiler and adds options of its own, chosen by its environment, would not be seen: the key
   would not follow those options. A script is always passed through.
-- The remote cache has no TLS, no authentication and no compression, and it speaks HTTP, not the
-  gRPC interface of the Remote Execution API. Uploads are synchronous: a miss waits for them.
+- The remote cache has no compression, and it speaks HTTP, not the gRPC interface of the Remote
+  Execution API. Uploads are synchronous: a miss waits for them. Each compilation opens its own
+  connection, so over `https://` each one also makes a TLS handshake; revocation of the server's
+  certificate is not checked.
 - A restored dependency file is rewritten, not copied: the same dependencies, laid out differently.

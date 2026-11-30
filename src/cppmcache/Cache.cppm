@@ -1992,14 +1992,27 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // compilation: the local cache alone is used.
     std::optional<RemoteCache> remote;
     if (!config.remoteUrl.empty()) {
-        if (const auto url = parseHttpUrl(config.remoteUrl); url && RemoteCache::available()) {
-            remote.emplace(*url, config.remoteTimeoutMillis);
+        // No message repeats the URL as it was given, nor a credential.
+        const auto  url           = parseHttpUrl(config.remoteUrl);
+        const auto  authorization = remoteAuthorization([](const char* name) {
+            return environment(name);
+        });
+        std::string problem;
+        if (!url) {
+            problem = describeRejectedUrl(config.remoteUrl);
+        } else if (!RemoteCache::available()) {
+            problem = "this cppmcache was built without remote cache support";
+        } else if (url->secure && !RemoteCache::secureAvailable()) {
+            problem = std::format("this cppmcache was built without TLS and cannot reach {}", url->text());
+        } else if (!authorization) {
+            problem = authorization.error();
+        }
+        if (problem.empty()) {
+            remote.emplace(*url, config.remoteTimeoutMillis, *authorization, config.remoteAuthorities);
             context.remote = &*remote;
         } else {
             store.count("remote_error");
-            context.log("remote error",
-                        url ? "this cppmcache was built without remote cache support"
-                            : std::format("CPPMCACHE_REMOTE is not an http:// URL: {}", config.remoteUrl));
+            context.log("remote error", problem);
         }
     }
     // Every failed request is counted and logged, not only the last one.

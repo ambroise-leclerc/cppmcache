@@ -9,9 +9,14 @@ Like bazel-remote, it refuses a CAS blob whose content does not match its name.
     CacheServer.py -- <command> [arguments...]
 
 starts the server on a free local port, runs the command with CPPMCACHE_TEST_REMOTE set to the
-server's URL, and exits with the command's status. If CPPMCACHE_TEST_REMOTE is already set, no
-server is started and the command talks to that one instead: this is how CI runs the same test
-against a real bazel-remote.
+server's URL, and exits with the command's status. With --tls the server speaks HTTPS with the
+certificate of tests/integration/tls and CPPMCACHE_TEST_CA names its root; with --token or --basic
+it refuses requests without those credentials (401), which it passes to the command in
+CPPMCACHE_TEST_TOKEN, or CPPMCACHE_TEST_USER and CPPMCACHE_TEST_PASSWORD.
+
+If CPPMCACHE_TEST_REMOTE is already set, no server is started and the command talks to that one
+instead, with the CPPMCACHE_TEST_ variables already set: this is how CI runs the same test against
+a real bazel-remote.
 
     CacheServer.py --serve [--port N]
 
@@ -21,9 +26,11 @@ only serves, until interrupted.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import os
 import re
+import ssl
 import subprocess
 import sys
 import threading
@@ -37,6 +44,7 @@ class CacheHandler(BaseHTTPRequestHandler):
     blobs: dict[str, bytes] = {}
     lock = threading.Lock()
     chunked = False
+    authorization: str | None = None  # the Authorization header every request must carry
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - name imposed by the base class
         if os.environ.get("CPPMCACHE_TEST_SERVER_VERBOSE"):
@@ -59,7 +67,18 @@ class CacheHandler(BaseHTTPRequestHandler):
         if not head:
             self.wfile.write(body)
 
+    def authorised(self) -> bool:
+        if self.authorization is None or self.headers.get("Authorization") == self.authorization:
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="cppmcache test"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
     def lookup(self, *, head: bool) -> None:
+        if not self.authorised():
+            return
         if not KEY.match(self.path):
             self.reply(400, head=head)
             return
@@ -78,6 +97,8 @@ class CacheHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:  # noqa: N802
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if not self.authorised():
+            return
         match = KEY.match(self.path)
         if not match:
             self.reply(400)
@@ -95,6 +116,10 @@ def main() -> int:
     parser.add_argument("--serve", action="store_true", help="only serve, until interrupted")
     parser.add_argument("--port", type=int, default=0, help="port to listen on (default: a free one)")
     parser.add_argument("--chunked", action="store_true", help="answer GET requests with chunked bodies")
+    parser.add_argument("--tls", action="store_true", help="speak HTTPS with the certificate of tests/integration/tls")
+    credentials = parser.add_mutually_exclusive_group()
+    credentials.add_argument("--token", help="require this bearer token")
+    credentials.add_argument("--basic", metavar="USER:PASSWORD", help="require Basic authentication with these credentials")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="command to run, after --")
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -103,8 +128,24 @@ def main() -> int:
         return subprocess.run(command, check=False).returncode
 
     CacheHandler.chunked = args.chunked
+    passed: dict[str, str] = {}
+    if args.token:
+        CacheHandler.authorization = f"Bearer {args.token}"
+        passed["CPPMCACHE_TEST_TOKEN"] = args.token
+    elif args.basic:
+        user, _, password = args.basic.partition(":")
+        CacheHandler.authorization = "Basic " + base64.b64encode(args.basic.encode()).decode()
+        passed.update(CPPMCACHE_TEST_USER=user, CPPMCACHE_TEST_PASSWORD=password)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), CacheHandler)
-    url = f"http://127.0.0.1:{server.server_address[1]}"
+    scheme = "http"
+    if args.tls:
+        certificates = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tls")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(os.path.join(certificates, "server.pem"), os.path.join(certificates, "server.key"))
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        passed["CPPMCACHE_TEST_CA"] = os.path.join(certificates, "ca.pem")
+        scheme = "https"
+    url = f"{scheme}://127.0.0.1:{server.server_address[1]}"
     if args.serve:
         print(url, flush=True)
         try:
@@ -117,7 +158,7 @@ def main() -> int:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        environment = dict(os.environ, CPPMCACHE_TEST_REMOTE=url)
+        environment = dict(os.environ, CPPMCACHE_TEST_REMOTE=url, **passed)
         return subprocess.run(command, env=environment, check=False).returncode
     finally:
         server.shutdown()
