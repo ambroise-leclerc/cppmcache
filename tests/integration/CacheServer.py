@@ -150,6 +150,9 @@ def main() -> int:
         user, _, password = args.basic.partition(":")
         CacheHandler.authorization = "Basic " + base64.b64encode(args.basic.encode()).decode()
         passed.update(CPPMCACHE_TEST_USER=user, CPPMCACHE_TEST_PASSWORD=password)
+    # A parallel build opens dozens of connections at once: socketserver's backlog of 5 makes
+    # Windows refuse the others and retry them hundreds of milliseconds later.
+    ThreadingHTTPServer.request_queue_size = 128
     server = ThreadingHTTPServer(("127.0.0.1", args.port), CacheHandler)
     scheme = "http"
     if args.tls:
