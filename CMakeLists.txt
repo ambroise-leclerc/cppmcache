@@ -138,24 +138,27 @@ if(CPPMCACHE_REMOTE)
         endif()
         set(cppmcache_tls_engine ${cppmcache_existing_engine})
     endif()
-    # zstd compresses the blobs exchanged with the remote cache. A C library, confined like stdnet
-    # to a classic translation unit, linked statically.
+    # zstd compresses the blobs exchanged with the remote cache. Only its sources are fetched: they
+    # are compiled here into a static library of cppmcache's own, so that zstd's install rules and
+    # package files never reach the tree, or the installation, of a project that imports cppmcache.
+    # Confined like stdnet to a classic translation unit (Compression.cpp).
     CPMAddPackage(
         NAME zstd
         GITHUB_REPOSITORY facebook/zstd
         # v1.5.7
         GIT_TAG f8745da6ff1ad1e7bab384bd1f9d742439278e99
-        SOURCE_SUBDIR build/cmake
-        SYSTEM YES
-        OPTIONS
-            "ZSTD_BUILD_PROGRAMS OFF"
-            "ZSTD_BUILD_SHARED OFF"
-            "ZSTD_BUILD_STATIC ON"
-            "ZSTD_BUILD_TESTS OFF"
-            "ZSTD_BUILD_CONTRIB OFF"
-            "ZSTD_LEGACY_SUPPORT OFF"
-            "ZSTD_MULTITHREAD_SUPPORT OFF"
+        DOWNLOAD_ONLY YES
     )
+    enable_language(C)
+    file(GLOB cppmcache_zstd_sources CONFIGURE_DEPENDS
+        "${zstd_SOURCE_DIR}/lib/common/*.c"
+        "${zstd_SOURCE_DIR}/lib/compress/*.c"
+        "${zstd_SOURCE_DIR}/lib/decompress/*.c")
+    add_library(cppmcache_zstd STATIC ${cppmcache_zstd_sources})
+    # The decoder's assembly needs no assembler set up when it is left out; one thread is enough.
+    target_compile_definitions(cppmcache_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_MULTITHREAD=0)
+    target_include_directories(cppmcache_zstd SYSTEM PUBLIC "${zstd_SOURCE_DIR}/lib")
+    set_target_properties(cppmcache_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
     set(cppmcache_transport src/cppmcache/RemoteTransport.cpp src/cppmcache/Compression.cpp)
 else()
     set(cppmcache_transport src/cppmcache/RemoteTransportDisabled.cpp)
@@ -167,8 +170,7 @@ set_source_files_properties(${cppmcache_transport} src/cppmcache/Sha256Blocks.cp
 if(CPPMCACHE_REMOTE)
     # zstd first: a static OpenSSL brings `-lzstd` among its own dependencies, which would otherwise
     # resolve cppmcache's zstd calls to the system's shared library.
-    target_link_libraries(cppmcache_core PRIVATE libzstd_static stdnet::stdnet)
-    target_include_directories(cppmcache_core SYSTEM PRIVATE "${zstd_SOURCE_DIR}/lib")
+    target_link_libraries(cppmcache_core PRIVATE cppmcache_zstd stdnet::stdnet)
     if(NOT cppmcache_tls_engine STREQUAL "OFF")
         set_property(SOURCE ${cppmcache_transport} APPEND PROPERTY COMPILE_DEFINITIONS CPPMCACHE_TLS=1)
     endif()
