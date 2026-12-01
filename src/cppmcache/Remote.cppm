@@ -471,8 +471,10 @@ private:
         return 0;
     }
 
-    // One call. Nothing if it failed, the failure recorded; NOT_FOUND is an answer.
-    std::optional<GrpcReply> invoke(std::string_view method, std::span<const std::string> requests) {
+    // One call. Nothing if it failed, the failure recorded; NOT_FOUND is an answer. For a batch,
+    // INVALID_ARGUMENT and RESOURCE_EXHAUSTED are answers too: the server's limit on the size of a
+    // batch may be below the client's, and the caller then moves the blobs to ByteStream.
+    std::optional<GrpcReply> invoke(std::string_view method, std::span<const std::string> requests, bool batch = false) {
         if (unreachable_) {
             return std::nullopt;
         }
@@ -488,6 +490,9 @@ private:
             unreachable_ = true;
             return std::nullopt;
         }
+        if (batch && refusedBatch(reply)) {
+            return reply;
+        }
         if (reply.status != GrpcStatus::ok && reply.status != GrpcStatus::notFound) {
             fail(std::format("{}: gRPC status {} {}", method, reply.status, reply.message));
             return std::nullopt;
@@ -495,9 +500,13 @@ private:
         return reply;
     }
 
-    std::optional<GrpcReply> invoke(std::string_view method, std::string request) {
+    std::optional<GrpcReply> invoke(std::string_view method, std::string request, bool batch = false) {
         const std::array requests{std::move(request)};
-        return invoke(method, requests);
+        return invoke(method, requests, batch);
+    }
+
+    static bool refusedBatch(const GrpcReply& reply) {
+        return reply.status == 3 || reply.status == 8;
     }
 
     void runGrpc(std::span<Operation> operations) {
@@ -578,8 +587,12 @@ private:
             for (const auto* operation : batch) {
                 request.message(2, digestMessage(*operation));
             }
-            const auto reply = invoke("/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchReadBlobs", request.take());
-            if (reply && reply->status == GrpcStatus::ok && reply->responses.size() == 1) {
+            const auto reply = invoke("/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchReadBlobs", request.take(), true);
+            if (reply && refusedBatch(*reply)) {
+                for (auto* operation : batch) {
+                    readStream(*operation);
+                }
+            } else if (reply && reply->status == GrpcStatus::ok && reply->responses.size() == 1) {
                 for (const auto response : fields(reply->responses.front(), 1)) {
                     std::string hash;
                     std::string data;
@@ -607,17 +620,7 @@ private:
         };
         for (auto& operation : group) {
             if (operation.size > grpcBatchLimit) {
-                ProtoWriter request;
-                request.bytes(1, resource(operation));
-                const auto reply = invoke("/google.bytestream.ByteStream/Read", request.take());
-                if (reply && reply->status == GrpcStatus::ok) {
-                    operation.found = true;
-                    for (const auto& response : reply->responses) {
-                        for (const auto data : fields(response, 10)) {
-                            operation.content += data;
-                        }
-                    }
-                }
+                readStream(operation);
                 continue;
             }
             if (batchSize + operation.size > grpcBatchLimit) {
@@ -644,8 +647,12 @@ private:
                 blob.bytes(2, operation->body);
                 request.message(2, blob.take());
             }
-            const auto reply = invoke("/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs", request.take());
-            if (reply && reply->status == GrpcStatus::ok && reply->responses.size() == 1) {
+            const auto reply = invoke("/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs", request.take(), true);
+            if (reply && refusedBatch(*reply)) {
+                for (auto* operation : batch) {
+                    writeStream(*operation);
+                }
+            } else if (reply && reply->status == GrpcStatus::ok && reply->responses.size() == 1) {
                 for (const auto response : fields(reply->responses.front(), 1)) {
                     std::string hash;
                     bool        ok = true;
@@ -679,6 +686,21 @@ private:
             batchSize += operation.size;
         }
         flush();
+    }
+
+    // ByteStream.Read of one blob.
+    void readStream(Operation& operation) {
+        ProtoWriter request;
+        request.bytes(1, resource(operation));
+        const auto reply = invoke("/google.bytestream.ByteStream/Read", request.take());
+        if (reply && reply->status == GrpcStatus::ok) {
+            operation.found = true;
+            for (const auto& response : reply->responses) {
+                for (const auto data : fields(response, 10)) {
+                    operation.content += data;
+                }
+            }
+        }
     }
 
     // ByteStream.Write of one blob, in chunks of 1 MiB.
