@@ -17,8 +17,13 @@ of the machine falls on all of them rather than on one:
 
 The checkouts are <work>/trees/a and <work>/trees/b. CCACHE_BASEDIR and CPPMCACHE_BASEDIR are
 set to <work>/trees, so that the two checkouts can share entries; the dependencies fetched by CPM
-are kept outside it, in <work>/cpm, as they would be in a user's home directory. The remote scenarios use the test server of Bazel's HTTP caching protocol in
-tests/integration/CacheServer.py.
+are kept outside it, in <work>/cpm, as they would be in a user's home directory.
+
+The remote scenarios use the test server of Bazel's HTTP caching protocol in
+tests/integration/CacheServer.py, or a bazel-remote started with Docker (--remote-server), fresh
+in every round so that remote-cold starts empty. --remote-tls makes the server speak https with
+the test certificate of tests/integration/tls. --remote-delay-ms and --remote-bandwidth-mbit put
+tools/latency_proxy.py between cppmcache and the server, to model a distant one.
 
 Each cell of the report is the median of the rounds, with the lowest and highest times. The
 report is written in English, because it is published in the CI job summary.
@@ -34,10 +39,13 @@ import argparse
 import json
 import os
 import shutil
+import ssl
 import statistics
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 # ccache counters that denote a compilation passed to the compiler without going through the cache.
@@ -73,7 +81,12 @@ APPLIES = {
 # Extensions of the binary module interfaces written by GCC, Clang and MSVC.
 BMI_EXTENSIONS = (".gcm", ".pcm", ".ifc")
 
-CACHE_SERVER = Path(__file__).resolve().parent.parent / "tests" / "integration" / "CacheServer.py"
+ROOT = Path(__file__).resolve().parent.parent
+CACHE_SERVER = ROOT / "tests" / "integration" / "CacheServer.py"
+LATENCY_PROXY = ROOT / "tools" / "latency_proxy.py"
+TEST_CERTIFICATES = ROOT / "tests" / "integration" / "tls"
+# The image CI tests against, pinned by digest.
+BAZEL_REMOTE_IMAGE = "buchgr/bazel-remote-cache@sha256:c6e9c3ef67c20bfa558559f314cf4213ec8f890488e5722d42ee26cc743f576f"
 
 
 class BuildFailed(Exception):
@@ -124,6 +137,9 @@ def read_profile(log: Path) -> dict | None:
     calls = 0
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         fields = line.split("\t")
+        # Since 0.4 a line starts with the time of the call, in UTC: "2026-11-30T23:10:35.827Z".
+        if fields and fields[0].endswith("Z") and "T" in fields[0]:
+            fields = fields[1:]
         # "error" and "remote error" lines are diagnostics written before the outcome of the same
         # call, whose line carries the times of the whole call.
         if len(fields) < 4 or not fields[3].startswith("total=") or fields[0] in ("error", "remote error"):
@@ -148,22 +164,73 @@ def count_bmis(build: Path) -> int:
 
 
 class CacheServer:
-    """The test server of Bazel's HTTP caching protocol, started for the remote scenarios."""
+    """The server of the remote scenarios, and the proxy in front of it when one is asked for."""
 
-    def __init__(self) -> None:
-        self.process = subprocess.Popen([sys.executable, str(CACHE_SERVER), "--serve"], stdout=subprocess.PIPE, text=True)
-        assert self.process.stdout is not None
-        self.url = self.process.stdout.readline().strip()
-        if not self.url.startswith("http://"):
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.processes: list[subprocess.Popen] = []
+        self.container: str | None = None
+        self.env: dict[str, str] = {}
+        scheme = "https" if args.remote_tls else "http"
+        try:
+            if args.remote_server == "bazel-remote":
+                address = self.start_bazel_remote(args.remote_tls)
+            else:
+                command = [sys.executable, str(CACHE_SERVER), "--serve"] + (["--tls"] if args.remote_tls else [])
+                url = self.start(command)
+                if not url.startswith(f"{scheme}://"):
+                    raise RuntimeError("the test cache server did not start")
+                address = url.split("://", 1)[1]
+            if args.remote_delay_ms or args.remote_bandwidth_mbit:
+                address = self.start([sys.executable, str(LATENCY_PROXY), "--target", address,
+                                      "--delay-ms", str(args.remote_delay_ms), "--bandwidth-mbit", str(args.remote_bandwidth_mbit)])
+            if args.remote_tls:
+                self.env["CPPMCACHE_REMOTE_CA_CERT"] = str(TEST_CERTIFICATES / "ca.pem")
+            if args.remote_compression:
+                self.env["CPPMCACHE_REMOTE_COMPRESSION"] = "zstd"
+            self.env["CPPMCACHE_REMOTE"] = f"{scheme}://{address}"
+            self.wait_ready(self.env["CPPMCACHE_REMOTE"])
+        except BaseException:
             self.stop()
-            raise RuntimeError("the test cache server did not start")
+            raise
+
+    def start(self, command: list[str]) -> str:
+        """Starts a process that prints its address first, and returns that line."""
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        self.processes.append(process)
+        assert process.stdout is not None
+        return process.stdout.readline().strip()
+
+    def start_bazel_remote(self, tls: bool) -> str:
+        command = ["docker", "run", "-d", "--rm", "-p", "127.0.0.1::8080"]
+        options = ["--max_size=20", "--dir=/data"]
+        if tls:
+            command += ["-v", f"{TEST_CERTIFICATES}:/tls:ro"]
+            options += ["--tls_cert_file=/tls/server.pem", "--tls_key_file=/tls/server.key"]
+        self.container = subprocess.run(command + [BAZEL_REMOTE_IMAGE] + options, capture_output=True, text=True, check=True).stdout.strip()
+        port = subprocess.run(["docker", "port", self.container, "8080/tcp"], capture_output=True, text=True, check=True).stdout
+        return "127.0.0.1:" + port.split()[0].rpartition(":")[2]
+
+    def wait_ready(self, url: str) -> None:
+        context = ssl.create_default_context(cafile=str(TEST_CERTIFICATES / "ca.pem")) if url.startswith("https") else None
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(f"{url}/ac/{'0' * 64}", timeout=2, context=context)
+                return
+            except urllib.error.HTTPError:
+                return  # 404: the server answers
+            except OSError:
+                time.sleep(0.5)
+        raise RuntimeError(f"the cache server at {url} did not answer")
 
     def stop(self) -> None:
-        self.process.terminate()
-        try:
-            self.process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
+        for process in reversed(self.processes):
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if self.container:
+            subprocess.run(["docker", "rm", "-f", self.container], capture_output=True, check=False)
 
 
 class Launcher:
@@ -297,8 +364,8 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         record("relocated", timed_build(configure(checkouts[1])))
 
     def remote(record) -> None:
-        server = CacheServer()
-        launcher.env["CPPMCACHE_REMOTE"] = server.url
+        server = CacheServer(args)
+        launcher.env.update(server.env)
         try:
             # The first build populates the remote cache, whether or not it is reported.
             launcher.reset_cache()
@@ -306,7 +373,8 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
         finally:
-            del launcher.env["CPPMCACHE_REMOTE"]
+            for variable in server.env:
+                del launcher.env[variable]
             server.stop()
 
     launcher.reset_cache()
@@ -427,6 +495,14 @@ def markdown(report: dict) -> str:
         "“–” that the scenario does not apply.",
         "",
     ]
+    remote = report.get("remote")
+    if remote and any(report["results"].get("cppmcache", {}).get(key) for key in ("remote-cold", "remote-warm")):
+        link = ("no proxy" if not (remote["delay_ms"] or remote["bandwidth_mbit"])
+                else f"through tools/latency_proxy.py, {remote['delay_ms']:g} ms each way"
+                + (f", {remote['bandwidth_mbit']:g} Mbit/s each way" if remote["bandwidth_mbit"] else ", unlimited bandwidth"))
+        server = "bazel-remote" if remote["server"] == "bazel-remote" else "the test server"
+        uploads = "compressed uploads" if remote.get("compression") else "uncompressed uploads"
+        lines += [f"Remote scenarios: {server} on this machine over {'https' if remote['tls'] else 'http'}, {link}, {uploads}.", ""]
     for note in bmi_notes(report):
         lines += [note, ""]
     lines += profile_lines(report)
@@ -479,6 +555,15 @@ def main() -> int:
                         help="run cppmcache with CPPMCACHE_LOG and report where its own time went")
     parser.add_argument("--check-cold", action="store_true",
                         help="fail if cppmcache's clean build with an empty cache is slower than ccache's beyond the spread")
+    parser.add_argument("--remote-server", choices=["test", "bazel-remote"], default="test",
+                        help="server of the remote scenarios: the test server, or a bazel-remote started with Docker")
+    parser.add_argument("--remote-tls", action="store_true", help="the remote scenarios over https, with the test certificate")
+    parser.add_argument("--remote-compression", action="store_true",
+                        help="upload zstd-compressed blobs in the remote scenarios (CPPMCACHE_REMOTE_COMPRESSION=zstd)")
+    parser.add_argument("--remote-delay-ms", type=float, default=0.0,
+                        help="one-way delay between cppmcache and the server, through tools/latency_proxy.py")
+    parser.add_argument("--remote-bandwidth-mbit", type=float, default=0.0,
+                        help="bandwidth of each direction between cppmcache and the server, in Mbit/s (0: unlimited)")
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--output-markdown", type=Path)
     args = parser.parse_args()
@@ -526,6 +611,13 @@ def main() -> int:
         "cppmcache_version": tool_version(cppmcache),
         "edit": args.edit,
         "rounds": args.runs,
+        "remote": {
+            "server": args.remote_server,
+            "tls": args.remote_tls,
+            "compression": args.remote_compression,
+            "delay_ms": args.remote_delay_ms,
+            "bandwidth_mbit": args.remote_bandwidth_mbit,
+        },
         "results": {name: {key: summarise(runs) for key, runs in cells.items()} for name, cells in rounds.items()},
     }
     text = markdown(report)
