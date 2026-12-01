@@ -127,13 +127,18 @@ std::string base64(std::string_view bytes) {
 
 // Formats a request. `target` is appended to the URL's prefix and starts with a slash. A body is
 // sent with PUT only, with its exact length. `authorization`, when not empty, is the value of the
-// Authorization header.
-std::string
-formatHttpRequest(std::string_view method, const HttpUrl& url, std::string_view target, std::string_view body = {}, std::string_view authorization = {}) {
+// Authorization header; `headers` are more header lines, each ended by CRLF.
+std::string formatHttpRequest(std::string_view method,
+                              const HttpUrl&   url,
+                              std::string_view target,
+                              std::string_view body          = {},
+                              std::string_view authorization = {},
+                              std::string_view headers       = {}) {
     std::string request = std::format("{} {}{} HTTP/1.1\r\nHost: {}\r\nUser-Agent: cppmcache\r\nAccept: */*\r\n", method, url.prefix, target, url.authority());
     if (!authorization.empty()) {
         request += std::format("Authorization: {}\r\n", authorization);
     }
+    request += headers;
     if (method == "PUT") {
         request += std::format("Content-Type: application/octet-stream\r\nContent-Length: {}\r\n", body.size());
     }
@@ -148,6 +153,7 @@ struct HttpResponse {
     int         status = 0;
     std::string body;
     bool        keepAlive = true;  // the connection can carry another request
+    std::string contentEncoding;   // as the server wrote it, lowercase; empty for none
 };
 
 // Incremental parser of one response. Bytes are fed as they arrive; `endOfStream()` tells it the
@@ -182,6 +188,12 @@ public:
     }
     const HttpResponse& response() const {
         return response_;
+    }
+
+    // Bytes received after the end of a complete response: the start of the next one, when
+    // requests were pipelined.
+    std::string_view remainder() const {
+        return complete() ? std::string_view{raw_}.substr(cursor_) : std::string_view{};
     }
 
 private:
@@ -255,6 +267,11 @@ private:
                 length = parsed;
             } else if (equalsIgnoreCase(name, "transfer-encoding")) {
                 chunked = value.size() >= 7 && equalsIgnoreCase(value.substr(value.size() - 7), "chunked");
+            } else if (equalsIgnoreCase(name, "content-encoding")) {
+                response_.contentEncoding = value;
+                for (char& c : response_.contentEncoding) {
+                    c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+                }
             } else if (equalsIgnoreCase(name, "connection")) {
                 response_.keepAlive = !equalsIgnoreCase(value, "close");
             }

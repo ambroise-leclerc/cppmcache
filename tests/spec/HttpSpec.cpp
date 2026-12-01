@@ -334,4 +334,33 @@ const speclab::Register connectionEnd{"HTTP: connection handling and malformed r
                                               .Execute();
                                       }};
 
+const speclab::Register pipelined{
+    "HTTP: pipelined responses",
+    "unit,http",
+    [] {
+        return speclab::Test("HTTP-011")
+            .Then("a reader stops at the end of its response and hands over the bytes of the next ones",
+                  [] {
+                      const std::string_view stream = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nab"
+                                                      "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n"
+                                                      "HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nxyz\r\n0\r\n\r\n";
+                      HttpResponseReader     first;
+                      first.feed(stream);
+                      HttpResponseReader head{true};
+                      head.feed(first.remainder());
+                      HttpResponseReader last;
+                      last.feed(head.remainder());
+                      Checks checks;
+                      checks.expect(first.complete() && first.response().body == "ab", "the first body ends at its length");
+                      checks.expect(head.complete() && head.response().body.empty(), "the answer to a HEAD has no body, whatever its length says");
+                      checks.expect(last.complete() && last.response().status == 404 && last.response().body == "xyz", "a chunked response follows");
+                      checks.expect(last.remainder().empty(), "nothing is left");
+                      HttpResponseReader partial;
+                      partial.feed(stream.substr(0, 20));
+                      checks.expect(!partial.complete() && partial.remainder().empty(), "an incomplete response hands over nothing");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace
