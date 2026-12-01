@@ -210,8 +210,9 @@ public:
         return operation[0].found ? std::optional{std::move(operation[0].content)} : std::nullopt;
     }
 
-    bool has(std::string_view kind, std::string_view hash) {
-        std::array operation{checking(kind, hash)};
+    // `size`: that of the content blob, which the gRPC interface needs.
+    bool has(std::string_view kind, std::string_view hash, std::int64_t size = -1) {
+        std::array operation{checking(kind, hash, size)};
         run(operation);
         return operation[0].found;
     }

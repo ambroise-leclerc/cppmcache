@@ -325,15 +325,14 @@ private:
 
     bool readFrame(Frame& result, std::string& error) {
         std::array<char, 256> detail{};
-        std::vector<char>     buffer(std::size_t{64} * 1024);
         const auto            need = [&](std::size_t size) {
             while (inbox_.size() < size) {
-                const long long received = transport::receiveSome(connection_, buffer.data(), buffer.size(), timeout_, detail.data(), detail.size());
+                const long long received = transport::receiveSome(connection_, buffer_.data(), buffer_.size(), timeout_, detail.data(), detail.size());
                 if (received <= 0) {
                     error = received < 0 ? std::format("receive: {}", detail.data()) : "the server closed the connection";
                     return false;
                 }
-                inbox_.append(buffer.data(), static_cast<std::size_t>(received));
+                inbox_.append(buffer_.data(), static_cast<std::size_t>(received));
             }
             return true;
         };
@@ -398,10 +397,14 @@ private:
                     return false;
                 }
                 const auto increment = bigEndian32(incoming.payload) & 0x7FFF'FFFF;
-                if (incoming.stream == 0) {
-                    sendWindow_ += increment;
-                } else if (incoming.stream == stream.id) {
-                    stream.window += increment;
+                // An increment of zero, or a window beyond 2^31 - 1, is a protocol error (RFC 9113 §6.9).
+                std::int64_t* window = incoming.stream == 0 ? &sendWindow_ : incoming.stream == stream.id ? &stream.window : nullptr;
+                if (increment == 0 || (window != nullptr && *window + increment > largestWindow)) {
+                    error = "invalid WINDOW_UPDATE";
+                    return false;
+                }
+                if (window != nullptr) {
+                    *window += increment;
                 }
                 return true;
             }
@@ -547,6 +550,7 @@ private:
     std::string            authorities_;
     transport::Connection* connection_ = nullptr;
     std::string            inbox_;
+    std::vector<char>      buffer_ = std::vector<char>(std::size_t{64} * 1024);  // reused by every read
     HpackDecoder           decoder_;
     std::int64_t           sendWindow_        = defaultWindow;
     std::int64_t           peerInitialWindow_ = defaultWindow;
