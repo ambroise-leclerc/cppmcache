@@ -30,6 +30,7 @@ import base64
 import hashlib
 import os
 import re
+import socket
 import ssl
 import subprocess
 import sys
@@ -71,6 +72,12 @@ class CacheHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if not head:
             self.wfile.write(body)
+
+    def setup(self) -> None:
+        super().setup()
+        # Responses to pipelined requests are small writes in a row: without this, Nagle's algorithm
+        # holds each one until the client acknowledges the previous one, 40 ms later.
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
     def authorised(self) -> bool:
         if self.authorization is None or self.headers.get("Authorization") == self.authorization:

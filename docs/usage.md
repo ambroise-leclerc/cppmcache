@@ -140,7 +140,11 @@ export CPPMCACHE_REMOTE=http://localhost:8080
   local cache.
 - Requests are pipelined: a compilation sends its requests in a few batches without waiting for
   each answer, and a miss publishes its result in four round trips. A server, or a proxy in front
-  of it, must therefore accept pipelined HTTP/1.1 requests, as bazel-remote and nginx do.
+  of it, must therefore accept pipelined HTTP/1.1 requests, as bazel-remote and nginx do. It
+  should also disable Nagle's algorithm on its connections (`TCP_NODELAY`, the default of both):
+  otherwise each answer of a batch after the first waits for the client's delayed acknowledgement,
+  40 ms. A server that refuses pipelining altogether is detected, and then sent one request at a
+  time.
 - Content blobs are asked for compressed (`Accept-Encoding: zstd`): bazel-remote stores them
   compressed and sends them so, about five times smaller for object files and BMIs. With
   `CPPMCACHE_REMOTE_COMPRESSION=zstd` they are uploaded compressed too (`Content-Encoding: zstd`
