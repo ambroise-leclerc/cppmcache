@@ -136,18 +136,28 @@ public:
     GrpcReply call(std::string_view path, std::span<const std::string> requests) {
         GrpcReply   reply;
         std::string error;
-        if (connection_ == nullptr && !connect(error)) {
-            reply.message = std::move(error);
-            return reply;
-        }
-        Stream stream;
-        stream.id     = nextStream_;
-        stream.window = peerInitialWindow_;
-        nextStream_  += 2;
-        if (!sendHeaders(stream.id, path, error) || !sendBody(stream, grpcFrame(requests), error) || !receive(stream, error)) {
+        Stream      stream;
+        // A connection kept from an earlier call may have been closed by the server since: the
+        // call is made again once on a fresh one. Every call of the cache client may be repeated.
+        for (int attempt = 0;; ++attempt) {
+            const bool reused = connection_ != nullptr;
+            if (!reused && !connect(error)) {
+                reply.message = std::move(error);
+                return reply;
+            }
+            stream        = {};
+            stream.id     = nextStream_;
+            stream.window = peerInitialWindow_;
+            nextStream_  += 2;
+            if (sendHeaders(stream.id, path, error) && sendBody(stream, grpcFrame(requests), error) && receive(stream, error)) {
+                break;
+            }
             disconnect();
-            reply.message = std::move(error);
-            return reply;
+            if (!reused || attempt > 0) {
+                reply.message = std::move(error);
+                return reply;
+            }
+            error.clear();
         }
         if (stream.httpStatus != 200) {
             reply.message = std::format("HTTP status {}", stream.httpStatus);
@@ -171,6 +181,7 @@ public:
 private:
     struct Stream {
         std::uint32_t      id         = 0;
+        std::uint64_t      received   = 0;  // DATA received since the stream's window was last widened
         std::int64_t       window     = 0;  // what the server still accepts on this stream
         bool               ended      = false;
         int                httpStatus = 0;
@@ -199,6 +210,7 @@ private:
         peerInitialWindow_ = defaultWindow;
         peerFrameSize_     = ourFrameSize;
         nextStream_        = 1;
+        received_          = 0;
         // The preface, our settings (no push, the largest stream window), and the largest
         // connection window.
         std::string opening = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -412,10 +424,13 @@ private:
                         error = "malformed DATA frame";
                         return false;
                     }
-                    stream.body += *payload;
-                    stream.ended = (incoming.flags & endStream) != 0;
+                    stream.body     += *payload;
+                    stream.ended     = (incoming.flags & endStream) != 0;
+                    stream.received += incoming.payload.size();
                 }
-                return true;
+                // The whole frame counts against the windows, padding included.
+                received_ += incoming.payload.size();
+                return replenish(stream, error);
             case FrameType::headers:
             case FrameType::continuation:
                 return headers(incoming, stream, error);
@@ -424,6 +439,25 @@ private:
         }
         // Frames of unknown types are ignored (RFC 9113 §5.5).
         return true;
+    }
+
+    // Widens the receive windows, which start at their largest, once half of either is used: a
+    // long connection, or a large download, would otherwise exhaust them and stall.
+    bool replenish(Stream& stream, std::string& error) {
+        std::string output;
+        if (received_ >= largestWindow / 2) {
+            std::string increment;
+            appendBigEndian(increment, received_, 4);
+            frame(output, FrameType::windowUpdate, 0, 0, increment);
+            received_ = 0;
+        }
+        if (stream.received >= largestWindow / 2 && !stream.ended) {
+            std::string increment;
+            appendBigEndian(increment, stream.received, 4);
+            frame(output, FrameType::windowUpdate, 0, stream.id, increment);
+            stream.received = 0;
+        }
+        return output.empty() || send(output, error);
     }
 
     bool settings(const Frame& incoming, Stream& stream, std::string& error) {
@@ -518,6 +552,7 @@ private:
     std::int64_t           peerInitialWindow_ = defaultWindow;
     std::size_t            peerFrameSize_     = ourFrameSize;
     std::uint32_t          nextStream_        = 1;
+    std::uint64_t          received_          = 0;  // DATA received since the connection's window was last widened
     std::string            pending_;
     std::uint8_t           pendingFlags_  = 0;
     std::uint32_t          pendingStream_ = 0;
