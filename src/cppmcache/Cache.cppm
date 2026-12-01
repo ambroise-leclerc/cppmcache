@@ -1125,6 +1125,10 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
     }
     if (knownDigest && context.store.casHas(*knownDigest)) {
         known = readFile(context.store.casPath(*knownDigest));
+        // A damaged local copy must not replace the server's manifest with what it holds.
+        if (known && digestOf(*known) != *knownDigest) {
+            known.reset();
+        }
     }
 
     // The contents are kept here while the batch refers to them: reserved, so never moved.

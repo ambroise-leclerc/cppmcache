@@ -112,6 +112,8 @@ def main() -> int:
     parser.add_argument("--delay-ms", type=float, default=0.0, help="one-way delay of each direction, in milliseconds")
     parser.add_argument("--bandwidth-mbit", type=float, default=0.0, help="bandwidth of each direction, in Mbit/s (0: unlimited)")
     arguments = parser.parse_args()
+    if arguments.delay_ms < 0 or arguments.bandwidth_mbit < 0:
+        parser.error("--delay-ms and --bandwidth-mbit cannot be negative")
     try:
         asyncio.run(serve(arguments))
     except KeyboardInterrupt:

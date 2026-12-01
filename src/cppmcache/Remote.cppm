@@ -292,12 +292,12 @@ private:
                          std::string&                           error) {
         std::array<char, 256> detail{};
         const std::size_t     last = pipelined_ ? messages.size() : first + 1;
-        std::string           batch;
+        // One message after the other, without waiting for the answers: no copy of the batch.
         for (std::size_t i = first; i < last; ++i) {
-            batch += messages[i];
-        }
-        if (!transport::sendAll(connection_, batch.data(), batch.size(), timeout_, detail.data(), detail.size())) {
-            error = std::format("send: {}", detail.data());
+            if (!transport::sendAll(connection_, messages[i].data(), messages[i].size(), timeout_, detail.data(), detail.size())) {
+                error = std::format("send: {}", detail.data());
+                break;
+            }
         }
         std::string       pending;  // bytes of the next response, received with the previous one
         std::vector<char> buffer(std::size_t{64} * 1024);
