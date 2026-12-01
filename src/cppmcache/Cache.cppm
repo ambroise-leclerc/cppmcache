@@ -1097,10 +1097,10 @@ std::optional<int> lookup(Context& context) {
 }
 
 // Publishes a freshly stored result to the remote cache: the output blobs, the ActionResult, then
-// the manifest, merged with the one the server already holds. The requests go in three batches,
+// the manifest, merged with the one the server already holds. The requests go in four batches,
 // each one round trip: what the server lacks and its manifest; the missing blobs and the content of
-// that manifest; the ActionResult and the merged manifest. A result is never published before its
-// blobs.
+// that manifest; the ActionResult and the merged manifest; the entry that points to that manifest.
+// Nothing is published before what it refers to has been stored.
 void upload(Context& context, const std::vector<ManifestEntry>& localEntries, const Digest& actionDigest, const ActionResult& result) {
     using Operation     = RemoteCache::Operation;
     RemoteCache& remote = *context.remote;
@@ -1186,10 +1186,13 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
     const std::string encodedResult = result.encode();
     const std::string encodedHolder = holder.encode();
     std::array        records{RemoteCache::putting("ac", actionDigest.hash, encodedResult),
-                       RemoteCache::putting("cas", holder.outputFiles.front().digest.hash, manifest),
-                       RemoteCache::putting("ac", context.manifestKey, encodedHolder)};
+                       RemoteCache::putting("cas", holder.outputFiles.front().digest.hash, manifest)};
     remote.run(records);
-    if (std::ranges::all_of(records, &Operation::found)) {
+    if (!std::ranges::all_of(records, &Operation::found)) {
+        return;
+    }
+    // Only now: an entry pointing to a manifest the server lacks would hide the entries it had.
+    if (remote.put("ac", context.manifestKey, encodedHolder)) {
         context.store.count("remote_store");
     }
 }

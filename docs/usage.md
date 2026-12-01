@@ -139,7 +139,7 @@ export CPPMCACHE_REMOTE=http://localhost:8080
   counts a remote error, leaves it alone for the rest of that compilation, and carries on with the
   local cache.
 - Requests are pipelined: a compilation sends its requests in a few batches without waiting for
-  each answer, and a miss publishes its result in three round trips. A server, or a proxy in front
+  each answer, and a miss publishes its result in four round trips. A server, or a proxy in front
   of it, must therefore accept pipelined HTTP/1.1 requests, as bazel-remote and nginx do.
 - Content blobs are asked for compressed (`Accept-Encoding: zstd`): bazel-remote stores them
   compressed and sends them so, about five times smaller for object files and BMIs. With

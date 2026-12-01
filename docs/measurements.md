@@ -227,7 +227,7 @@ For reference, the same build takes 53–54 s with an empty local cache and no r
   blobs are now asked for compressed, which bazel-remote serves from what it stores compressed
   anyway, and can be uploaded compressed.
 - **Round trips.** Before, a miss made nine requests one after the other, a hit five. Requests now
-  go in pipelined batches: a miss publishes in three round trips. The time of cppmcache spent
+  go in pipelined batches: a miss publishes in four round trips. The time of cppmcache spent
   uploading fell by 30 to 40 %, which a parallel build mostly hid already.
 - **TLS cost 40 ms per request.** TLS wrote a request in two records, and Nagle's algorithm held
   the second back until the server's delayed acknowledgement: 53 ms per call on the same machine,
