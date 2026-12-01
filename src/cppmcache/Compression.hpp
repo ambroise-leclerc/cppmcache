@@ -21,8 +21,14 @@ unsigned long long bound(unsigned long long size) noexcept;
 // written, or -1 on failure.
 long long compress(const char* input, unsigned long long size, char* output, unsigned long long capacity, int level) noexcept;
 
-// Decompresses zstd frames into `output`, which holds `capacity` bytes. Returns the size written,
-// or -1 if the input is not valid zstd or does not fit.
-long long decompress(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept;
+// Asks the caller for a buffer of `size` bytes that keeps what the previous one held; null if
+// there is none.
+using Grow = char* (*)(void* owner, unsigned long long size) noexcept;
+
+// Decompresses zstd frames into a buffer that `grow` enlarges as the output grows, never beyond
+// `limit` bytes, so that the memory follows what the input really holds. Returns the size written,
+// or -1 if the input is not valid zstd, decompresses to more than `limit` bytes, or no buffer was
+// given.
+long long decompress(const char* input, unsigned long long size, unsigned long long limit, Grow grow, void* owner) noexcept;
 
 }  // namespace cppmcache::compression

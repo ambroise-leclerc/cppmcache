@@ -70,7 +70,7 @@ long long compress(const char*, unsigned long long, char*, unsigned long long, i
     return -1;
 }
 
-long long decompress(const char*, unsigned long long, char*, unsigned long long) noexcept {
+long long decompress(const char*, unsigned long long, unsigned long long, Grow, void*) noexcept {
     return -1;
 }
 

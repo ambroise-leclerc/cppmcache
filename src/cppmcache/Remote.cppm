@@ -412,10 +412,19 @@ private:
         if (expected < 0) {
             return std::nullopt;
         }
-        std::string content(static_cast<std::size_t>(expected), '\0');
-        // One more byte of room tells a blob larger than announced from one of the right size.
-        content.push_back('\0');
-        const auto size = compression::decompress(packed.data(), packed.size(), content.data(), content.size());
+        // The expected size comes from the server: the buffer grows with what really decompresses,
+        // and an allocation that fails is a failed download, not a failed compilation.
+        std::string content;
+        const auto  grow = [](void* owner, unsigned long long size) noexcept -> char* {
+            try {
+                auto& buffer = *static_cast<std::string*>(owner);
+                buffer.resize(static_cast<std::size_t>(size));
+                return buffer.data();
+            } catch (...) {
+                return nullptr;
+            }
+        };
+        const auto size = compression::decompress(packed.data(), packed.size(), static_cast<unsigned long long>(expected), grow, &content);
         if (size != expected) {
             return std::nullopt;
         }
