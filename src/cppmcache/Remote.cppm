@@ -280,33 +280,36 @@ private:
         return "PUT";
     }
 
-    // Sends the messages from `first` on in one go, then reads their responses in order. Returns
-    // the index of the first message left without a response: all of them, unless the transport
-    // failed (`error` says how) or the server announced the end of the connection, in which case
-    // the rest has to be sent again on a new one.
+    // Sends the messages from `first` on in one go (only the first one once pipelining has been
+    // given up), then reads their responses in order. Returns the index of the first message left
+    // without a response: all of them, unless the transport failed (`error` says how) or the server
+    // announced the end of the connection, in which case the rest has to be sent again on a new one.
+    // A server may answer and close before the whole batch is sent: the answers that arrived count.
     std::size_t exchange(std::span<const Operation>             operations,
                          std::span<const std::string>           messages,
                          std::span<std::optional<HttpResponse>> responses,
                          std::size_t                            first,
                          std::string&                           error) {
         std::array<char, 256> detail{};
+        const std::size_t     last = pipelined_ ? messages.size() : first + 1;
         std::string           batch;
-        for (std::size_t i = first; i < messages.size(); ++i) {
+        for (std::size_t i = first; i < last; ++i) {
             batch += messages[i];
         }
         if (!transport::sendAll(connection_, batch.data(), batch.size(), timeout_, detail.data(), detail.size())) {
             error = std::format("send: {}", detail.data());
-            return first;
         }
         std::string       pending;  // bytes of the next response, received with the previous one
         std::vector<char> buffer(std::size_t{64} * 1024);
-        for (std::size_t i = first; i < messages.size(); ++i) {
+        for (std::size_t i = first; i < last; ++i) {
             HttpResponseReader reader{operations[i].what == Operation::Kind::has};
             reader.feed(pending);
             while (!reader.complete() && !reader.failed()) {
                 const long long received = transport::receiveSome(connection_, buffer.data(), buffer.size(), timeout_, detail.data(), detail.size());
                 if (received < 0) {
-                    error = std::format("receive: {}", detail.data());
+                    if (error.empty()) {
+                        error = std::format("receive: {}", detail.data());
+                    }
                     return i;
                 }
                 if (received == 0) {
@@ -316,7 +319,9 @@ private:
                 reader.feed(std::string_view{buffer.data(), static_cast<std::size_t>(received)});
             }
             if (!reader.complete()) {
-                error = "malformed or truncated response";
+                if (error.empty()) {
+                    error = "malformed or truncated response";
+                }
                 return i;
             }
             responses[i] = reader.response();
@@ -326,7 +331,7 @@ private:
                 return i + 1;
             }
         }
-        return messages.size();
+        return last;
     }
 
     // Obtains a response to every message, on as many connections as needed.
@@ -347,6 +352,12 @@ private:
                 continue;
             }
             disconnect();
+            if (!progress && !reused && pipelined_ && messages.size() - next > 1) {
+                // A batch that fails on a fresh connection before any answer may be a server or a
+                // proxy that does not take pipelined requests: one at a time from now on.
+                pipelined_ = false;
+                continue;
+            }
             if (!progress && !reused) {
                 // After a failed exchange the server is left alone for the rest of this process.
                 fail(std::format("{} {}: {}", method(operations[next]), target(operations[next].kind, operations[next].hash), error));
@@ -439,6 +450,7 @@ private:
     bool                     compressUploads_;
     transport::Connection*   connection_  = nullptr;
     bool                     unreachable_ = false;
+    bool                     pipelined_   = true;
     std::vector<std::string> errors_;
 };
 
