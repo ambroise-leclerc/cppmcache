@@ -22,6 +22,13 @@
 #include <type_traits>
 #include <utility>
 
+// setsockopt and TCP_NODELAY; on Windows, stdnet has included Winsock already.
+#if !defined(_WIN32)
+    #include <netinet/in.h>
+    #include <netinet/tcp.h>
+    #include <sys/socket.h>
+#endif
+
 namespace {
 
 namespace net = stdnet;
@@ -98,6 +105,18 @@ Outcome<ValuesOf<Sender>> runFor(net::io_context& context, Sender sender, int ti
         context.run_for(std::chrono::milliseconds{20});
     }
     return outcome;
+}
+
+// Turns Nagle's algorithm off; a failure only costs time.
+template <class Handle>
+void noDelay(Handle handle) noexcept {
+#if defined(_WIN32)
+    const BOOL on = TRUE;
+    ::setsockopt(handle, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
+#else
+    const int on = 1;
+    ::setsockopt(handle, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+#endif
 }
 
 void describe(char* error, unsigned long long capacity, std::string_view message) noexcept {
@@ -191,6 +210,10 @@ Connection* open(const char*        host,
             return nullptr;
         }
         connection->stream.emplace(std::move(std::get<0>(*outcome.value)));
+        // A request is written in one go, but TLS may split it into records: without this, Nagle's
+        // algorithm holds the last one back until the server acknowledges the first, and a server
+        // that delays its acknowledgements makes every request wait 40 ms.
+        noDelay(connection->stream->native_handle());
         return connection;
     } catch (const std::exception& exception) {
         describe(error, errorCapacity, exception.what());

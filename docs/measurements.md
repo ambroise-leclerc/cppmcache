@@ -185,6 +185,60 @@ them. Each cell is a single run.
 
 All 950 MduX tests pass on the build served entirely from the cache.
 
+## Remote cache across a network
+
+MduX at commit `57a7d1d`, GCC 16.1, Release, 336 units, built on one Linux machine with 24 cores
+against a bazel-remote on the same machine (the image CI uses), measured on 2026-12-01 with
+
+```sh
+tools/compare_caches.py --source <MduX> --work <work> --cppmcache <cppmcache> \
+    --edit include/mdux/core/Units.cppm --cmake-arg=-DCMAKE_CXX_COMPILER=g++ --cmake-arg=-DENABLE_CACHE=OFF \
+    --skip none --skip ccache --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
+    --remote-server bazel-remote --remote-tls [--remote-delay-ms D --remote-bandwidth-mbit B] [--remote-compression] \
+    --runs 3 --profile
+```
+
+The network is a model: `tools/latency_proxy.py` delays every byte by D milliseconds each way,
+the TCP handshake included, and shares B Mbit/s each way between all connections. It has no
+packet loss and no congestion control, so a real link of the same latency and bandwidth may do
+worse. Each cell is the median of 3 rounds, with the lowest and highest in brackets. "Before" is
+the client of 0.4 with TLS; "after" adds pipelined requests, zstd and `TCP_NODELAY`, with
+`CPPMCACHE_REMOTE_COMPRESSION=zstd`.
+
+| Link (round trip, bandwidth) | Clean build, empty local and remote caches | Clean build, empty local cache, populated remote cache |
+|---|---:|---:|
+| same machine, before | 55.2 s (54.2–55.4) | 6.6 s (6.6–6.7) |
+| same machine, after | 54.0 s (54.0–54.9) | 6.5 s (6.4–6.5) |
+| 20 ms, 100 Mbit/s, before | 56.1 s (55.2–57.2) | 11.7 s (11.6–12.0) |
+| 20 ms, 100 Mbit/s, after | 55.0 s (55.0–55.5) | 8.2 s (8.0–8.4) |
+| 60 ms, 50 Mbit/s, before | 61.6 s (61.5–63.4) | 19.9 s (19.8–20.1) |
+| 60 ms, 50 Mbit/s, after | 56.2 s (55.4–57.6) | 12.3 s (12.0–12.6) |
+
+For reference, the same build takes 53–54 s with an empty local cache and no remote one, and
+6.0–6.2 s from a populated local cache. What the measurements showed, and what was done:
+
+- **Uploads cost little wall-clock time.** A miss of the first build waits for its uploads, but
+  24 compilations run at once and the compiler dominates: the remote cache adds 1 to 2 s to a
+  build of about 54 s even at 60 ms. Uploading in the background, after the compilation has
+  returned, would save at most that, at the price of uploads that a CI job could end before they
+  are done; it was not done.
+- **Bandwidth limits a build served by the remote cache.** The results of MduX weigh 71 MB, 13.5
+  MB once compressed with zstd: at 50 Mbit/s the transfer alone takes 11 s uncompressed. Content
+  blobs are now asked for compressed, which bazel-remote serves from what it stores compressed
+  anyway, and can be uploaded compressed.
+- **Round trips.** Before, a miss made nine requests one after the other, a hit five. Requests now
+  go in pipelined batches: a miss publishes in three round trips. The time of cppmcache spent
+  uploading fell by 30 to 40 %, which a parallel build mostly hid already.
+- **TLS cost 40 ms per request.** TLS wrote a request in two records, and Nagle's algorithm held
+  the second back until the server's delayed acknowledgement: 53 ms per call on the same machine,
+  15 ms with `TCP_NODELAY`.
+- **A connection per compilation.** At 60 ms a hit still spends about 290 ms talking to the server:
+  the TCP and TLS handshakes, then the manifest, then the result, each one round trip, then the
+  outputs. A local daemon that kept connections open would save the two handshakes, about 120 ms
+  per call at 60 ms, which spread over 24 parallel compilations is about 2 s of the 12.3 s above.
+  That is worth less than its cost (a process to start, find and stop, on three platforms) for
+  now; HTTP/2 or gRPC (#19) does not change it, since each compilation is still its own process.
+
 ## Reading the tables
 
 - **ccache and modules.** With GCC, ccache passes every unit that imports or provides a module

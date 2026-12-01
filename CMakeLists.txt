@@ -138,7 +138,25 @@ if(CPPMCACHE_REMOTE)
         endif()
         set(cppmcache_tls_engine ${cppmcache_existing_engine})
     endif()
-    set(cppmcache_transport src/cppmcache/RemoteTransport.cpp)
+    # zstd compresses the blobs exchanged with the remote cache. A C library, confined like stdnet
+    # to a classic translation unit, linked statically.
+    CPMAddPackage(
+        NAME zstd
+        GITHUB_REPOSITORY facebook/zstd
+        # v1.5.7
+        GIT_TAG f8745da6ff1ad1e7bab384bd1f9d742439278e99
+        SOURCE_SUBDIR build/cmake
+        SYSTEM YES
+        OPTIONS
+            "ZSTD_BUILD_PROGRAMS OFF"
+            "ZSTD_BUILD_SHARED OFF"
+            "ZSTD_BUILD_STATIC ON"
+            "ZSTD_BUILD_TESTS OFF"
+            "ZSTD_BUILD_CONTRIB OFF"
+            "ZSTD_LEGACY_SUPPORT OFF"
+            "ZSTD_MULTITHREAD_SUPPORT OFF"
+    )
+    set(cppmcache_transport src/cppmcache/RemoteTransport.cpp src/cppmcache/Compression.cpp)
 else()
     set(cppmcache_transport src/cppmcache/RemoteTransportDisabled.cpp)
 endif()
@@ -147,7 +165,8 @@ endif()
 target_sources(cppmcache_core PRIVATE ${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp)
 set_source_files_properties(${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 if(CPPMCACHE_REMOTE)
-    target_link_libraries(cppmcache_core PRIVATE stdnet::stdnet)
+    target_link_libraries(cppmcache_core PRIVATE stdnet::stdnet libzstd_static)
+    target_include_directories(cppmcache_core SYSTEM PRIVATE "${zstd_SOURCE_DIR}/lib")
     if(NOT cppmcache_tls_engine STREQUAL "OFF")
         set_property(SOURCE ${cppmcache_transport} APPEND PROPERTY COMPILE_DEFINITIONS CPPMCACHE_TLS=1)
     endif()

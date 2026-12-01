@@ -164,8 +164,8 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-      # The same remote cache test, against a real server instead of the test one: over http, then
-      # over https with Basic authentication (the certificate of tests/integration/tls and an
+      # The same remote cache test, against a real server instead of the test one: over http,
+      # without and with compressed uploads, then over https with Basic authentication (the certificate of tests/integration/tls and an
       # htpasswd file). The image is pinned by digest.
       - name: Test the remote cache against bazel-remote
         if: matrix.llvm == '21'
@@ -185,6 +185,10 @@ jobs:
           docker run -d --rm --name bazel-remote -p 127.0.0.1:19090:8080 "$BAZEL_REMOTE_IMAGE" --max_size=1 --dir=/data
           wait_for http://127.0.0.1:19090/status
           CPPMCACHE_TEST_REMOTE=http://127.0.0.1:19090 ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
+          # Again with zstd-compressed uploads, which bazel-remote decodes (and downloads are asked for
+          # compressed in both runs).
+          CPPMCACHE_REMOTE_COMPRESSION=zstd CPPMCACHE_TEST_REMOTE=http://127.0.0.1:19090 \
+            ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
           docker logs bazel-remote 2>&1 | grep -cE ' (GET|PUT|HEAD) ' | xargs echo "requests served by bazel-remote:"
           docker rm -f bazel-remote
 
