@@ -165,7 +165,9 @@ endif()
 target_sources(cppmcache_core PRIVATE ${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp)
 set_source_files_properties(${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 if(CPPMCACHE_REMOTE)
-    target_link_libraries(cppmcache_core PRIVATE stdnet::stdnet libzstd_static)
+    # zstd first: a static OpenSSL brings `-lzstd` among its own dependencies, which would otherwise
+    # resolve cppmcache's zstd calls to the system's shared library.
+    target_link_libraries(cppmcache_core PRIVATE libzstd_static stdnet::stdnet)
     target_include_directories(cppmcache_core SYSTEM PRIVATE "${zstd_SOURCE_DIR}/lib")
     if(NOT cppmcache_tls_engine STREQUAL "OFF")
         set_property(SOURCE ${cppmcache_transport} APPEND PROPERTY COMPILE_DEFINITIONS CPPMCACHE_TLS=1)
