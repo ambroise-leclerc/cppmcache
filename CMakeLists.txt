@@ -76,6 +76,8 @@ target_sources(cppmcache_core PUBLIC FILE_SET CXX_MODULES BASE_DIRS src FILES
     src/cppmcache/Driver.cppm
     src/cppmcache/Process.cppm
     src/cppmcache/Http.cppm
+    src/cppmcache/Hpack.cppm
+    src/cppmcache/Grpc.cppm
     src/cppmcache/Remote.cppm
     src/cppmcache/Cache.cppm)
 cppmcache_configure_target(cppmcache_core)

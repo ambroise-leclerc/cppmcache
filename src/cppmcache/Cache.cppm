@@ -521,6 +521,10 @@ struct Context {
 // Name, in an ActionResult stored under a manifest key, of the output that holds the manifest.
 constexpr std::string_view manifestOutput = "manifest";
 
+// A manifest key names no action, so its digest has no size of its own. The gRPC interface wants
+// one, and servers refuse zero for a hash that is not that of the empty blob: it gets a nominal 1.
+constexpr std::int64_t manifestKeySize = 1;
+
 // Content of a blob, from the local CAS or else from the remote cache. A blob that came from the
 // remote cache is checked against its digest and kept locally.
 std::optional<std::string> fetchBlob(Context& context, const Digest& digest) {
@@ -575,7 +579,7 @@ std::optional<std::string> remoteManifest(Context& context) {
     if (context.remote == nullptr) {
         return std::nullopt;
     }
-    const auto encoded = context.remote->get("ac", context.manifestKey);
+    const auto encoded = context.remote->get("ac", context.manifestKey, manifestKeySize);
     const auto result  = encoded ? ActionResult::decode(*encoded) : std::nullopt;
     if (!result) {
         return std::nullopt;
@@ -996,7 +1000,7 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
     auto resultBytes                  = store.actionGet(actionDigest);
     bool fromRemote                   = false;
     if (!resultBytes && context.remote != nullptr) {
-        resultBytes = context.remote->get("ac", actionDigest.hash);
+        resultBytes = context.remote->get("ac", actionDigest.hash, actionDigest.size);
         fromRemote  = resultBytes.has_value();
     }
     const auto result = resultBytes ? ActionResult::decode(*resultBytes) : std::nullopt;
@@ -1108,9 +1112,9 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
 
     std::vector<Operation> probe;
     for (const auto& file : result.outputFiles) {
-        probe.push_back(RemoteCache::checking("cas", file.digest.hash));
+        probe.push_back(RemoteCache::checking("cas", file.digest.hash, file.digest.size));
     }
-    probe.push_back(RemoteCache::getting("ac", context.manifestKey));
+    probe.push_back(RemoteCache::getting("ac", context.manifestKey, manifestKeySize));
     remote.run(probe);
 
     // The server's manifest, from the local CAS when this machine has it.
@@ -1189,14 +1193,14 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
     holder.outputFiles.push_back({std::string{manifestOutput}, digestOf(manifest)});
     const std::string encodedResult = result.encode();
     const std::string encodedHolder = holder.encode();
-    std::array        records{RemoteCache::putting("ac", actionDigest.hash, encodedResult),
+    std::array        records{RemoteCache::putting("ac", actionDigest.hash, encodedResult, actionDigest.size),
                        RemoteCache::putting("cas", holder.outputFiles.front().digest.hash, manifest)};
     remote.run(records);
     if (!std::ranges::all_of(records, &Operation::found)) {
         return;
     }
     // Only now: an entry pointing to a manifest the server lacks would hide the entries it had.
-    if (remote.put("ac", context.manifestKey, encodedHolder)) {
+    if (remote.put("ac", context.manifestKey, encodedHolder, manifestKeySize)) {
         context.store.count("remote_store");
     }
 }

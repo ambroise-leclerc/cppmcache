@@ -173,6 +173,7 @@ bool secureAvailable() noexcept {
 Connection* open(const char*        host,
                  unsigned short     port,
                  bool               secure,
+                 const char*        alpn,
                  const char*        authorities,
                  int                timeoutMilliseconds,
                  char*              error,
@@ -183,7 +184,7 @@ Connection* open(const char*        host,
 #if defined(CPPMCACHE_TLS)
             // No pin and no trust-verification sender: the engine authenticates the server with the
             // Web PKI, name and dates included.
-            security = net::security_parameters{}.alpn({"http/1.1"});
+            security = net::security_parameters{}.alpn({alpn});
             if (authorities != nullptr) {
                 std::error_code loading;
                 auto            roots = net::tls::certificate::all_from_pem_file(authorities, loading);
@@ -194,6 +195,7 @@ Connection* open(const char*        host,
                 security.trust_anchors(std::move(roots));
             }
 #else
+            (void)alpn;
             (void)authorities;
             describe(error, errorCapacity, "this cppmcache was built without TLS");
             return nullptr;

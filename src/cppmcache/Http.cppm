@@ -12,12 +12,19 @@ import std;
 
 export namespace cppmcache {
 
-// An `http[s]://host[:port][/prefix]` URL. The prefix has no trailing slash.
+// An `http[s]://host[:port][/prefix]` URL, or a `grpc[s]://host[:port][/instance]` one for the gRPC
+// interface of the Remote Execution API. The prefix has no trailing slash.
 struct HttpUrl {
     std::string   host;
     std::uint16_t port = 80;
     std::string   prefix;
-    bool          secure = false;  // https: TLS
+    bool          secure = false;  // https, grpcs: TLS
+    bool          grpc   = false;  // grpc, grpcs
+
+    // The instance name of a gRPC server: the prefix without its leading slash.
+    std::string instance() const {
+        return prefix.empty() ? std::string{} : prefix.substr(1);
+    }
 
     std::uint16_t defaultPort() const {
         return secure ? 443 : 80;
@@ -31,20 +38,28 @@ struct HttpUrl {
 
     // The URL as it may be shown: it never holds credentials, which the parser refuses.
     std::string text() const {
-        return std::format("{}://{}{}", secure ? "https" : "http", authority(), prefix);
+        return std::format("{}{}://{}{}", grpc ? "grpc" : "http", secure ? "s" : "", authority(), prefix);
     }
 };
 
-// Parses an `http://` or `https://` URL. Credentials (`user:password@`), a query and a fragment are
-// refused.
+// Parses an `http://`, `https://`, `grpc://` or `grpcs://` URL. Credentials (`user:password@`), a
+// query and a fragment are refused.
 std::optional<HttpUrl> parseHttpUrl(std::string_view text) {
     HttpUrl url;
-    if (text.starts_with("https://")) {
+    if (text.starts_with("grpc")) {
+        url.grpc = true;
+        text.remove_prefix(4);
+    } else if (text.starts_with("http")) {
+        text.remove_prefix(4);
+    } else {
+        return std::nullopt;
+    }
+    if (text.starts_with("s://")) {
         url.secure = true;
         url.port   = 443;
-        text.remove_prefix(8);
-    } else if (text.starts_with("http://")) {
-        text.remove_prefix(7);
+        text.remove_prefix(4);
+    } else if (text.starts_with("://")) {
+        text.remove_prefix(3);
     } else {
         return std::nullopt;
     }
@@ -97,8 +112,10 @@ std::optional<HttpUrl> parseHttpUrl(std::string_view text) {
 
 // Why a value of CPPMCACHE_REMOTE was refused, without repeating the value: it may hold a password.
 std::string describeRejectedUrl(std::string_view text) {
-    if (!text.starts_with("http://") && !text.starts_with("https://")) {
-        return "CPPMCACHE_REMOTE is not an http:// or https:// URL";
+    if (!std::ranges::any_of(std::array{"http://", "https://", "grpc://", "grpcs://"}, [&](std::string_view scheme) {
+            return text.starts_with(scheme);
+        })) {
+        return "CPPMCACHE_REMOTE is not an http://, https://, grpc:// or grpcs:// URL";
     }
     const auto authorityEnd = text.find('/', text.find("//") + 2);
     if (text.substr(0, authorityEnd).contains('@')) {

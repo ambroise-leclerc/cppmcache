@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Ambroise Leclerc
 /**
  * @file Remote.cppm
- * @brief Client of a remote cache that speaks Bazel's HTTP caching protocol.
+ * @brief Client of a remote cache: Bazel's HTTP caching protocol, or the gRPC interface of the
+ * Remote Execution API.
  *
  * The server stores blobs under two paths: `/ac/<sha256>` for action results and `/cas/<sha256>`
  * for content. That is the layout bazel-remote, Bazel's `--remote_cache=http://…` and ccache's
@@ -17,6 +18,11 @@
  * they are. Uploads are compressed only when asked to (`Content-Encoding: zstd` with the
  * `X-Digest-SizeBytes` header, as bazel-remote takes them), since a server that does not
  * understand the encoding would store the compressed bytes under the digest of the content.
+ *
+ * With a `grpc://` or `grpcs://` URL the same operations become calls of the Remote Execution API:
+ * ActionCache.GetActionResult and UpdateActionResult, ContentAddressableStorage.FindMissingBlobs,
+ * BatchReadBlobs and BatchUpdateBlobs for small blobs, ByteStream.Read and Write for large ones.
+ * Consecutive operations of one kind go in one call. Blobs travel uncompressed there.
  */
 module;
 
@@ -26,7 +32,9 @@ module;
 export module cppmcache.remote;
 
 import std;
+import cppmcache.grpc;
 import cppmcache.http;
+import cppmcache.proto;
 
 export namespace cppmcache {
 
@@ -126,7 +134,11 @@ public:
           timeout_(timeoutMilliseconds),
           authorization_(std::move(authorization)),
           authorities_(std::move(authorities)),
-          compressUploads_(compressUploads && compression::available()) {}
+          compressUploads_(compressUploads && compression::available()) {
+        if (url_.grpc) {
+            grpc_ = std::make_unique<GrpcChannel>(url_.host, url_.port, url_.secure, url_.authority(), timeout_, authorization_, authorities_);
+        }
+    }
     RemoteCache(const RemoteCache&)            = delete;
     RemoteCache& operator=(const RemoteCache&) = delete;
     ~RemoteCache() {
@@ -150,7 +162,7 @@ public:
         std::string      kind;       // "ac" or "cas"
         std::string      hash;
         std::string_view body{};     // the content of a put; it must outlive the batch
-        std::int64_t     size = -1;  // the size of a content blob, which lets it travel compressed
+        std::int64_t     size = -1;  // the size in the digest: of a content blob, of an action
 
         bool        found = false;   // get, has: the server holds it; put: it was stored
         std::string content{};       // get: what the server holds
@@ -159,11 +171,12 @@ public:
     static Operation getting(std::string_view kind, std::string_view hash, std::int64_t size = -1) {
         return {Operation::Kind::get, std::string{kind}, std::string{hash}, {}, size};
     }
-    static Operation checking(std::string_view kind, std::string_view hash) {
-        return {Operation::Kind::has, std::string{kind}, std::string{hash}};
+    static Operation checking(std::string_view kind, std::string_view hash, std::int64_t size = -1) {
+        return {Operation::Kind::has, std::string{kind}, std::string{hash}, {}, size};
     }
-    static Operation putting(std::string_view kind, std::string_view hash, std::string_view content) {
-        return {Operation::Kind::put, std::string{kind}, std::string{hash}, content, static_cast<std::int64_t>(content.size())};
+    // `size`: that of the digest; a content blob's is the size of its content.
+    static Operation putting(std::string_view kind, std::string_view hash, std::string_view content, std::int64_t size = -1) {
+        return {Operation::Kind::put, std::string{kind}, std::string{hash}, content, kind == "cas" ? static_cast<std::int64_t>(content.size()) : size};
     }
 
     // Runs the operations in order. They are written one after the other on the connection without
@@ -171,6 +184,10 @@ public:
     // per request; the server still handles them in order. Only the last operation of a batch
     // should expect a large answer: the others are answered while the client is still sending.
     void run(std::span<Operation> operations) {
+        if (grpc_) {
+            runGrpc(operations);
+            return;
+        }
         std::vector<std::string> messages;
         messages.reserve(operations.size());
         for (const auto& operation : operations) {
@@ -199,8 +216,8 @@ public:
         return operation[0].found;
     }
 
-    bool put(std::string_view kind, std::string_view hash, std::string_view content) {
-        std::array operation{putting(kind, hash, content)};
+    bool put(std::string_view kind, std::string_view hash, std::string_view content, std::int64_t size = -1) {
+        std::array operation{putting(kind, hash, content, size)};
         run(operation);
         return operation[0].found;
     }
@@ -236,6 +253,7 @@ private:
         connection_ = transport::open(url_.host.c_str(),
                                       url_.port,
                                       url_.secure,
+                                      "http/1.1",
                                       authorities_.empty() ? nullptr : authorities_.c_str(),
                                       std::min(timeout_, url_.secure ? 5000 : 2000),
                                       error.data(),
@@ -407,6 +425,294 @@ private:
         }
     }
 
+    // Blobs above this size go through ByteStream, and a batch of blobs stays below it: servers
+    // refuse messages above 4 MiB by default.
+    static constexpr std::int64_t grpcBatchLimit = std::int64_t{3} << 20;
+    static constexpr std::size_t  grpcChunk      = std::size_t{1} << 20;
+
+    static std::string digestMessage(const Operation& operation) {
+        ProtoWriter writer;
+        writer.bytes(1, operation.hash);
+        writer.varint(2, static_cast<std::uint64_t>(std::max<std::int64_t>(operation.size, 0)));
+        return writer.take();
+    }
+
+    // The hash of an encoded Digest.
+    static std::string digestHash(std::string_view encoded) {
+        ProtoReader reader{encoded};
+        while (const auto field = reader.next()) {
+            if (field->number == 1 && field->wire == 2) {
+                return std::string{field->data};
+            }
+        }
+        return {};
+    }
+
+    // The fields `number` of a message.
+    static std::vector<std::string_view> fields(std::string_view message, int number) {
+        std::vector<std::string_view> found;
+        ProtoReader                   reader{message};
+        while (const auto field = reader.next()) {
+            if (field->number == number && field->wire == 2) {
+                found.push_back(field->data);
+            }
+        }
+        return found;
+    }
+
+    // The code of an encoded google.rpc.Status: 0 for OK.
+    static std::uint64_t statusCode(std::string_view encoded) {
+        ProtoReader reader{encoded};
+        while (const auto field = reader.next()) {
+            if (field->number == 1 && field->wire == 0) {
+                return field->value;
+            }
+        }
+        return 0;
+    }
+
+    // One call. Nothing if it failed, the failure recorded; NOT_FOUND is an answer.
+    std::optional<GrpcReply> invoke(std::string_view method, std::span<const std::string> requests) {
+        if (unreachable_) {
+            return std::nullopt;
+        }
+        auto reply = grpc_->call(method, requests);
+        if (reply.status == -1) {
+            fail(std::format("{}: {}", method, reply.message));
+            unreachable_ = true;
+            return std::nullopt;
+        }
+        // UNAUTHENTICATED or PERMISSION_DENIED would be answered again: the server is left alone.
+        if (reply.status == 16 || reply.status == 7) {
+            fail(std::format("{}: gRPC status {}, the credentials were refused", method, reply.status));
+            unreachable_ = true;
+            return std::nullopt;
+        }
+        if (reply.status != GrpcStatus::ok && reply.status != GrpcStatus::notFound) {
+            fail(std::format("{}: gRPC status {} {}", method, reply.status, reply.message));
+            return std::nullopt;
+        }
+        return reply;
+    }
+
+    std::optional<GrpcReply> invoke(std::string_view method, std::string request) {
+        const std::array requests{std::move(request)};
+        return invoke(method, requests);
+    }
+
+    void runGrpc(std::span<Operation> operations) {
+        std::size_t begin = 0;
+        while (begin < operations.size() && !unreachable_) {
+            std::size_t end = begin + 1;
+            while (end < operations.size() && operations[end].what == operations[begin].what && operations[end].kind == operations[begin].kind) {
+                ++end;
+            }
+            const auto group = operations.subspan(begin, end - begin);
+            if (group.front().kind == "ac") {
+                for (auto& operation : group) {
+                    actionCache(operation);
+                }
+            } else if (group.front().what == Operation::Kind::has) {
+                findMissing(group);
+            } else if (group.front().what == Operation::Kind::get) {
+                readBlobs(group);
+            } else {
+                writeBlobs(group);
+            }
+            begin = end;
+        }
+    }
+
+    void actionCache(Operation& operation) {
+        ProtoWriter request;
+        request.bytes(1, url_.instance());
+        request.message(2, digestMessage(operation));
+        if (operation.what == Operation::Kind::get) {
+            const auto reply = invoke("/build.bazel.remote.execution.v2.ActionCache/GetActionResult", request.take());
+            if (reply && reply->status == GrpcStatus::ok && reply->responses.size() == 1) {
+                operation.found   = true;
+                operation.content = reply->responses.front();
+            }
+        } else if (operation.what == Operation::Kind::put) {
+            request.message(3, operation.body);
+            const auto reply = invoke("/build.bazel.remote.execution.v2.ActionCache/UpdateActionResult", request.take());
+            operation.found  = reply && reply->status == GrpcStatus::ok;
+        }
+    }
+
+    void findMissing(std::span<Operation> group) {
+        ProtoWriter request;
+        request.bytes(1, url_.instance());
+        for (const auto& operation : group) {
+            request.message(2, digestMessage(operation));
+        }
+        const auto reply = invoke("/build.bazel.remote.execution.v2.ContentAddressableStorage/FindMissingBlobs", request.take());
+        if (!reply || reply->status != GrpcStatus::ok || reply->responses.size() != 1) {
+            return;
+        }
+        std::set<std::string> missing;
+        // FindMissingBlobsResponse.missing_blob_digests
+        for (const auto digest : fields(reply->responses.front(), 2)) {
+            missing.insert(digestHash(digest));
+        }
+        for (auto& operation : group) {
+            operation.found = !missing.contains(operation.hash);
+        }
+    }
+
+    // `instance/blobs/hash/size`, the resource ByteStream reads.
+    std::string resource(const Operation& operation) const {
+        const auto instance = url_.instance();
+        return std::format("{}blobs/{}/{}", instance.empty() ? "" : instance + "/", operation.hash, std::max<std::int64_t>(operation.size, 0));
+    }
+
+    void readBlobs(std::span<Operation> group) {
+        std::vector<Operation*> batch;
+        std::int64_t            batchSize = 0;
+        const auto              flush     = [&] {
+            if (batch.empty()) {
+                return;
+            }
+            ProtoWriter request;
+            request.bytes(1, url_.instance());
+            for (const auto* operation : batch) {
+                request.message(2, digestMessage(*operation));
+            }
+            const auto reply = invoke("/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchReadBlobs", request.take());
+            if (reply && reply->status == GrpcStatus::ok && reply->responses.size() == 1) {
+                for (const auto response : fields(reply->responses.front(), 1)) {
+                    std::string hash;
+                    std::string data;
+                    bool        ok = true;
+                    ProtoReader reader{response};
+                    while (const auto field = reader.next()) {
+                        if (field->number == 1 && field->wire == 2) {
+                            hash = digestHash(field->data);
+                        } else if (field->number == 2 && field->wire == 2) {
+                            data = field->data;
+                        } else if (field->number == 3 && field->wire == 2) {
+                            ok = statusCode(field->data) == 0;
+                        }
+                    }
+                    for (auto* operation : batch) {
+                        if (ok && operation->hash == hash && !operation->found) {
+                            operation->found   = true;
+                            operation->content = data;
+                        }
+                    }
+                }
+            }
+            batch.clear();
+            batchSize = 0;
+        };
+        for (auto& operation : group) {
+            if (operation.size > grpcBatchLimit) {
+                ProtoWriter request;
+                request.bytes(1, resource(operation));
+                const auto reply = invoke("/google.bytestream.ByteStream/Read", request.take());
+                if (reply && reply->status == GrpcStatus::ok) {
+                    operation.found = true;
+                    for (const auto& response : reply->responses) {
+                        for (const auto data : fields(response, 10)) {
+                            operation.content += data;
+                        }
+                    }
+                }
+                continue;
+            }
+            if (batchSize + operation.size > grpcBatchLimit) {
+                flush();
+            }
+            batch.push_back(&operation);
+            batchSize += std::max<std::int64_t>(operation.size, 0);
+        }
+        flush();
+    }
+
+    void writeBlobs(std::span<Operation> group) {
+        std::vector<Operation*> batch;
+        std::int64_t            batchSize = 0;
+        const auto              flush     = [&] {
+            if (batch.empty()) {
+                return;
+            }
+            ProtoWriter request;
+            request.bytes(1, url_.instance());
+            for (const auto* operation : batch) {
+                ProtoWriter blob;
+                blob.message(1, digestMessage(*operation));
+                blob.bytes(2, operation->body);
+                request.message(2, blob.take());
+            }
+            const auto reply = invoke("/build.bazel.remote.execution.v2.ContentAddressableStorage/BatchUpdateBlobs", request.take());
+            if (reply && reply->status == GrpcStatus::ok && reply->responses.size() == 1) {
+                for (const auto response : fields(reply->responses.front(), 1)) {
+                    std::string hash;
+                    bool        ok = true;
+                    ProtoReader reader{response};
+                    while (const auto field = reader.next()) {
+                        if (field->number == 1 && field->wire == 2) {
+                            hash = digestHash(field->data);
+                        } else if (field->number == 2 && field->wire == 2) {
+                            ok = statusCode(field->data) == 0;
+                        }
+                    }
+                    for (auto* operation : batch) {
+                        if (operation->hash == hash) {
+                            operation->found = ok;
+                        }
+                    }
+                }
+            }
+            batch.clear();
+            batchSize = 0;
+        };
+        for (auto& operation : group) {
+            if (operation.size > grpcBatchLimit) {
+                writeStream(operation);
+                continue;
+            }
+            if (batchSize + operation.size > grpcBatchLimit) {
+                flush();
+            }
+            batch.push_back(&operation);
+            batchSize += operation.size;
+        }
+        flush();
+    }
+
+    // ByteStream.Write of one blob, in chunks of 1 MiB.
+    void writeStream(Operation& operation) {
+        std::random_device       random;
+        const auto               instance = url_.instance();
+        const auto               name     = std::format("{}uploads/{:08x}-{:04x}-4{:03x}-a{:03x}-{:08x}{:04x}/blobs/{}/{}",
+                                      instance.empty() ? "" : instance + "/",
+                                      random(),
+                                      random() & 0xFFFF,
+                                      random() & 0xFFF,
+                                      random() & 0xFFF,
+                                      random(),
+                                      random() & 0xFFFF,
+                                      operation.hash,
+                                      operation.size);
+        std::vector<std::string> requests;
+        std::size_t              offset = 0;
+        do {
+            const auto  piece = operation.body.substr(offset, grpcChunk);
+            ProtoWriter request;
+            if (offset == 0) {
+                request.bytes(1, name);
+            }
+            request.varint(2, offset);
+            offset += piece.size();
+            request.varint(3, offset >= operation.body.size() ? 1 : 0);
+            request.bytes(10, piece);
+            requests.push_back(request.take());
+        } while (offset < operation.body.size());
+        const auto reply = invoke("/google.bytestream.ByteStream/Write", requests);
+        operation.found  = reply && reply->status == GrpcStatus::ok;
+    }
+
     // The content compressed, or nothing if compressing does not make it smaller.
     static std::optional<std::string> zstd(std::string_view content) {
         std::string packed(static_cast<std::size_t>(compression::bound(content.size())), '\0');
@@ -443,15 +749,16 @@ private:
         return content;
     }
 
-    HttpUrl                  url_;
-    int                      timeout_;
-    std::string              authorization_;
-    std::string              authorities_;
-    bool                     compressUploads_;
-    transport::Connection*   connection_  = nullptr;
-    bool                     unreachable_ = false;
-    bool                     pipelined_   = true;
-    std::vector<std::string> errors_;
+    HttpUrl                      url_;
+    int                          timeout_;
+    std::string                  authorization_;
+    std::string                  authorities_;
+    bool                         compressUploads_;
+    std::unique_ptr<GrpcChannel> grpc_;
+    transport::Connection*       connection_  = nullptr;
+    bool                         unreachable_ = false;
+    bool                         pipelined_   = true;
+    std::vector<std::string>     errors_;
 };
 
 }  // namespace cppmcache

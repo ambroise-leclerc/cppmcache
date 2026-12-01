@@ -22,6 +22,8 @@ add_executable(cppmcache_spec
     spec/DriverSpec.cpp
     spec/MsvcSpec.cpp
     spec/HttpSpec.cpp
+    spec/HpackSpec.cpp
+    spec/GrpcSpec.cpp
     spec/RelocationSpec.cpp
     spec/ShadowSpec.cpp
     spec/StoreSpec.cpp)

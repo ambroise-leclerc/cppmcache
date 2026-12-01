@@ -112,7 +112,7 @@ PDB shared by the compilations of a target. Configure with
 | To share between…           | Set                                                              |
 |-----------------------------|------------------------------------------------------------------|
 | checkouts, or CI runners    | `CPPMCACHE_BASEDIR` to the root of the project: paths under it become relative |
-| machines                    | `CPPMCACHE_REMOTE=https://host[:port]` (or `http://`), a [bazel-remote](https://github.com/buchgr/bazel-remote) or any server of Bazel's HTTP caching protocol |
+| machines                    | `CPPMCACHE_REMOTE=https://host[:port]` (or `http://`), a [bazel-remote](https://github.com/buchgr/bazel-remote) or any server of Bazel's HTTP caching protocol; `grpcs://host[:port][/instance]` (or `grpc://`) for a server of the Remote Execution API's gRPC interface |
 | machines with different compiler dates | `CPPMCACHE_COMPILERCHECK=content`                     |
 
 Over `https://` the server's certificate is checked against the system's roots, and credentials
@@ -127,7 +127,7 @@ come from the environment or from files, never from the URL. Details are in
 | `CPPMCACHE_MAXSIZE`           | size of the local cache beyond which the entries used least recently are evicted: `500M`, `5G`, `0` for no limit (default: `5G`, powers of 1024) |
 | `CPPMCACHE_BASEDIR`           | absolute directory under which paths are made relative          |
 | `CPPMCACHE_COMPILERCHECK`     | `content`: identify the compiler by the digest of its executable |
-| `CPPMCACHE_REMOTE`            | URL of a remote cache, `http://` or `https://`                  |
+| `CPPMCACHE_REMOTE`            | URL of a remote cache: `http://`, `https://`, `grpc://` or `grpcs://` |
 | `CPPMCACHE_REMOTE_TOKEN`      | bearer token sent to the remote cache (or `CPPMCACHE_REMOTE_TOKEN_FILE`, a file that holds it) |
 | `CPPMCACHE_REMOTE_USER`, `CPPMCACHE_REMOTE_PASSWORD` | Basic authentication with the remote cache (or `CPPMCACHE_REMOTE_PASSWORD_FILE`) |
 | `CPPMCACHE_REMOTE_CA_CERT`    | PEM file of the only roots trusted over `https://` (default: the system's) |
