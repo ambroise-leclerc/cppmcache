@@ -21,12 +21,14 @@ bool available() noexcept;
 // Whether this build can open TLS connections.
 bool secureAvailable() noexcept;
 
-// Connects to host:port. With `secure`, the connection is TLS and the server is authenticated by
-// the Web PKI: against the system's roots, or only against the certificates of the PEM file
-// `authorities` when it is not null. Returns nothing on failure, with a message in `error`.
+// Connects to host:port. With `secure`, the connection is TLS, offers the application protocol
+// `alpn` ("http/1.1", "h2"), and the server is authenticated by the Web PKI: against the system's
+// roots, or only against the certificates of the PEM file `authorities` when it is not null.
+// Returns nothing on failure, with a message in `error`.
 Connection* open(const char*        host,
                  unsigned short     port,
                  bool               secure,
+                 const char*        alpn,
                  const char*        authorities,
                  int                timeoutMilliseconds,
                  char*              error,

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Ambroise Leclerc
 
-# Unit tests: SpecLab scenarios (https://github.com/Compliatory/SpecLab), imported through CPM.
+# Unit tests: SpecLab scenarios (https://github.com/ambroise-leclerc/SpecLab), imported through CPM.
 # Pinned by SHA and not by tag name: a moving reference would change the test framework under a
 # frozen commit. The commit is SpecLab v0.4.0; to upgrade, change the quoted tag and the SHA.
 CPMAddPackage(
     NAME SpecLab
-    GITHUB_REPOSITORY Compliatory/SpecLab
+    GITHUB_REPOSITORY ambroise-leclerc/SpecLab
     # SpecLab v0.4.0
     GIT_TAG d85c1f74d95a25b2bf2733316149ba7936ed7df6
     OPTIONS
@@ -22,6 +22,8 @@ add_executable(cppmcache_spec
     spec/DriverSpec.cpp
     spec/MsvcSpec.cpp
     spec/HttpSpec.cpp
+    spec/HpackSpec.cpp
+    spec/GrpcSpec.cpp
     spec/RelocationSpec.cpp
     spec/ShadowSpec.cpp
     spec/StoreSpec.cpp)
@@ -155,7 +157,9 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
     endif()
     # https-token and https-basic: TLS with the test root of integration/tls, and a server that
     # requires credentials. They need a cppmcache built with TLS.
-    set(remote_variants plain chunked)
+    # close: a server that closes the connection after every response, which interrupts every
+    # pipelined batch.
+    set(remote_variants plain chunked close)
     if(NOT cppmcache_tls_engine STREQUAL "OFF")
         list(APPEND remote_variants https-token https-basic)
     endif()
@@ -163,6 +167,8 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
         set(server_options "")
         if(encoding STREQUAL "chunked")
             set(server_options --chunked)
+        elseif(encoding STREQUAL "close")
+            set(server_options --close)
         elseif(encoding STREQUAL "https-token")
             set(server_options --tls --token test-token-a1b2c3)
         elseif(encoding STREQUAL "https-basic")

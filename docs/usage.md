@@ -138,6 +138,41 @@ export CPPMCACHE_REMOTE=http://localhost:8080
 - The server never fails a build. If it cannot be reached, or refuses the credentials, cppmcache
   counts a remote error, leaves it alone for the rest of that compilation, and carries on with the
   local cache.
+- Requests are pipelined: a compilation sends its requests in a few batches without waiting for
+  each answer, and a miss publishes its result in four round trips. A server, or a proxy in front
+  of it, must therefore accept pipelined HTTP/1.1 requests, as bazel-remote and nginx do. It
+  should also disable Nagle's algorithm on its connections (`TCP_NODELAY`, the default of both):
+  otherwise each answer of a batch after the first waits for the client's delayed acknowledgement,
+  40 ms. A server that refuses pipelining altogether is detected, and then sent one request at a
+  time.
+- Content blobs are asked for compressed (`Accept-Encoding: zstd`): bazel-remote stores them
+  compressed and sends them so, about five times smaller for object files and BMIs. With
+  `CPPMCACHE_REMOTE_COMPRESSION=zstd` they are uploaded compressed too (`Content-Encoding: zstd`
+  and `X-Digest-SizeBytes`, as bazel-remote takes them). Leave it unset with a server that does not
+  understand that encoding: it would store the compressed bytes, which every client would then
+  refuse as not matching their digest.
+
+### The gRPC interface
+
+A `grpc://` or `grpcs://` URL makes cppmcache speak the gRPC interface of the
+[Remote Execution API](https://github.com/bazelbuild/remote-apis) instead, as servers such as
+BuildBuddy, Buildbarn or bazel-remote (on its gRPC port, 9092 by default) offer it:
+
+```sh
+export CPPMCACHE_REMOTE=grpcs://cache.example.com/my-instance
+```
+
+- `grpcs://` is gRPC over TLS (ALPN `h2`), with the same server authentication and credentials as
+  `https://` below; `grpc://` is HTTP/2 without TLS. The default port is 443 for `grpcs://`, 80 for
+  `grpc://`: a server on 9092 needs it written.
+- The path, if any, is the instance name (`my-instance` above).
+- Results and blobs go through ActionCache.GetActionResult and UpdateActionResult,
+  ContentAddressableStorage.FindMissingBlobs, BatchReadBlobs and BatchUpdateBlobs, and
+  ByteStream.Read and Write for blobs above 3 MiB. A manifest is stored as an ActionResult, as over
+  HTTP, under a digest whose size is a nominal 1.
+- Blobs travel uncompressed, and the client is written in this project (HTTP/2 and HPACK
+  included) rather than taken from the gRPC libraries, which would weigh on every project that
+  imports cppmcache.
 
 ### TLS and credentials
 
@@ -575,8 +610,8 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
   prints for `--version`, which is part of the key. A program of that name that only wraps a
   compiler and adds options of its own, chosen by its environment, would not be seen: the key
   would not follow those options. A script is always passed through.
-- The remote cache has no compression, and it speaks HTTP, not the gRPC interface of the Remote
-  Execution API. Uploads are synchronous: a miss waits for them. Each compilation opens its own
-  connection, so over `https://` each one also makes a TLS handshake; revocation of the server's
-  certificate is not checked.
+- Over gRPC, blobs are not compressed, and calls go one after the other on the connection. A miss
+  waits for its uploads, which a parallel build hides ([measurements](measurements.md#remote-cache-across-a-network)).
+  Each compilation opens its own connection, so over `https://` each one also makes a TLS
+  handshake; revocation of the server's certificate is not checked.
 - A restored dependency file is rewritten, not copied: the same dependencies, laid out differently.

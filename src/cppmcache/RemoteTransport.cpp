@@ -22,6 +22,13 @@
 #include <type_traits>
 #include <utility>
 
+// setsockopt and TCP_NODELAY; on Windows, stdnet has included Winsock already.
+#if !defined(_WIN32)
+    #include <netinet/in.h>
+    #include <netinet/tcp.h>
+    #include <sys/socket.h>
+#endif
+
 namespace {
 
 namespace net = stdnet;
@@ -100,6 +107,18 @@ Outcome<ValuesOf<Sender>> runFor(net::io_context& context, Sender sender, int ti
     return outcome;
 }
 
+// Turns Nagle's algorithm off; a failure only costs time.
+template <class Handle>
+void noDelay(Handle handle) noexcept {
+#if defined(_WIN32)
+    const BOOL on = TRUE;
+    ::setsockopt(handle, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof on);
+#else
+    const int on = 1;
+    ::setsockopt(handle, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+#endif
+}
+
 void describe(char* error, unsigned long long capacity, std::string_view message) noexcept {
     if (error == nullptr || capacity == 0) {
         return;
@@ -154,6 +173,7 @@ bool secureAvailable() noexcept {
 Connection* open(const char*        host,
                  unsigned short     port,
                  bool               secure,
+                 const char*        alpn,
                  const char*        authorities,
                  int                timeoutMilliseconds,
                  char*              error,
@@ -164,7 +184,7 @@ Connection* open(const char*        host,
 #if defined(CPPMCACHE_TLS)
             // No pin and no trust-verification sender: the engine authenticates the server with the
             // Web PKI, name and dates included.
-            security = net::security_parameters{}.alpn({"http/1.1"});
+            security = net::security_parameters{}.alpn({alpn});
             if (authorities != nullptr) {
                 std::error_code loading;
                 auto            roots = net::tls::certificate::all_from_pem_file(authorities, loading);
@@ -175,6 +195,7 @@ Connection* open(const char*        host,
                 security.trust_anchors(std::move(roots));
             }
 #else
+            (void)alpn;
             (void)authorities;
             describe(error, errorCapacity, "this cppmcache was built without TLS");
             return nullptr;
@@ -191,6 +212,10 @@ Connection* open(const char*        host,
             return nullptr;
         }
         connection->stream.emplace(std::move(std::get<0>(*outcome.value)));
+        // A request is written in one go, but TLS may split it into records: without this, Nagle's
+        // algorithm holds the last one back until the server acknowledges the first, and a server
+        // that delays its acknowledgements makes every request wait 40 ms.
+        noDelay(connection->stream->native_handle());
         return connection;
     } catch (const std::exception& exception) {
         describe(error, errorCapacity, exception.what());

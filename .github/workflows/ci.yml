@@ -164,8 +164,9 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-      # The same remote cache test, against a real server instead of the test one: over http, then
-      # over https with Basic authentication (the certificate of tests/integration/tls and an
+      # The same remote cache test, against a real server instead of the test one: over http,
+      # without and with compressed uploads, and over its gRPC interface; then over https and
+      # grpcs with Basic authentication (the certificate of tests/integration/tls and an
       # htpasswd file). The image is pinned by digest.
       - name: Test the remote cache against bazel-remote
         if: matrix.llvm == '21'
@@ -182,20 +183,29 @@ jobs:
             done
             curl -sf "$@" > /dev/null
           }
-          docker run -d --rm --name bazel-remote -p 127.0.0.1:19090:8080 "$BAZEL_REMOTE_IMAGE" --max_size=1 --dir=/data
+          docker run -d --rm --name bazel-remote -p 127.0.0.1:19090:8080 -p 127.0.0.1:19092:9092 "$BAZEL_REMOTE_IMAGE" --max_size=1 --dir=/data
           wait_for http://127.0.0.1:19090/status
           CPPMCACHE_TEST_REMOTE=http://127.0.0.1:19090 ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
+          # Again with zstd-compressed uploads, which bazel-remote decodes (and downloads are asked for
+          # compressed in both runs).
+          CPPMCACHE_REMOTE_COMPRESSION=zstd CPPMCACHE_TEST_REMOTE=http://127.0.0.1:19090 \
+            ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
+          CPPMCACHE_TEST_REMOTE=grpc://127.0.0.1:19092 ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
+          docker logs bazel-remote 2>&1 | grep -c ' GRPC ' | xargs echo "gRPC calls served by bazel-remote:"
           docker logs bazel-remote 2>&1 | grep -cE ' (GET|PUT|HEAD) ' | xargs echo "requests served by bazel-remote:"
           docker rm -f bazel-remote
 
           secrets="${RUNNER_TEMP}/bazel-remote-secrets"
           mkdir -p "$secrets"
           printf '%s:%s\n' "$TEST_USER" "$(openssl passwd -apr1 -salt cppmcache "$TEST_PASSWORD")" > "${secrets}/htpasswd"
-          docker run -d --rm --name bazel-remote-tls -p 127.0.0.1:19091:8080 \
+          docker run -d --rm --name bazel-remote-tls -p 127.0.0.1:19091:8080 -p 127.0.0.1:19093:9092 \
             -v "${PWD}/tests/integration/tls:/tls:ro" -v "${secrets}:/secrets:ro" "$BAZEL_REMOTE_IMAGE" --max_size=1 --dir=/data \
             --tls_cert_file=/tls/server.pem --tls_key_file=/tls/server.key --htpasswd_file=/secrets/htpasswd
           wait_for --cacert tests/integration/tls/ca.pem -u "${TEST_USER}:${TEST_PASSWORD}" https://127.0.0.1:19091/status
           CPPMCACHE_TEST_REMOTE=https://127.0.0.1:19091 CPPMCACHE_TEST_CA="${PWD}/tests/integration/tls/ca.pem" \
+            CPPMCACHE_TEST_USER="$TEST_USER" CPPMCACHE_TEST_PASSWORD="$TEST_PASSWORD" \
+            ctest --test-dir build -R 'integration\.remote\.https-basic' --output-on-failure
+          CPPMCACHE_TEST_REMOTE=grpcs://127.0.0.1:19093 CPPMCACHE_TEST_CA="${PWD}/tests/integration/tls/ca.pem" \
             CPPMCACHE_TEST_USER="$TEST_USER" CPPMCACHE_TEST_PASSWORD="$TEST_PASSWORD" \
             ctest --test-dir build -R 'integration\.remote\.https-basic' --output-on-failure
           docker logs bazel-remote-tls 2>&1 | grep -cE ' (GET|PUT|HEAD) ' | xargs echo "requests served by bazel-remote over https:"

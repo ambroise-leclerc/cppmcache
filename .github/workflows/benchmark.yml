@@ -330,7 +330,7 @@ jobs:
       - name: Checkout MduX
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Compliatory/MduX
+          repository: ambroise-leclerc/MduX
           ref: ${{ inputs.mdux-ref }}
           path: mdux
           persist-credentials: false
@@ -435,7 +435,7 @@ jobs:
       - name: Checkout MduX
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Compliatory/MduX
+          repository: ambroise-leclerc/MduX
           ref: ${{ inputs.mdux-ref }}
           path: mdux
           persist-credentials: false

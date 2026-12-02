@@ -43,8 +43,10 @@ struct Config {
     std::string remoteUrl;
     // A PEM file of the only roots trusted over https, empty for the system's.
     std::string remoteAuthorities;
-    bool        remoteReadOnly      = false;
-    int         remoteTimeoutMillis = 10'000;
+    // Content blobs are uploaded zstd-compressed (CPPMCACHE_REMOTE_COMPRESSION=zstd).
+    bool remoteCompression   = false;
+    bool remoteReadOnly      = false;
+    int  remoteTimeoutMillis = 10'000;
     // Size beyond which the least recently used entries are evicted, in bytes. Zero: no limit.
     std::uintmax_t maxSize = std::uintmax_t{5} << 30;
 };
@@ -129,6 +131,7 @@ Config loadConfig() {
         config.remoteUrl = *remote;
     }
     config.remoteAuthorities = environment("CPPMCACHE_REMOTE_CA_CERT").value_or("");
+    config.remoteCompression = environment("CPPMCACHE_REMOTE_COMPRESSION").value_or("") == "zstd";
     config.remoteReadOnly    = environment("CPPMCACHE_REMOTE_READ_ONLY").has_value();
     if (const auto timeout = environment("CPPMCACHE_REMOTE_TIMEOUT_MS")) {
         int value = 0;

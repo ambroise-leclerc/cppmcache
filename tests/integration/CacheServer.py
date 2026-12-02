@@ -30,6 +30,7 @@ import base64
 import hashlib
 import os
 import re
+import socket
 import ssl
 import subprocess
 import sys
@@ -44,6 +45,7 @@ class CacheHandler(BaseHTTPRequestHandler):
     blobs: dict[str, bytes] = {}
     lock = threading.Lock()
     chunked = False
+    close = False  # close the connection after every response, as an HTTP/1.0 server would
     authorization: str | None = None  # the Authorization header every request must carry
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - name imposed by the base class
@@ -52,6 +54,10 @@ class CacheHandler(BaseHTTPRequestHandler):
 
     def reply(self, status: int, body: bytes = b"", *, head: bool = False) -> None:
         self.send_response(status)
+        if self.close:
+            # The rest of a pipelined batch is left unread: the client must send it again.
+            self.send_header("Connection", "close")
+            self.close_connection = True
         if self.chunked and body and not head:
             # Exercises the client's chunked decoding: the body is sent in two chunks.
             self.send_header("Transfer-Encoding", "chunked")
@@ -66,6 +72,12 @@ class CacheHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if not head:
             self.wfile.write(body)
+
+    def setup(self) -> None:
+        super().setup()
+        # Responses to pipelined requests are small writes in a row: without this, Nagle's algorithm
+        # holds each one until the client acknowledges the previous one, 40 ms later.
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
     def authorised(self) -> bool:
         if self.authorization is None or self.headers.get("Authorization") == self.authorization:
@@ -116,6 +128,7 @@ def main() -> int:
     parser.add_argument("--serve", action="store_true", help="only serve, until interrupted")
     parser.add_argument("--port", type=int, default=0, help="port to listen on (default: a free one)")
     parser.add_argument("--chunked", action="store_true", help="answer GET requests with chunked bodies")
+    parser.add_argument("--close", action="store_true", help="close the connection after every response")
     parser.add_argument("--tls", action="store_true", help="speak HTTPS with the certificate of tests/integration/tls")
     credentials = parser.add_mutually_exclusive_group()
     credentials.add_argument("--token", help="require this bearer token")
@@ -128,6 +141,7 @@ def main() -> int:
         return subprocess.run(command, check=False).returncode
 
     CacheHandler.chunked = args.chunked
+    CacheHandler.close = args.close
     passed: dict[str, str] = {}
     if args.token:
         CacheHandler.authorization = f"Bearer {args.token}"
@@ -136,6 +150,9 @@ def main() -> int:
         user, _, password = args.basic.partition(":")
         CacheHandler.authorization = "Basic " + base64.b64encode(args.basic.encode()).decode()
         passed.update(CPPMCACHE_TEST_USER=user, CPPMCACHE_TEST_PASSWORD=password)
+    # A parallel build opens dozens of connections at once: socketserver's backlog of 5 makes
+    # Windows refuse the others and retry them hundreds of milliseconds later.
+    ThreadingHTTPServer.request_queue_size = 128
     server = ThreadingHTTPServer(("127.0.0.1", args.port), CacheHandler)
     scheme = "http"
     if args.tls:
