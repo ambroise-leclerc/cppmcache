@@ -39,8 +39,10 @@ struct Config {
     fs::path baseDirectory;
     // The compiler is identified by the digest of its executable instead of its path, size and date.
     bool compilerCheckContent = false;
-    // Remote cache: an http:// URL, empty when there is none.
+    // Remote cache: an http:// or https:// URL, empty when there is none.
     std::string remoteUrl;
+    // A PEM file of the only roots trusted over https, empty for the system's.
+    std::string remoteAuthorities;
     bool        remoteReadOnly      = false;
     int         remoteTimeoutMillis = 10'000;
     // Size beyond which the least recently used entries are evicted, in bytes. Zero: no limit.
@@ -126,7 +128,8 @@ Config loadConfig() {
     if (const auto remote = environment("CPPMCACHE_REMOTE")) {
         config.remoteUrl = *remote;
     }
-    config.remoteReadOnly = environment("CPPMCACHE_REMOTE_READ_ONLY").has_value();
+    config.remoteAuthorities = environment("CPPMCACHE_REMOTE_CA_CERT").value_or("");
+    config.remoteReadOnly    = environment("CPPMCACHE_REMOTE_READ_ONLY").has_value();
     if (const auto timeout = environment("CPPMCACHE_REMOTE_TIMEOUT_MS")) {
         int value = 0;
         if (std::from_chars(timeout->data(), timeout->data() + timeout->size(), value).ec == std::errc{} && value > 0) {

@@ -143,12 +143,47 @@ bool available() noexcept {
     return true;
 }
 
-Connection* open(const char* host, unsigned short port, int timeoutMilliseconds, char* error, unsigned long long errorCapacity) noexcept {
+bool secureAvailable() noexcept {
+#if defined(CPPMCACHE_TLS)
+    return true;
+#else
+    return false;
+#endif
+}
+
+Connection* open(const char*        host,
+                 unsigned short     port,
+                 bool               secure,
+                 const char*        authorities,
+                 int                timeoutMilliseconds,
+                 char*              error,
+                 unsigned long long errorCapacity) noexcept {
     try {
+        auto security = net::security_parameters::disabled();
+        if (secure) {
+#if defined(CPPMCACHE_TLS)
+            // No pin and no trust-verification sender: the engine authenticates the server with the
+            // Web PKI, name and dates included.
+            security = net::security_parameters{}.alpn({"http/1.1"});
+            if (authorities != nullptr) {
+                std::error_code loading;
+                auto            roots = net::tls::certificate::all_from_pem_file(authorities, loading);
+                if (loading) {
+                    describe(error, errorCapacity, std::string{"cannot load the certificates of "} + authorities + ": " + loading.message());
+                    return nullptr;
+                }
+                security.trust_anchors(std::move(roots));
+            }
+#else
+            (void)authorities;
+            describe(error, errorCapacity, "this cppmcache was built without TLS");
+            return nullptr;
+#endif
+        }
         auto               connection = new Connection;
         net::preconnection preconnection(net::remote_endpoint().with_hostname(host).with_port(port),
                                          net::transport_properties::reliable_stream(),
-                                         net::security_parameters::disabled());
+                                         std::move(security));
         auto outcome = runFor(connection->context, net::initiate(connection->context.get_scheduler(), std::move(preconnection)), timeoutMilliseconds);
         if (!outcome.value) {
             describe(error, errorCapacity, failure(outcome));

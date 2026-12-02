@@ -153,10 +153,20 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
     if(remote_family STREQUAL "gnu")
         set(remote_family gcc)
     endif()
-    foreach(encoding plain chunked)
+    # https-token and https-basic: TLS with the test root of integration/tls, and a server that
+    # requires credentials. They need a cppmcache built with TLS.
+    set(remote_variants plain chunked)
+    if(NOT cppmcache_tls_engine STREQUAL "OFF")
+        list(APPEND remote_variants https-token https-basic)
+    endif()
+    foreach(encoding IN LISTS remote_variants)
         set(server_options "")
         if(encoding STREQUAL "chunked")
             set(server_options --chunked)
+        elseif(encoding STREQUAL "https-token")
+            set(server_options --tls --token test-token-a1b2c3)
+        elseif(encoding STREQUAL "https-basic")
+            set(server_options --tls --basic tester:test-password-d4e5f6)
         endif()
         add_test(NAME integration.remote.${encoding}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/CacheServer.py ${server_options} --

@@ -41,6 +41,8 @@ endif()
 option(CPPMCACHE_BUILD_TESTS "Build the cppmcache test suite" ${PROJECT_IS_TOP_LEVEL})
 option(CPPMCACHE_INSTALL "Generate the install rules of cppmcache" ${PROJECT_IS_TOP_LEVEL})
 option(CPPMCACHE_REMOTE "Build the remote cache client (fetches stdnet)" ON)
+set(CPPMCACHE_TLS "AUTO" CACHE STRING "TLS of the remote cache: AUTO, openssl, schannel (Windows) or OFF")
+set_property(CACHE CPPMCACHE_TLS PROPERTY STRINGS AUTO openssl schannel OFF)
 option(CPPMCACHE_GLIBC_COMPAT "Linux: let a binary linked with a static libstdc++ run with glibc 2.35 (src/GlibcCompat.cpp)" OFF)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake)
@@ -82,17 +84,60 @@ cppmcache_configure_target(cppmcache_core)
 # a header-based library. It is confined to one classic translation unit, because the modules use
 # `import std;` and must not also include the standard library. Pinned by commit, not by branch.
 if(CPPMCACHE_REMOTE)
+    # `https://` URLs need a TLS engine of stdnet. AUTO takes Schannel on Windows, which ships with
+    # the system, and OpenSSL 3 elsewhere when it is installed; without it the client speaks
+    # `http://` only, so that a project importing cppmcache does not fail for want of OpenSSL.
+    set(cppmcache_tls_engine "${CPPMCACHE_TLS}")
+    if(cppmcache_tls_engine STREQUAL "AUTO")
+        if(WIN32)
+            set(cppmcache_tls_engine schannel)
+        else()
+            find_package(OpenSSL 3.0 QUIET)
+            if(OpenSSL_FOUND)
+                set(cppmcache_tls_engine openssl)
+            else()
+                set(cppmcache_tls_engine OFF)
+                message(STATUS "cppmcache: OpenSSL 3 not found, the remote cache will accept http:// URLs only")
+            endif()
+        endif()
+    endif()
+    if(NOT cppmcache_tls_engine MATCHES "^(openssl|schannel|OFF)$")
+        message(FATAL_ERROR "CPPMCACHE_TLS must be AUTO, openssl, schannel or OFF, not '${CPPMCACHE_TLS}'")
+    endif()
+    if(cppmcache_tls_engine STREQUAL "OFF")
+        set(cppmcache_stdnet_engine none)
+    else()
+        set(cppmcache_stdnet_engine ${cppmcache_tls_engine})
+    endif()
     CPMAddPackage(
         NAME stdnet
         GITHUB_REPOSITORY ambroise-leclerc/stdnet
-        # develop, after v0.2
-        GIT_TAG 9f383d857e60b184a4f8b373f6c8aba99f93674d
+        # v0.4
+        GIT_TAG a049b8436ed4ce08596a3dd6039d3424d5804cb9
         # Its headers are not held to this project's warning level.
         SYSTEM YES
         OPTIONS
             "STDNET_BUILD_TESTS OFF"
             "STDNET_BUILD_EXAMPLES OFF"
+            "STDNET_TLS_ENGINE ${cppmcache_stdnet_engine}"
     )
+    # A project that added stdnet before cppmcache chose its engine, and CPM reuses that stdnet:
+    # follow its choice, unless CPPMCACHE_TLS asked for another one.
+    if(NOT stdnet_ADDED)
+        # The value stdnet's own directory saw: CPM passes options as variables, which the cache
+        # does not reflect.
+        get_directory_property(cppmcache_existing_engine DIRECTORY "${stdnet_SOURCE_DIR}" DEFINITION STDNET_TLS_ENGINE)
+        set(cppmcache_existing_label "${cppmcache_existing_engine}")
+        if(NOT cppmcache_existing_engine MATCHES "^(openssl|schannel)$")
+            # The built-in and mbedTLS engines have no system roots to authenticate a server with.
+            set(cppmcache_existing_engine OFF)
+        endif()
+        if(NOT CPPMCACHE_TLS STREQUAL "AUTO" AND NOT CPPMCACHE_TLS STREQUAL cppmcache_existing_engine)
+            message(FATAL_ERROR "CPPMCACHE_TLS is ${CPPMCACHE_TLS}, but stdnet was already added with STDNET_TLS_ENGINE "
+                "'${cppmcache_existing_label}': set CPPMCACHE_TLS to AUTO, or add stdnet with the same engine")
+        endif()
+        set(cppmcache_tls_engine ${cppmcache_existing_engine})
+    endif()
     set(cppmcache_transport src/cppmcache/RemoteTransport.cpp)
 else()
     set(cppmcache_transport src/cppmcache/RemoteTransportDisabled.cpp)
@@ -103,6 +148,10 @@ target_sources(cppmcache_core PRIVATE ${cppmcache_transport} src/cppmcache/Sha25
 set_source_files_properties(${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 if(CPPMCACHE_REMOTE)
     target_link_libraries(cppmcache_core PRIVATE stdnet::stdnet)
+    if(NOT cppmcache_tls_engine STREQUAL "OFF")
+        set_property(SOURCE ${cppmcache_transport} APPEND PROPERTY COMPILE_DEFINITIONS CPPMCACHE_TLS=1)
+    endif()
+    message(STATUS "cppmcache: TLS of the remote cache: ${cppmcache_tls_engine}")
 endif()
 
 add_executable(cppmcache src/Main.cpp)

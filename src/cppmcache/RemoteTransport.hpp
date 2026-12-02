@@ -18,8 +18,19 @@ struct Connection;
 // Whether this build of cppmcache contains a transport at all.
 bool available() noexcept;
 
-// Connects to host:port. Returns nothing on failure, with a message in `error`.
-Connection* open(const char* host, unsigned short port, int timeoutMilliseconds, char* error, unsigned long long errorCapacity) noexcept;
+// Whether this build can open TLS connections.
+bool secureAvailable() noexcept;
+
+// Connects to host:port. With `secure`, the connection is TLS and the server is authenticated by
+// the Web PKI: against the system's roots, or only against the certificates of the PEM file
+// `authorities` when it is not null. Returns nothing on failure, with a message in `error`.
+Connection* open(const char*        host,
+                 unsigned short     port,
+                 bool               secure,
+                 const char*        authorities,
+                 int                timeoutMilliseconds,
+                 char*              error,
+                 unsigned long long errorCapacity) noexcept;
 
 // Sends the whole buffer. Returns false on failure or timeout, with a message in `error`.
 bool sendAll(Connection*        connection,

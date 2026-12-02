@@ -5,7 +5,9 @@
 
 The archive is named cppmcache-<version>-<platform> and holds bin/cppmcache, the licence and the
 README. It is then unpacked elsewhere, and the unpacked binary compiles the modules project of the
-integration tests through the given compiler: what is published is what was tested.
+integration tests through the given compiler, runs the remote cache test over https, and reaches a
+public https server with the system's roots (tools/check_tls.py): what is published is what was
+tested.
 
     tools/package_release.py --binary build/cppmcache --platform linux-x86_64 --compiler g++ --family gcc
 
@@ -90,7 +92,20 @@ def main() -> int:
                 "-P", str(ROOT / "tests" / "integration" / "Modules.cmake"),
             ]
             subprocess.run(command, check=True)
-    print(f"{name}: the packaged binary passed the modules integration test")
+        # TLS, first with the test root and credentials, then with the roots of this machine.
+        subprocess.run(
+            [
+                sys.executable, str(ROOT / "tests" / "integration" / "CacheServer.py"), "--tls", "--token", "release-check", "--",
+                "cmake", f"-DCPPMCACHE={unpacked.as_posix()}", f"-DCOMPILER={Path(compiler).as_posix()}", f"-DFAMILY={args.family}",
+                f"-DWORK_DIR={(Path(unpack_root) / 'work-remote').as_posix()}", "-P", str(ROOT / "tests" / "integration" / "Remote.cmake"),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_tls.py"), "--binary", str(unpacked), "--compiler", compiler, "--family", args.family],
+            check=True,
+        )
+    print(f"{name}: the packaged binary passed the modules, remote and TLS tests")
     return 0
 
 

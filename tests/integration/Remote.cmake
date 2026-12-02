@@ -10,6 +10,11 @@
 # The URL of the server is read from the CPPMCACHE_TEST_REMOTE environment variable, which
 # CacheServer.py sets. The server may be shared and persistent (a bazel-remote in CI), so every run
 # compiles with a unique macro definition: its keys cannot have been stored by an earlier run.
+#
+# Over https, CPPMCACHE_TEST_CA names the root that the server's certificate chains to. Credentials
+# that the server requires are read from CPPMCACHE_TEST_TOKEN, or CPPMCACHE_TEST_USER and
+# CPPMCACHE_TEST_PASSWORD; the script then also checks that a wrong root and wrong credentials
+# only cost remote errors, and that no secret reaches the log.
 
 foreach(required CPPMCACHE COMPILER FAMILY WORK_DIR)
     if(NOT DEFINED ${required})
@@ -21,6 +26,11 @@ if(NOT DEFINED ENV{CPPMCACHE_TEST_REMOTE})
 endif()
 set(REMOTE "$ENV{CPPMCACHE_TEST_REMOTE}")
 set(VARIANT plain)
+set(CA "$ENV{CPPMCACHE_TEST_CA}")
+set(TOKEN "$ENV{CPPMCACHE_TEST_TOKEN}")
+set(USER "$ENV{CPPMCACHE_TEST_USER}")
+set(PASSWORD "$ENV{CPPMCACHE_TEST_PASSWORD}")
+set(LOG "${WORK_DIR}/cppmcache.log")
 
 include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
 
@@ -35,15 +45,29 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}/out")
 
 # Switches to the local cache directory of one machine. Extra arguments are added to the
-# environment of cppmcache.
+# environment of cppmcache, after the root and the credentials of the server, which they can
+# override (NO_CREDENTIALS leaves the latter out).
 function(use_machine name)
     set(remote "CPPMCACHE_REMOTE=${REMOTE}")
     if("NO_REMOTE" IN_LIST ARGN)
         set(remote --unset=CPPMCACHE_REMOTE)
         list(REMOVE_ITEM ARGN NO_REMOTE)
     endif()
-    set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache-${name}" ${remote} --unset=CPPMCACHE_DISABLE
-        --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_LOG --unset=CPPMCACHE_REMOTE_READ_ONLY ${ARGN} PARENT_SCOPE)
+    set(access --unset=CPPMCACHE_REMOTE_CA_CERT)
+    if(CA)
+        set(access "CPPMCACHE_REMOTE_CA_CERT=${CA}")
+    endif()
+    list(APPEND access --unset=CPPMCACHE_REMOTE_TOKEN --unset=CPPMCACHE_REMOTE_TOKEN_FILE --unset=CPPMCACHE_REMOTE_USER
+        --unset=CPPMCACHE_REMOTE_PASSWORD --unset=CPPMCACHE_REMOTE_PASSWORD_FILE)
+    if("NO_CREDENTIALS" IN_LIST ARGN)
+        list(REMOVE_ITEM ARGN NO_CREDENTIALS)
+    elseif(TOKEN)
+        list(APPEND access "CPPMCACHE_REMOTE_TOKEN=${TOKEN}")
+    elseif(USER)
+        list(APPEND access "CPPMCACHE_REMOTE_USER=${USER}" "CPPMCACHE_REMOTE_PASSWORD=${PASSWORD}")
+    endif()
+    set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache-${name}" ${remote} ${access} "CPPMCACHE_LOG=${LOG}"
+        --unset=CPPMCACHE_DISABLE --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_REMOTE_READ_ONLY ${ARGN} PARENT_SCOPE)
 endfunction()
 
 function(expect_counter name expected)
@@ -112,6 +136,66 @@ use_machine(E)
 compile(api.cppm out/api.${OBJ} hit)
 compile(api_impl.cpp out/api_impl.${OBJ} miss)
 
+# A request refused by the server, or a connection that fails, costs a remote error and a miss.
+function(expect_remote_failure source object pattern)
+    read_counter(remote_error before)
+    compile(${source} ${object} miss)
+    read_counter(remote_error after)
+    if(NOT after GREATER before)
+        message(FATAL_ERROR "${source}: a remote error was expected")
+    endif()
+    file(READ "${LOG}" log)
+    if(NOT log MATCHES "${pattern}")
+        message(FATAL_ERROR "${source}: the log does not say '${pattern}':\n${log}")
+    endif()
+endfunction()
+
+if(REMOTE MATCHES "^https://")
+    message(STATUS "6b. over https, a server whose root is not trusted is refused")
+    write_implementation(11)
+    use_machine(G)
+    compile(api.cppm out/api.${OBJ} hit)
+    use_machine(G --unset=CPPMCACHE_REMOTE_CA_CERT)
+    expect_remote_failure(api_impl.cpp out/api_impl.${OBJ} "remote error")
+    use_machine(G "CPPMCACHE_REMOTE_CA_CERT=${WORK_DIR}/missing.pem")
+    write_implementation(12)
+    expect_remote_failure(api_impl.cpp out/api_impl.${OBJ} "cannot load the certificates")
+endif()
+
+if(TOKEN OR USER)
+    message(STATUS "6c. wrong credentials are refused by the server; credentials can be read from files")
+    write_implementation(13)
+    set(wrong_secret "wrong-secret-${run_id}")
+    if(TOKEN)
+        use_machine(H NO_CREDENTIALS "CPPMCACHE_REMOTE_TOKEN=${wrong_secret}")
+    else()
+        use_machine(H NO_CREDENTIALS "CPPMCACHE_REMOTE_USER=${USER}" "CPPMCACHE_REMOTE_PASSWORD=${wrong_secret}")
+    endif()
+    expect_remote_failure(api.cppm out/api.${OBJ} "HTTP status 401")
+    use_machine(H NO_CREDENTIALS)
+    write_implementation(14)
+    expect_remote_failure(api_impl.cpp out/api_impl.${OBJ} "HTTP status 401")
+
+    set(secret_file "${WORK_DIR}/secret")
+    if(TOKEN)
+        file(WRITE "${secret_file}" "${TOKEN}\n")
+        use_machine(I NO_CREDENTIALS "CPPMCACHE_REMOTE_TOKEN_FILE=${secret_file}")
+    else()
+        file(WRITE "${secret_file}" "${PASSWORD}\n")
+        use_machine(I NO_CREDENTIALS "CPPMCACHE_REMOTE_USER=${USER}" "CPPMCACHE_REMOTE_PASSWORD_FILE=${secret_file}")
+    endif()
+    compile(api.cppm out/api.${OBJ} hit)
+    expect_counter(remote_hit 1)
+    expect_counter(remote_error 0)
+
+    file(READ "${LOG}" log)
+    foreach(secret IN ITEMS "${TOKEN}" "${PASSWORD}" "${wrong_secret}")
+        if(secret AND log MATCHES "${secret}")
+            message(FATAL_ERROR "a secret reached the log:\n${log}")
+        endif()
+    endforeach()
+endif()
+
 message(STATUS "7. an unreachable server never fails a compilation")
 write_implementation(7)
 set(REMOTE "http://127.0.0.1:9")
@@ -125,5 +209,12 @@ endif()
 set(REMOTE "not-a-url")
 use_machine(F)
 compile(api.cppm out/api.${OBJ} hit)
+set(REMOTE "https://user:in-url-${run_id}@127.0.0.1:9")
+use_machine(F)
+compile(api.cppm out/api.${OBJ} hit)
+file(READ "${LOG}" log)
+if(log MATCHES "in-url-${run_id}" OR NOT log MATCHES "holds credentials")
+    message(FATAL_ERROR "a password in the URL was repeated in the log, or not reported:\n${log}")
+endif()
 
 message(STATUS "remote cache integration test (${FAMILY}) passed")

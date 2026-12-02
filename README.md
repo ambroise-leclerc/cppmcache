@@ -112,11 +112,12 @@ PDB shared by the compilations of a target. Configure with
 | To share between…           | Set                                                              |
 |-----------------------------|------------------------------------------------------------------|
 | checkouts, or CI runners    | `CPPMCACHE_BASEDIR` to the root of the project: paths under it become relative |
-| machines                    | `CPPMCACHE_REMOTE=http://host:port`, a [bazel-remote](https://github.com/buchgr/bazel-remote) or any server of Bazel's HTTP caching protocol |
+| machines                    | `CPPMCACHE_REMOTE=https://host[:port]` (or `http://`), a [bazel-remote](https://github.com/buchgr/bazel-remote) or any server of Bazel's HTTP caching protocol |
 | machines with different compiler dates | `CPPMCACHE_COMPILERCHECK=content`                     |
 
-The remote cache has no TLS and no authentication yet: use it on a network you trust. Details are
-in [docs/usage.md](docs/usage.md).
+Over `https://` the server's certificate is checked against the system's roots, and credentials
+come from the environment or from files, never from the URL. Details are in
+[docs/usage.md](docs/usage.md#sharing-a-cache-between-machines).
 
 ## Configuration
 
@@ -126,7 +127,10 @@ in [docs/usage.md](docs/usage.md).
 | `CPPMCACHE_MAXSIZE`           | size of the local cache beyond which the entries used least recently are evicted: `500M`, `5G`, `0` for no limit (default: `5G`, powers of 1024) |
 | `CPPMCACHE_BASEDIR`           | absolute directory under which paths are made relative          |
 | `CPPMCACHE_COMPILERCHECK`     | `content`: identify the compiler by the digest of its executable |
-| `CPPMCACHE_REMOTE`            | URL of a remote cache                                           |
+| `CPPMCACHE_REMOTE`            | URL of a remote cache, `http://` or `https://`                  |
+| `CPPMCACHE_REMOTE_TOKEN`      | bearer token sent to the remote cache (or `CPPMCACHE_REMOTE_TOKEN_FILE`, a file that holds it) |
+| `CPPMCACHE_REMOTE_USER`, `CPPMCACHE_REMOTE_PASSWORD` | Basic authentication with the remote cache (or `CPPMCACHE_REMOTE_PASSWORD_FILE`) |
+| `CPPMCACHE_REMOTE_CA_CERT`    | PEM file of the only roots trusted over `https://` (default: the system's) |
 | `CPPMCACHE_REMOTE_READ_ONLY`  | fetch from the remote cache but never publish to it             |
 | `CPPMCACHE_REMOTE_TIMEOUT_MS` | time allowed for one remote operation (default: 10000)          |
 | `CPPMCACHE_LOG`               | file to which each call appends its outcome, the reason and the time of each phase ([format](docs/usage.md#reading-the-log)) |
