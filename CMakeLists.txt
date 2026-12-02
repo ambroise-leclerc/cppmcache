@@ -114,8 +114,8 @@ if(CPPMCACHE_REMOTE)
     CPMAddPackage(
         NAME stdnet
         GITHUB_REPOSITORY ambroise-leclerc/stdnet
-        # v0.4
-        GIT_TAG a049b8436ed4ce08596a3dd6039d3424d5804cb9
+        # v0.5
+        GIT_TAG 433fd33b47b79b80d75b26e9d7edbe319c6cafb8
         # Its headers are not held to this project's warning level.
         SYSTEM YES
         OPTIONS
