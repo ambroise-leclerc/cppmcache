@@ -155,7 +155,9 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
     endif()
     # https-token and https-basic: TLS with the test root of integration/tls, and a server that
     # requires credentials. They need a cppmcache built with TLS.
-    set(remote_variants plain chunked)
+    # close: a server that closes the connection after every response, which interrupts every
+    # pipelined batch.
+    set(remote_variants plain chunked close)
     if(NOT cppmcache_tls_engine STREQUAL "OFF")
         list(APPEND remote_variants https-token https-basic)
     endif()
@@ -163,6 +165,8 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
         set(server_options "")
         if(encoding STREQUAL "chunked")
             set(server_options --chunked)
+        elseif(encoding STREQUAL "close")
+            set(server_options --close)
         elseif(encoding STREQUAL "https-token")
             set(server_options --tls --token test-token-a1b2c3)
         elseif(encoding STREQUAL "https-basic")

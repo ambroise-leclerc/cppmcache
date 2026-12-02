@@ -2,8 +2,10 @@
 // Copyright (C) 2026 Ambroise Leclerc
 /**
  * @file RemoteTransportDisabled.cpp
- * @brief Stand-in for the transport of the remote cache in a build configured without it.
+ * @brief Stand-ins for the transport and the compression of the remote cache in a build
+ * configured without it.
  */
+#include "Compression.hpp"
 #include "RemoteTransport.hpp"
 
 namespace cppmcache::transport {
@@ -51,3 +53,25 @@ long long receiveSome(Connection*, char*, unsigned long long, int, char* error, 
 void close(Connection*) noexcept {}
 
 }  // namespace cppmcache::transport
+
+// Without the remote cache, nothing is compressed either.
+
+namespace cppmcache::compression {
+
+bool available() noexcept {
+    return false;
+}
+
+unsigned long long bound(unsigned long long) noexcept {
+    return 0;
+}
+
+long long compress(const char*, unsigned long long, char*, unsigned long long, int) noexcept {
+    return -1;
+}
+
+long long decompress(const char*, unsigned long long, unsigned long long, Grow, void*) noexcept {
+    return -1;
+}
+
+}  // namespace cppmcache::compression

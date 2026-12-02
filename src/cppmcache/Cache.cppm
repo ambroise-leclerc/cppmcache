@@ -530,7 +530,7 @@ std::optional<std::string> fetchBlob(Context& context, const Digest& digest) {
     if (context.remote == nullptr) {
         return std::nullopt;
     }
-    auto content = context.remote->get("cas", digest.hash);
+    auto content = context.remote->get("cas", digest.hash, digest.size);
     if (!content) {
         return std::nullopt;
     }
@@ -541,6 +541,31 @@ std::optional<std::string> fetchBlob(Context& context, const Digest& digest) {
     }
     context.store.casPut(*content);
     return content;
+}
+
+// Fetches blobs that the local CAS lacks from the remote cache, in one batch, checks them against
+// their digests and keeps them locally. False unless all of them arrived intact.
+bool fetchBlobs(Context& context, std::span<const Digest> digests) {
+    if (context.remote == nullptr) {
+        return false;
+    }
+    std::vector<RemoteCache::Operation> operations;
+    for (const auto& digest : digests) {
+        operations.push_back(RemoteCache::getting("cas", digest.hash, digest.size));
+    }
+    context.remote->run(operations);
+    for (std::size_t i = 0; i < digests.size(); ++i) {
+        if (!operations[i].found) {
+            return false;
+        }
+        if (digestOf(operations[i].content) != digests[i]) {
+            context.log("remote error", std::format("remote blob {} does not match its digest", digests[i].hash));
+            context.store.count("remote_error");
+            return false;
+        }
+        context.store.casPut(operations[i].content);
+    }
+    return true;
 }
 
 // The manifest the remote cache holds for the current manifest key. A manifest is not a REAPI
@@ -978,16 +1003,21 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
     if (!result || result->exitCode != 0) {
         return std::nullopt;
     }
+    // The outputs this machine lacks are asked for in one batch.
+    std::vector<Digest> missing;
     for (const auto& file : result->outputFiles) {
         if (!context.outputPath(file.path).has_value()) {
             return std::nullopt;
         }
         if (!store.casHas(file.digest)) {
-            if (!fetchBlob(context, file.digest)) {
-                return std::nullopt;
-            }
-            fromRemote = true;
+            missing.push_back(file.digest);
         }
+    }
+    if (!missing.empty()) {
+        if (!fetchBlobs(context, missing)) {
+            return std::nullopt;
+        }
+        fromRemote = true;
     }
     if (fromRemote) {
         store.actionPut(actionDigest, *resultBytes);
@@ -1067,38 +1097,106 @@ std::optional<int> lookup(Context& context) {
 }
 
 // Publishes a freshly stored result to the remote cache: the output blobs, the ActionResult, then
-// the manifest, merged with the one the server already holds.
+// the manifest, merged with the one the server already holds. The requests go in four batches,
+// each one round trip: what the server lacks and its manifest; the missing blobs and the content of
+// that manifest; the ActionResult and the merged manifest; the entry that points to that manifest.
+// Nothing is published before what it refers to has been stored.
 void upload(Context& context, const std::vector<ManifestEntry>& localEntries, const Digest& actionDigest, const ActionResult& result) {
+    using Operation     = RemoteCache::Operation;
     RemoteCache& remote = *context.remote;
-    bool         stored = true;
+    const auto   count  = result.outputFiles.size();
+
+    std::vector<Operation> probe;
     for (const auto& file : result.outputFiles) {
-        if (remote.has("cas", file.digest.hash)) {
-            continue;
-        }
-        const auto content = readFile(context.store.casPath(file.digest));
-        stored             = stored && content && remote.put("cas", file.digest.hash, *content);
+        probe.push_back(RemoteCache::checking("cas", file.digest.hash));
     }
-    stored = stored && remote.put("ac", actionDigest.hash, result.encode());
-    if (stored) {
-        // Entries the server knows and this machine does not are kept, as the oldest ones.
-        std::vector<ManifestEntry> merged;
-        if (const auto known = remoteManifest(context)) {
-            for (auto& entry : decodeManifest(*known)) {
-                if (!std::ranges::contains(localEntries, entry)) {
-                    merged.push_back(std::move(entry));
-                }
+    probe.push_back(RemoteCache::getting("ac", context.manifestKey));
+    remote.run(probe);
+
+    // The server's manifest, from the local CAS when this machine has it.
+    std::optional<std::string> known;
+    std::optional<Digest>      knownDigest;
+    if (const auto holder = probe.back().found ? ActionResult::decode(probe.back().content) : std::nullopt) {
+        for (const auto& file : holder->outputFiles) {
+            if (file.path == manifestOutput) {
+                knownDigest = file.digest;
             }
         }
-        merged.insert(merged.end(), localEntries.begin(), localEntries.end());
-        if (merged.size() > maxManifestEntries) {
-            merged.erase(merged.begin(), merged.end() - static_cast<std::ptrdiff_t>(maxManifestEntries));
-        }
-        const std::string manifest = encodeManifest(merged);
-        ActionResult      holder;
-        holder.outputFiles.push_back({std::string{manifestOutput}, digestOf(manifest)});
-        stored = remote.put("cas", holder.outputFiles.front().digest.hash, manifest) && remote.put("ac", context.manifestKey, holder.encode());
     }
-    if (stored) {
+    if (knownDigest && context.store.casHas(*knownDigest)) {
+        known = readFile(context.store.casPath(*knownDigest));
+        // A damaged local copy must not replace the server's manifest with what it holds.
+        if (known && digestOf(*known) != *knownDigest) {
+            known.reset();
+        }
+    }
+
+    // The contents are kept here while the batch refers to them: reserved, so never moved.
+    std::vector<std::string> contents;
+    contents.reserve(count);
+    std::vector<Operation> blobs;
+    bool                   stored = true;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (probe[i].found) {
+            continue;
+        }
+        auto content = readFile(context.store.casPath(result.outputFiles[i].digest));
+        if (!content) {
+            stored = false;
+            break;
+        }
+        contents.push_back(std::move(*content));
+        blobs.push_back(RemoteCache::putting("cas", result.outputFiles[i].digest.hash, contents.back()));
+    }
+    // Last in the batch: the only request whose answer may be large.
+    const bool fetchKnown = stored && knownDigest && !known;
+    if (fetchKnown) {
+        blobs.push_back(RemoteCache::getting("cas", knownDigest->hash, knownDigest->size));
+    }
+    if (!blobs.empty() && stored) {
+        remote.run(blobs);
+    }
+    for (std::size_t i = 0; stored && i < contents.size(); ++i) {
+        stored = blobs[i].found;
+    }
+    if (fetchKnown && blobs.back().found) {
+        if (digestOf(blobs.back().content) == *knownDigest) {
+            known = std::move(blobs.back().content);
+        } else {
+            context.log("remote error", std::format("remote blob {} does not match its digest", knownDigest->hash));
+            context.store.count("remote_error");
+        }
+    }
+    if (!stored) {
+        return;
+    }
+
+    // Entries the server knows and this machine does not are kept, as the oldest ones.
+    std::vector<ManifestEntry> merged;
+    if (known) {
+        for (auto& entry : decodeManifest(*known)) {
+            if (!std::ranges::contains(localEntries, entry)) {
+                merged.push_back(std::move(entry));
+            }
+        }
+    }
+    merged.insert(merged.end(), localEntries.begin(), localEntries.end());
+    if (merged.size() > maxManifestEntries) {
+        merged.erase(merged.begin(), merged.end() - static_cast<std::ptrdiff_t>(maxManifestEntries));
+    }
+    const std::string manifest = encodeManifest(merged);
+    ActionResult      holder;
+    holder.outputFiles.push_back({std::string{manifestOutput}, digestOf(manifest)});
+    const std::string encodedResult = result.encode();
+    const std::string encodedHolder = holder.encode();
+    std::array        records{RemoteCache::putting("ac", actionDigest.hash, encodedResult),
+                       RemoteCache::putting("cas", holder.outputFiles.front().digest.hash, manifest)};
+    remote.run(records);
+    if (!std::ranges::all_of(records, &Operation::found)) {
+        return;
+    }
+    // Only now: an entry pointing to a manifest the server lacks would hide the entries it had.
+    if (remote.put("ac", context.manifestKey, encodedHolder)) {
         context.store.count("remote_store");
     }
 }
@@ -2008,7 +2106,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             problem = authorization.error();
         }
         if (problem.empty()) {
-            remote.emplace(*url, config.remoteTimeoutMillis, *authorization, config.remoteAuthorities);
+            remote.emplace(*url, config.remoteTimeoutMillis, *authorization, config.remoteAuthorities, config.remoteCompression);
             context.remote = &*remote;
         } else {
             store.count("remote_error");
