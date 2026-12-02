@@ -35,7 +35,7 @@ bool secureAvailable() noexcept {
     return false;
 }
 
-Connection* open(const char*, unsigned short, bool, const char*, int, char* error, unsigned long long errorCapacity) noexcept {
+Connection* open(const char*, unsigned short, bool, const char*, const char*, int, char* error, unsigned long long errorCapacity) noexcept {
     describe(error, errorCapacity);
     return nullptr;
 }

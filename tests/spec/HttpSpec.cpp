@@ -77,23 +77,23 @@ const speclab::Register secureUrls{"HTTP: parsing an https URL", "unit,http", []
                                            .Execute();
                                    }};
 
-const speclab::Register rejectedUrls{"HTTP: describing a refused URL", "unit,http", [] {
-                                         return speclab::Test("HTTP-008")
-                                             .Then("the message says why without repeating the URL, which may hold a password",
-                                                   [] {
-                                                       const auto withCredentials = describeRejectedUrl("https://user:s3cret@cache.example/x");
-                                                       Checks     checks;
-                                                       checks.expect(!withCredentials.contains("s3cret") && !withCredentials.contains("user:"),
-                                                                     "the password is not repeated");
-                                                       checks.expect(withCredentials.contains("CPPMCACHE_REMOTE_TOKEN"), "the remedy is named");
-                                                       checks.expect(describeRejectedUrl("cache.example").contains("not an http:// or https:// URL"),
-                                                                     "missing scheme");
-                                                       checks.expect(!describeRejectedUrl("http://host/a@b?q").contains("credentials"),
-                                                                     "an @ in the path is not taken for credentials");
-                                                       checks.raise();
-                                                   })
-                                             .Execute();
-                                     }};
+const speclab::Register rejectedUrls{
+    "HTTP: describing a refused URL",
+    "unit,http",
+    [] {
+        return speclab::Test("HTTP-008")
+            .Then("the message says why without repeating the URL, which may hold a password",
+                  [] {
+                      const auto withCredentials = describeRejectedUrl("https://user:s3cret@cache.example/x");
+                      Checks     checks;
+                      checks.expect(!withCredentials.contains("s3cret") && !withCredentials.contains("user:"), "the password is not repeated");
+                      checks.expect(withCredentials.contains("CPPMCACHE_REMOTE_TOKEN"), "the remedy is named");
+                      checks.expect(describeRejectedUrl("cache.example").contains("not an http://, https://, grpc:// or grpcs:// URL"), "missing scheme");
+                      checks.expect(!describeRejectedUrl("http://host/a@b?q").contains("credentials"), "an @ in the path is not taken for credentials");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
 
 const speclab::Register base64Encoding{
     "HTTP: Base64 for Basic authentication",
