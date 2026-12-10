@@ -50,7 +50,8 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
 - **The statistics** are not printed by the action at the end of the job: a composite action has no
   step of its own there. Add a step `cppmcache -s` with `if: always()`, as above.
 - Binaries are published for Linux x86_64 and aarch64 (glibc 2.35 or later: Ubuntu 22.04,
-  Debian 12), macOS 15 or later on Apple Silicon and on Intel, and Windows x86_64. On another
+  Debian 12), macOS 15 or later on Apple Silicon, and Windows x86_64.
+  Intel Macs have no binary after 0.5.0. On another
   platform, build cppmcache inside your build with CPM, as below. The Linux binaries link the C++
   runtime statically and the C library dynamically, since the remote cache resolves host names;
   the few functions of a newer glibc that the static C++ runtime asks for are supplied by the binary
@@ -74,7 +75,6 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
         <sha256>  cppmcache-0.5.1-linux-x86_64.tar.gz
         <sha256>  cppmcache-0.5.1-linux-aarch64.tar.gz
         <sha256>  cppmcache-0.5.1-macos-arm64.tar.gz
-        <sha256>  cppmcache-0.5.1-macos-x86_64.tar.gz
         <sha256>  cppmcache-0.5.1-windows-x86_64.zip
   ```
 
