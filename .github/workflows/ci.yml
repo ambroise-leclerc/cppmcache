@@ -434,6 +434,25 @@ jobs:
             exit 1
           fi
 
+      # Some Windows images have no unzip in Git's bash. Take it away from this disposable runner,
+      # so that the action's other way of extracting the archive is exercised rather than assumed.
+      - name: Remove unzip from the runner
+        if: steps.release.outputs.exists == 'true' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          while command -v unzip > /dev/null; do rm "$(command -v unzip)"; hash -r; done
+
+      - name: Install cppmcache without unzip
+        if: steps.release.outputs.exists == 'true' && runner.os == 'Windows'
+        uses: ./
+        with:
+          cache: "false"
+
+      - name: Run the binary installed without unzip
+        if: steps.release.outputs.exists == 'true' && runner.os == 'Windows'
+        run: cppmcache --version
+
   # The same action inside a container job, as a project that builds in a compiler image uses it.
   setup-action-container:
     name: Setup action in a container

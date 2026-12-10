@@ -160,8 +160,12 @@ runs:
         install_root="${RUNNER_TOOL_CACHE:-${RUNNER_TEMP}}/cppmcache/${version}"
         rm -rf "$install_root"
         mkdir -p "$install_root"
-        if [ "$archive" = "zip" ]; then
+        if [ "$archive" = "zip" ] && command -v unzip > /dev/null; then
           unzip -q "${download}/${name}.zip" -d "$install_root"
+        elif [ "$archive" = "zip" ]; then
+          # Some Windows runner images have no unzip in Git's bash. Windows' own tar is bsdtar, which reads
+          # a zip archive; named by its full path, because the tar on PATH is GNU tar, which does not.
+          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "${download}/${name}.zip")" -C "$(cygpath -w "$install_root")"
         else
           tar -xzf "${download}/${name}.tar.gz" -C "$install_root"
         fi
