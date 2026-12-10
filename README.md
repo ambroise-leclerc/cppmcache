@@ -55,7 +55,7 @@ Method, full tables and the cases where cppmcache gains nothing are in
 **In GitHub Actions**, with a released binary and the cache kept between runs:
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.5.0
+- uses: ambroise-leclerc/cppmcache@v0.5.1
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
 - run: cmake --build build
 - run: cppmcache -s
@@ -63,7 +63,7 @@ Method, full tables and the cases where cppmcache gains nothing are in
 
 **Anywhere else**, download a binary from the
 [releases](https://github.com/ambroise-leclerc/cppmcache/releases) (Linux x86_64 and aarch64 with
-glibc 2.35 or later, macOS 15 or later on Apple Silicon and Intel, Windows x86_64) and name it as
+glibc 2.35 or later, macOS 15 or later on Apple Silicon, Windows x86_64) and name it as
 the compiler launcher:
 
 ```sh

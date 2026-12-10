@@ -174,7 +174,7 @@ A release is a version tag; the `Release` workflow does the rest.
 
 1. Set the version in `project(cppmcache VERSION …)` in `CMakeLists.txt`, in a pull request, and
    review [docs/workarounds.md](docs/workarounds.md) in the same one. The
-   same pull request runs the release workflow as a dry run: it builds the five packages and tests
+   same pull request runs the release workflow as a dry run: it builds the four packages and tests
    each one, and publishes nothing.
 2. Once merged, tag that commit `vX.Y.Z` and push the tag. The tag must match the version of the
    project, or the workflow stops.
