@@ -348,8 +348,13 @@ jobs:
         run: |
           set -euo pipefail
           go version
-          GOBIN="${RUNNER_TEMP}/bin" go install github.com/buildbarn/bb-storage/cmd/bb_storage@338f6e4210df3a4d1b7fd0e3705b8dfb04737792
-          "${RUNNER_TEMP}/bin/bb_storage.exe" tests/integration/buildbarn/storage.jsonnet &
+          # Not `go install pkg@version`: the module has replace directives, which that refuses.
+          source="${RUNNER_TEMP}/bb-storage"
+          git init -q "$source"
+          git -C "$source" fetch -q --depth 1 https://github.com/buildbarn/bb-storage 338f6e4210df3a4d1b7fd0e3705b8dfb04737792
+          git -C "$source" checkout -q FETCH_HEAD
+          (cd "$source" && go build -o "${RUNNER_TEMP}/bb_storage.exe" ./cmd/bb_storage)
+          "${RUNNER_TEMP}/bb_storage.exe" tests/integration/buildbarn/storage.jsonnet &
           server=$!
           trap 'kill "$server" 2> /dev/null || true' EXIT
           python tests/integration/WaitForGrpc.py 8980
