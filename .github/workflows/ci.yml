@@ -349,8 +349,11 @@ jobs:
       - name: Time the requests to the test server
         shell: bash
         run: |
-          python tools/probe_remote_latency.py
+          python tools/probe_remote_latency.py --threads 8
           python tools/probe_remote_latency.py --delay
+          # What cppmcache itself spent, per compilation, in the integration test that just ran.
+          cut -f1,2,3,5 build/tests/integration-remote-plain/cppmcache.log | head -20 || true
+          grep -o 'remote=[0-9.]*' build/tests/integration-remote-plain/cppmcache.log | head -30 | tr '\n' ' '
 
       # A root that an administrator installed in the Windows store must be trusted by https.
       - name: Check which roots https trusts

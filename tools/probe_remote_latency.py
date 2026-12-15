@@ -10,6 +10,7 @@ credentials, with a Content-Length: the probe stops at any other answer. Without
 traffic that cppmcache produces, it prints the median and the largest time of N repetitions:
 
     connect     TCP connect to the server;
+    connect xN  with --threads N: the mean time of a connection when N threads connect at once;
     get 404     a GET of a missing blob on a new connection, from the request to the end of the answer;
     put         a PUT of 4 KiB on a new connection;
     keep-alive  a GET of a missing blob on a connection that has just served one;
@@ -83,6 +84,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", help="the server to probe (default: a test server of this repository)")
     parser.add_argument("--repeat", type=int, default=50)
+    parser.add_argument("--threads", type=int, default=1, help="also time connections made by this many threads at once (a parallel build)")
     parser.add_argument("--no-delay", dest="no_delay", action="store_true", default=True, help="TCP_NODELAY on the probe's sockets (the default; as cppmcache)")
     parser.add_argument("--delay", dest="no_delay", action="store_false", help="leave Nagle's algorithm on, on the probe's sockets")
     args = parser.parse_args()
@@ -138,6 +140,21 @@ def main() -> int:
 
             results.setdefault("put", []).append(timed(put))
             fresh.close()
+        if args.threads > 1:
+            def burst() -> None:
+                for _ in range(args.repeat // args.threads or 1):
+                    with socket.create_connection((host, port), timeout=10):
+                        pass
+
+            import concurrent.futures
+
+            def connecting() -> float:
+                start = time.perf_counter()
+                burst()
+                return (time.perf_counter() - start) * 1000 / (args.repeat // args.threads or 1)
+
+            with concurrent.futures.ThreadPoolExecutor(args.threads) as pool:
+                results[f"connect x{args.threads}"] = list(pool.map(lambda _: connecting(), range(args.threads)))
     finally:
         if server is not None:
             server.terminate()
@@ -145,7 +162,9 @@ def main() -> int:
 
     print(f"{url}, {args.repeat} repetitions, Nagle's algorithm {'off' if args.no_delay else 'on'} on the probe's sockets (ms)")
     print(f"{'step':<12}{'median':>10}{'largest':>10}")
-    for name in ("connect", "get 404", "put", "keep-alive", "pipelined", "close"):
+    for name in ("connect", f"connect x{args.threads}", "get 404", "put", "keep-alive", "pipelined", "close"):
+        if name not in results:
+            continue
         values = results[name]
         print(f"{name:<12}{statistics.median(values):>10.2f}{max(values):>10.2f}")
     return 0
