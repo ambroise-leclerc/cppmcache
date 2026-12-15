@@ -255,7 +255,7 @@ class CacheServer:
         if args.remote_url.startswith(("http://", "https://")):
             self.wait_ready(args.remote_url, args.remote_ca_cert, external=True)
         else:
-            self.wait_ready_grpc(args.remote_url)
+            self.wait_ready_grpc(args.remote_url, args.remote_ca_cert)
 
     def start(self, command: list[str]) -> str:
         """Starts a process that prints its address first, and returns that line."""
@@ -300,7 +300,7 @@ class CacheServer:
         raise RuntimeError(f"the cache server at {url} did not answer")
 
     @staticmethod
-    def wait_ready_grpc(url: str) -> None:
+    def wait_ready_grpc(url: str, authorities: Path | None = None) -> None:
         """Waits for a gRPC server to send its first HTTP/2 frame: a connection alone proves nothing behind a proxy."""
         parts = urllib.parse.urlsplit(url)
         port = parts.port or (443 if parts.scheme == "grpcs" else 80)
@@ -308,7 +308,7 @@ class CacheServer:
             try:
                 with socket.create_connection((parts.hostname, port), timeout=5) as connection:
                     if parts.scheme == "grpcs":
-                        context = ssl.create_default_context()
+                        context = ssl.create_default_context(cafile=str(authorities) if authorities else None)
                         context.set_alpn_protocols(["h2"])
                         connection = context.wrap_socket(connection, server_hostname=parts.hostname)
                     connection.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + b"\0\0\0\x04\0\0\0\0\0")
