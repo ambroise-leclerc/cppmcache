@@ -170,6 +170,12 @@ export CPPMCACHE_REMOTE=grpcs://cache.example.com/my-instance
   ContentAddressableStorage.FindMissingBlobs, BatchReadBlobs and BatchUpdateBlobs, and
   ByteStream.Read and Write for blobs above 3 MiB. A manifest is stored as an ActionResult, as over
   HTTP, under a digest whose size is a nominal 1.
+- CI runs the same test against bazel-remote, Buildbarn (bb-storage) and BuildBuddy, which differ
+  in the limit on the size of a batch, the status of a missing blob and the names of ByteStream
+  resources, and against a small server of its own that refuses batches, to cover the fallback: a
+  batch that a server refuses with INVALID_ARGUMENT or RESOURCE_EXHAUSTED is sent blob by blob
+  through ByteStream. Recent Buildbarn releases need content-defined chunking in their
+  configuration, which cppmcache does not use; CI runs the last one without it.
 - Blobs travel uncompressed, and the client is written in this project (HTTP/2 and HPACK
   included) rather than taken from the gRPC libraries, which would weigh on every project that
   imports cppmcache.
@@ -180,6 +186,13 @@ An `https://` URL makes every connection TLS 1.3, and the server is authenticate
 its certificate must chain to a trusted root and name the host of the URL, and be within its dates.
 The roots are the system's, or only those of `CPPMCACHE_REMOTE_CA_CERT`, a PEM file, for a server
 whose certificate comes from a private authority. There is no option to skip the verification.
+
+The system's roots are the ones the platform trusts: the Windows ROOT store, the anchors that
+Security.framework gives on macOS, and the distribution's CA bundle (or `SSL_CERT_FILE`) elsewhere.
+CI installs a test root in the system's store on macOS (the System keychain) and on Windows (the
+Root store) and checks that https then accepts it, so a company root installed there needs no
+`CPPMCACHE_REMOTE_CA_CERT`. On Linux, add it to the bundle of the distribution
+(`update-ca-certificates`).
 
 ```sh
 export CPPMCACHE_REMOTE=https://cache.example.com

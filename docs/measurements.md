@@ -239,6 +239,49 @@ For reference, the same build takes 53–54 s with an empty local cache and no r
   That is worth less than its cost (a process to start, find and stop, on three platforms) for
   now; HTTP/2 or gRPC (#19) does not change it, since each compilation is still its own process.
 
+### The remote phase on Windows
+
+On the Windows CI runner the remote phase of a compilation that misses took about 220 ms (9.6 s
+for 43 compilations) where the issue measured 0.08 to 0.14 s on Linux and about 0.14 s on macOS, and TCP_NODELAY
+(#78) changed nothing there. `tools/probe_remote_latency.py` shows that the network is not the
+reason: on that runner a GET or a PUT of the test server costs 0.1 to 0.3 ms, Nagle's algorithm
+or not, and in the integration test the remote phase of cppmcache, connection included, is 2 to
+3 ms. The 15 ms that the probe measures for a connection made right after another was closed
+does not show in cppmcache's own figures.
+
+What differs in the benchmark is that the compilers keep every core busy. A process that waits
+for the network becomes ready when the answer arrives, then waits for a core, and Windows
+hands cores out in quanta of about 15 ms: each of the round trips of a lookup can cost a quantum
+for the client and for the server. A hit, when little else runs, spends 23 ms in the remote phase
+(1.1 s for 47 compilations). Running the benchmark's test server above normal priority brought
+the misses from 9.6 s for 43 compilations to 7.2 s for 47 (154 ms each, one run of each: not a
+result to rely on to the percent). The rest is the client waiting for its own turn, which
+no server can shorten; fewer round trips in a lookup would be what shortens it.
+### Over a real link
+
+The model above leaves out loss, congestion control and jitter. To measure a real link, start a
+bazel-remote on another host (a cloud instance, an office server), then, from the machine that
+builds:
+
+```sh
+export CPPMCACHE_REMOTE_USER=... CPPMCACHE_REMOTE_PASSWORD=...   # if the server asks for them
+tools/compare_caches.py --source <MduX> --work <work> --cppmcache <cppmcache> \
+    --edit include/mdux/core/Units.cppm --cmake-arg=-DCMAKE_CXX_COMPILER=g++ --cmake-arg=-DENABLE_CACHE=OFF \
+    --skip none --skip ccache --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
+    --remote-url https://cache.example.com:8443 [--remote-ca-cert ca.pem] \
+    --remote-reset-command "ssh cache.example.com sudo /usr/local/bin/reset-bazel-remote" \
+    [--remote-compression] --runs 3 --profile
+```
+
+`--remote-url` also takes `grpc://` and `grpcs://`. The reset command is required, and it must leave the server
+empty (stop bazel-remote, delete its cache directory, start it again: restarting a container keeps
+its volume): the remote-cold scenario is only a cold one if nothing was stored by an earlier round
+or by another client.
+The report states the round trip, measured as the median time of 20 TCP connections to the server,
+which is what to write next to a row of the table, with the machine, the kind of link (home
+connection, office network, VPN) and its bandwidth, which the script cannot measure. A row from a
+real link replaces none of the rows of the model: it sits beside them.
+
 ## Reading the tables
 
 - **ccache and modules.** With GCC, ccache passes every unit that imports or provides a module

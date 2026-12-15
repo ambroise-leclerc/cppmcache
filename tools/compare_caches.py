@@ -25,6 +25,16 @@ in every round so that remote-cold starts empty. --remote-tls makes the server s
 the test certificate of tests/integration/tls. --remote-delay-ms and --remote-bandwidth-mbit put
 tools/latency_proxy.py between cppmcache and the server, to model a distant one.
 
+To measure a real link, --remote-url names a server that is already running, on another host: a
+bazel-remote or any server of the Remote Execution API (http://, https://, grpc:// or grpcs://).
+--remote-ca-cert names the root of its certificate, if the system's do not trust it, and the
+credentials are read from the CPPMCACHE_REMOTE_USER, _PASSWORD and _TOKEN variables (or their
+_FILE forms) of the environment. The remote-cold scenario needs an empty remote cache: since the
+script cannot empty a server it did not start, --remote-reset-command gives a shell command that
+does, run before each round, and is required (unless remote-cold is skipped): it must stop the
+server, delete the cache directory and start it again. The report
+gives the round trip to the server, measured as the median time of 20 TCP connections.
+
 Each cell of the report is the median of the rounds, with the lowest and highest times. The
 report is written in English, because it is published in the CI job summary.
 
@@ -39,12 +49,14 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import ssl
 import statistics
 import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -163,6 +175,40 @@ def count_bmis(build: Path) -> int:
     return sum(1 for path in build.rglob("*") if path.suffix in BMI_EXTENSIONS and path.is_file())
 
 
+MEASURED_LINK: dict[str, float] = {}  # the round trip to the external server, once it has been prepared
+
+CREDENTIALS = ("CPPMCACHE_REMOTE_TOKEN", "CPPMCACHE_REMOTE_TOKEN_FILE", "CPPMCACHE_REMOTE_USER", "CPPMCACHE_REMOTE_PASSWORD",
+               "CPPMCACHE_REMOTE_PASSWORD_FILE")
+
+
+def round_trip_ms(url: str, samples: int = 20) -> float:
+    """The median time of a TCP connection to the server of a URL, which costs one round trip."""
+    parts = urllib.parse.urlsplit(url)
+    default = {"http": 80, "https": 443, "grpc": 80, "grpcs": 443}[parts.scheme]
+    # The name is resolved once, outside the timed connections: DNS is not part of the round trip.
+    # The first address that connects is the one that is timed.
+    chosen = None
+    for family, kind, protocol, _, address in socket.getaddrinfo(parts.hostname, parts.port or default, type=socket.SOCK_STREAM):
+        try:
+            with socket.socket(family, kind, protocol) as connection:
+                connection.settimeout(10)
+                connection.connect(address)
+            chosen = (family, kind, protocol, address)
+            break
+        except OSError:
+            continue
+    if chosen is None:
+        sys.exit(f"cannot connect to {parts.hostname}")
+    times = []
+    for _ in range(samples):
+        start = time.perf_counter()
+        with socket.socket(chosen[0], chosen[1], chosen[2]) as connection:
+            connection.settimeout(10)
+            connection.connect(chosen[3])
+            times.append((time.perf_counter() - start) * 1000)
+    return statistics.median(times)
+
+
 class CacheServer:
     """The server of the remote scenarios, and the proxy in front of it when one is asked for."""
 
@@ -172,6 +218,9 @@ class CacheServer:
         self.env: dict[str, str] = {}
         scheme = "https" if args.remote_tls else "http"
         try:
+            if args.remote_url:
+                self.use_external_server(args)
+                return
             if args.remote_server == "bazel-remote":
                 address = self.start_bazel_remote(args.remote_tls)
             else:
@@ -193,9 +242,34 @@ class CacheServer:
             self.stop()
             raise
 
+    def use_external_server(self, args: argparse.Namespace) -> None:
+        """A server that someone else runs: its URL and credentials, and emptied if a command says how."""
+        if args.remote_reset_command:
+            subprocess.run(args.remote_reset_command, shell=True, check=True)
+        self.env["CPPMCACHE_REMOTE"] = args.remote_url
+        if args.remote_ca_cert:
+            self.env["CPPMCACHE_REMOTE_CA_CERT"] = str(args.remote_ca_cert.resolve())
+        if args.remote_compression:
+            self.env["CPPMCACHE_REMOTE_COMPRESSION"] = "zstd"
+        for name in CREDENTIALS:
+            if name in os.environ:
+                self.env[name] = os.environ[name]
+        if args.remote_url.startswith(("http://", "https://")):
+            self.wait_ready(args.remote_url, args.remote_ca_cert, external=True)
+        else:
+            self.wait_ready_grpc(args.remote_url, args.remote_ca_cert)
+        # After the reset command, which may be what starts the server.
+        MEASURED_LINK["round_trip_ms"] = round_trip_ms(args.remote_url)
+
     def start(self, command: list[str]) -> str:
         """Starts a process that prints its address first, and returns that line."""
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        # A build keeps every core busy with compilers. A Windows thread that becomes ready waits for
+        # its turn in units of the scheduler's quantum (about 15 ms), and the server needs a turn for
+        # each request it answers: above normal, it gets one at once. (A request costs 0.2 ms in
+        # the probe of tools/probe_remote_latency.py on an idle machine, and cppmcache's remote phase
+        # 2 to 3 ms in the integration test, against about 220 ms per compilation in this benchmark.)
+        priority = {"creationflags": subprocess.ABOVE_NORMAL_PRIORITY_CLASS} if sys.platform == "win32" else {}
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, **priority)
         self.processes.append(process)
         assert process.stdout is not None
         return process.stdout.readline().strip()
@@ -210,17 +284,47 @@ class CacheServer:
         port = subprocess.run(["docker", "port", self.container, "8080/tcp"], capture_output=True, text=True, check=True).stdout
         return "127.0.0.1:" + port.split()[0].rpartition(":")[2]
 
-    def wait_ready(self, url: str) -> None:
-        context = ssl.create_default_context(cafile=str(TEST_CERTIFICATES / "ca.pem")) if url.startswith("https") else None
+    def wait_ready(self, url: str, authorities: Path | None = None, external: bool = False) -> None:
+        """Waits for an http(s) server to answer. An https one is checked against the test root, or, if it is an
+        external server, against `authorities` or the system's roots."""
+        if not url.startswith("https"):
+            context = None
+        elif external:
+            context = ssl.create_default_context(cafile=str(authorities) if authorities else None)  # the system's roots by default
+        else:
+            context = ssl.create_default_context(cafile=str(TEST_CERTIFICATES / "ca.pem"))
         for _ in range(60):
             try:
                 urllib.request.urlopen(f"{url}/ac/{'0' * 64}", timeout=2, context=context)
                 return
-            except urllib.error.HTTPError:
-                return  # 404: the server answers
+            except urllib.error.HTTPError as error:
+                if error.code >= 500:
+                    time.sleep(0.5)  # a proxy that is up while the cache behind it is not
+                    continue
+                return  # 404, or a request for credentials: the server answers
             except OSError:
                 time.sleep(0.5)
         raise RuntimeError(f"the cache server at {url} did not answer")
+
+    @staticmethod
+    def wait_ready_grpc(url: str, authorities: Path | None = None) -> None:
+        """Waits for a gRPC server to send its first HTTP/2 frame: a connection alone proves nothing behind a proxy."""
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "grpcs" else 80)
+        for _ in range(60):
+            try:
+                with socket.create_connection((parts.hostname, port), timeout=5) as connection:
+                    if parts.scheme == "grpcs":
+                        context = ssl.create_default_context(cafile=str(authorities) if authorities else None)
+                        context.set_alpn_protocols(["h2"])
+                        connection = context.wrap_socket(connection, server_hostname=parts.hostname)
+                    connection.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + b"\0\0\0\x04\0\0\0\0\0")
+                    if connection.recv(9):  # any byte: the first frame of a server that is up
+                        return
+            except (OSError, ssl.SSLError):
+                pass
+            time.sleep(0.5)
+        raise RuntimeError(f"the gRPC server at {url} did not answer")
 
     def stop(self) -> None:
         for process in reversed(self.processes):
@@ -363,6 +467,21 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
     def relocated(record) -> None:
         record("relocated", timed_build(configure(checkouts[1])))
 
+    def require_remote_use(scenario: str, counters: tuple[str, ...], *, no_hits: bool = False, no_misses: bool = False) -> None:
+        """A remote cache that fails costs a remote error and a local build, which would time as if it had worked.
+
+        With `no_hits`, a build served by the remote cache is refused too: the server was not empty."""
+        if not args.remote_url:
+            return
+        stats = print_stats(launcher.tool, launcher.env)
+        if stats.get("remote_error", 0) or not any(stats.get(counter, 0) for counter in counters):
+            sys.exit(f"{scenario}: the remote cache was not used ({stats.get('remote_error', 0)} remote errors, none of {', '.join(counters)}): "
+                     "check the URL, the credentials and the certificate with CPPMCACHE_LOG")
+        if no_misses and stats.get("miss", 0):
+            sys.exit(f"{scenario}: {stats['miss']} compilations were not served by the remote cache, which lost part of what the cold build stored")
+        if no_hits and stats.get("remote_hit", 0):
+            sys.exit(f"{scenario}: {stats['remote_hit']} compilations were served by the remote cache, which the reset command left populated")
+
     def remote(record) -> None:
         server = CacheServer(args)
         launcher.env.update(server.env)
@@ -370,8 +489,15 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
             # The first build populates the remote cache, whether or not it is reported.
             launcher.reset_cache()
             record("remote-cold", timed_build(configure(checkouts[0])))
+            # With remote-cold skipped there may be no reset, and the server may already hold everything.
+            if "remote-cold" in args.skip_scenario:
+                require_remote_use("remote-cold", ("remote_store", "remote_hit"))
+            else:
+                require_remote_use("remote-cold", ("remote_store",), no_hits=True)
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
+            if "remote-warm" not in args.skip_scenario:
+                require_remote_use("remote-warm", ("remote_hit",), no_misses=True)
         finally:
             for variable in server.env:
                 del launcher.env[variable]
@@ -500,9 +626,14 @@ def markdown(report: dict) -> str:
         link = ("no proxy" if not (remote["delay_ms"] or remote["bandwidth_mbit"])
                 else f"through tools/latency_proxy.py, {remote['delay_ms']:g} ms each way"
                 + (f", {remote['bandwidth_mbit']:g} Mbit/s each way" if remote["bandwidth_mbit"] else ", unlimited bandwidth"))
-        server = "bazel-remote" if remote["server"] == "bazel-remote" else "the test server"
         uploads = "compressed uploads" if remote.get("compression") else "uncompressed uploads"
-        lines += [f"Remote scenarios: {server} on this machine over {'https' if remote['tls'] else 'http'}, {link}, {uploads}.", ""]
+        if remote["server"] == "external":
+            lines += [f"Remote scenarios: a server on another host over {remote['scheme']}, round trip "
+                      + (f"{remote['round_trip_ms']:.1f} ms (median of 20 TCP connections)" if remote["round_trip_ms"] is not None else "not measured")
+                      + f", {uploads}.", ""]
+        else:
+            server = "bazel-remote" if remote["server"] == "bazel-remote" else "the test server"
+            lines += [f"Remote scenarios: {server} on this machine over {'https' if remote['tls'] else 'http'}, {link}, {uploads}.", ""]
     for note in bmi_notes(report):
         lines += [note, ""]
     lines += profile_lines(report)
@@ -557,6 +688,9 @@ def main() -> int:
                         help="fail if cppmcache's clean build with an empty cache is slower than ccache's beyond the spread")
     parser.add_argument("--remote-server", choices=["test", "bazel-remote"], default="test",
                         help="server of the remote scenarios: the test server, or a bazel-remote started with Docker")
+    parser.add_argument("--remote-url", help="a running server for the remote scenarios, on another host, instead of one started here")
+    parser.add_argument("--remote-ca-cert", type=Path, help="with --remote-url, the PEM file of the root of its certificate")
+    parser.add_argument("--remote-reset-command", help="with --remote-url, a shell command that empties the server, run before each round")
     parser.add_argument("--remote-tls", action="store_true", help="the remote scenarios over https, with the test certificate")
     parser.add_argument("--remote-compression", action="store_true",
                         help="upload zstd-compressed blobs in the remote scenarios (CPPMCACHE_REMOTE_COMPRESSION=zstd)")
@@ -569,6 +703,16 @@ def main() -> int:
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be at least 1")
+    if args.remote_url:
+        if urllib.parse.urlsplit(args.remote_url).scheme not in ("http", "https", "grpc", "grpcs"):
+            parser.error("--remote-url must be an http://, https://, grpc:// or grpcs:// URL")
+        if args.remote_tls or args.remote_server != "test" or args.remote_delay_ms or args.remote_bandwidth_mbit:
+            parser.error("--remote-url replaces --remote-server, --remote-tls, --remote-delay-ms and --remote-bandwidth-mbit")
+        if not args.remote_reset_command and "remote-cold" not in args.skip_scenario:
+            parser.error("--remote-url needs --remote-reset-command, which empties the server before each round: without it remote-cold "
+                         "would find what an earlier round stored (or --skip-scenario remote-cold)")
+    elif args.remote_ca_cert or args.remote_reset_command:
+        parser.error("--remote-ca-cert and --remote-reset-command need --remote-url")
     args.skip_scenario = [key for key in args.skip_scenario if key not in ("cold", "warm")]
     # The report contains non-ASCII punctuation; a Windows console defaults to a legacy code page.
     sys.stdout.reconfigure(encoding="utf-8")
@@ -612,8 +756,10 @@ def main() -> int:
         "edit": args.edit,
         "rounds": args.runs,
         "remote": {
-            "server": args.remote_server,
-            "tls": args.remote_tls,
+            "server": "external" if args.remote_url else args.remote_server,
+            "scheme": urllib.parse.urlsplit(args.remote_url).scheme if args.remote_url else ("https" if args.remote_tls else "http"),
+            "round_trip_ms": MEASURED_LINK.get("round_trip_ms"),
+            "tls": args.remote_tls or bool(args.remote_url and args.remote_url.startswith(("https://", "grpcs://"))),
             "compression": args.remote_compression,
             "delay_ms": args.remote_delay_ms,
             "bandwidth_mbit": args.remote_bandwidth_mbit,

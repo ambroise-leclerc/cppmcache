@@ -211,6 +211,28 @@ jobs:
           docker logs bazel-remote-tls 2>&1 | grep -cE ' (GET|PUT|HEAD) ' | xargs echo "requests served by bazel-remote over https:"
           docker rm -f bazel-remote-tls
 
+      # The gRPC client against the other servers of the Remote Execution API that people run:
+      # Buildbarn's bb-storage (the configuration is tests/integration/buildbarn/storage.jsonnet) and
+      # BuildBuddy. They differ from bazel-remote in the limit on a batch, the status of a missing
+      # blob and the resource names of ByteStream. The images are pinned by digest.
+      - name: Test the gRPC client against Buildbarn and BuildBuddy
+        if: matrix.llvm == '21'
+        env:
+          BUILDBARN_IMAGE: ghcr.io/buildbarn/bb-storage@sha256:acb36128899e2e675b5baaf8b855ad519f9def7e4e70f8dc3ca5d82d07fe2073 # 20260930T073406Z-338f6e4
+          BUILDBUDDY_IMAGE: gcr.io/flame-public/buildbuddy-app-onprem@sha256:ea56a29c29c5827b8637d99f8aa913da0cf8b791225dc355d753ba4111dcdfec
+        run: |
+          set -euo pipefail
+          docker run -d --rm --name bb-storage -p 127.0.0.1:19094:8980 \
+            -v "${PWD}/tests/integration/buildbarn/storage.jsonnet:/config/storage.jsonnet:ro" "$BUILDBARN_IMAGE" /config/storage.jsonnet
+          python3 tests/integration/WaitForGrpc.py 19094
+          CPPMCACHE_TEST_REMOTE=grpc://127.0.0.1:19094 ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
+          docker rm -f bb-storage
+
+          docker run -d --rm --name buildbuddy -p 127.0.0.1:19096:1985 "$BUILDBUDDY_IMAGE"
+          python3 tests/integration/WaitForGrpc.py 19096
+          CPPMCACHE_TEST_REMOTE=grpc://127.0.0.1:19096 ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
+          docker rm -f buildbuddy
+
   macos-clang:
     name: macOS, Clang 21 with libc++
     runs-on: macos-15
@@ -253,6 +275,30 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      # The same remote cache test as on Linux, against bazel-remote: over http and grpc, then over
+      # https and grpcs with Basic authentication. The project publishes a macOS binary, whose
+      # digest is the one of release v2.6.4.
+      - name: Test the remote cache against bazel-remote
+        env:
+          BAZEL_REMOTE_SHA256: ebde44a9dd6fd645b1ee36b6bf5fe141c3e5aa193ae59f031b50cc390cd1a0a2
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "${RUNNER_TEMP}/bazel-remote" "https://github.com/buchgr/bazel-remote/releases/download/v2.6.4/bazel-remote-2.6.4-darwin-arm64"
+          echo "${BAZEL_REMOTE_SHA256}  ${RUNNER_TEMP}/bazel-remote" | shasum -a 256 -c -
+          chmod +x "${RUNNER_TEMP}/bazel-remote"
+          python3 tests/integration/RealServer.py --binary "${RUNNER_TEMP}/bazel-remote" --build-dir build
+
+      # stdnet reads the system's anchors with SecTrustCopyAnchorCertificates: a root that an
+      # administrator installed in the System keychain must be trusted, the control (the test root
+      # before it is installed) must not be.
+      - name: Check which roots https trusts
+        run: |
+          set -euo pipefail
+          compiler="${CPPMCACHE_LLVM_ROOT}/bin/clang++"
+          python3 tools/check_system_root.py --binary build/cppmcache --compiler "$compiler" --family clang --expect untrusted
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain tests/integration/tls/ca.pem
+          python3 tools/check_system_root.py --binary build/cppmcache --compiler "$compiler" --family clang --expect trusted
+
   windows-msvc:
     name: Windows, MSVC
     runs-on: windows-2025
@@ -292,6 +338,31 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      # No real server of the Remote Execution API runs on Windows: bazel-remote refuses to build
+      # for it (its source says so), Buildbarn's bb-storage does not compile there, and the runners
+      # have no Linux containers. The CTest variants above (http, https with credentials, grpc,
+      # grpcs with credentials, the fallback to ByteStream) run on Windows against the Python
+      # servers of tests/integration, Schannel and ALPN h2 included.
+
+      # Where a request to the test server spends its time (#81), with plain sockets: no cppmcache.
+      - name: Time the requests to the test server
+        shell: bash
+        run: |
+          python tools/probe_remote_latency.py --threads 8
+          python tools/probe_remote_latency.py --delay
+          # What cppmcache itself spent, per compilation, in the integration test that just ran.
+          cut -f1,2,3,5 build/tests/integration-remote-plain/cppmcache.log | head -20 || true
+          grep -o 'remote=[0-9.]*' build/tests/integration-remote-plain/cppmcache.log | head -30 | tr '\n' ' '
+
+      # A root that an administrator installed in the Windows store must be trusted by https.
+      - name: Check which roots https trusts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/check_system_root.py --binary build/cppmcache.exe --compiler cl --family msvc --expect untrusted
+          certutil -addstore -f Root "$(cygpath -w "${PWD}/tests/integration/tls/ca.pem")"
+          python tools/check_system_root.py --binary build/cppmcache.exe --compiler cl --family msvc --expect trusted
 
   # The repository is also the action that installs a released cppmcache. It is exercised here
   # against the latest release, once there is one.

@@ -159,9 +159,12 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
     # requires credentials. They need a cppmcache built with TLS.
     # close: a server that closes the connection after every response, which interrupts every
     # pipelined batch.
-    set(remote_variants plain chunked close)
+    # grpc: the gRPC server of GrpcServer.py. grpc-fallback and grpc-fallback-invalid: a server that
+    # refuses every batch of blobs, with RESOURCE_EXHAUSTED and with INVALID_ARGUMENT, which the
+    # client answers by moving the blobs to ByteStream. grpcs-basic: gRPC over TLS with credentials.
+    set(remote_variants plain chunked close grpc grpc-fallback grpc-fallback-invalid)
     if(NOT cppmcache_tls_engine STREQUAL "OFF")
-        list(APPEND remote_variants https-token https-basic)
+        list(APPEND remote_variants https-token https-basic grpcs-basic)
     endif()
     foreach(encoding IN LISTS remote_variants)
         set(server_options "")
@@ -173,6 +176,17 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
             set(server_options --tls --token test-token-a1b2c3)
         elseif(encoding STREQUAL "https-basic")
             set(server_options --tls --basic tester:test-password-d4e5f6)
+        elseif(encoding STREQUAL "grpc")
+            set(server_options --grpc --expect-call ContentAddressableStorage.BatchUpdateBlobs --expect-call ContentAddressableStorage.BatchReadBlobs
+                --expect-call ByteStream.Read --expect-call ByteStream.Write)
+        elseif(encoding STREQUAL "grpc-fallback")
+            set(server_options --grpc --batch-limit 0 --batch-refusal 8 --expect-call ContentAddressableStorage.BatchUpdateBlobs
+                --expect-call ByteStream.Write>=10 --expect-call ByteStream.Read>=5)
+        elseif(encoding STREQUAL "grpc-fallback-invalid")
+            set(server_options --grpc --batch-limit 0 --batch-refusal 3 --expect-call ContentAddressableStorage.BatchReadBlobs
+                --expect-call ByteStream.Write>=10 --expect-call ByteStream.Read>=5)
+        elseif(encoding STREQUAL "grpcs-basic")
+            set(server_options --grpc --tls --basic tester:test-password-d4e5f6)
         endif()
         add_test(NAME integration.remote.${encoding}
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/CacheServer.py ${server_options} --
@@ -182,7 +196,7 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
                 -DFAMILY=${remote_family}
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-remote-${encoding}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Remote.cmake)
-        set_tests_properties(integration.remote.${encoding} PROPERTIES LABELS "integration;remote")
+        set_tests_properties(integration.remote.${encoding} PROPERTIES LABELS "integration;remote" SKIP_RETURN_CODE 77)
     endforeach()
 else()
     message(STATUS "Remote cache integration tests skipped: they need CPPMCACHE_REMOTE=ON and a Python 3 interpreter")
