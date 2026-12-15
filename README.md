@@ -108,17 +108,18 @@ directory, a branch switch:
 <!-- measurements:gain:begin -->
 | Project and compiler | No cache | ccache | cppmcache | Gain |
 |---|---:|---:|---:|---:|
-| cppmcache itself, GCC 16.1 | 75.2 s | 72.3 s (3 units of 47 cached) | **18.3 s** | 4× |
-| cppmcache itself, Clang 21 on Linux | 36.2 s | 27.0 s (15 units of 47 cached) | **10.7 s** | 3× |
-| cppmcache itself, Clang 21 on macOS | 44.4 s | 44.1 s (3 units of 47 cached) | **16.1 s** | 3× |
-| cppmcache itself, MSVC 19.52 | 104.0 s | 99.2 s (3 units of 47 cached) | **24.4 s** | 4× |
+| cppmcache itself, GCC 16.1 | 90.2 s | 84.2 s (3 units of 47 cached) | **14.7 s** | 6× |
+| cppmcache itself, Clang 21 on Linux | 56.1 s | 41.0 s (15 units of 47 cached) | **7.7 s** | 7× |
+| cppmcache itself, Clang 21 on macOS | 40.5 s | 31.5 s (3 units of 47 cached) | **6.3 s** | 6× |
+| cppmcache itself, MSVC 19.52 | 65.2 s | 62.0 s (3 units of 47 cached) | **6.3 s** | 10× |
 
-Medians of 3 rounds from run [49212732620](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49212732620) of commit `52c8e3f`, 2026-12-14, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
+Medians of 3 rounds from run [49641459760](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49641459760) of commit `e29bbe1`, 2026-12-15, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
 <!-- measurements:gain:end -->
 
-Two things are compiled again in each of those rebuilds, and make up most of the time left: the C
-files of the bundled zstd, which the benchmark gives to the compiler directly, and one slow unit that
-0.5.2 wrongly refuses to store ([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)).
+Every C++ unit is a hit in those rebuilds; the C files of the bundled zstd, which the benchmark gives
+to the compiler directly, make up most of the time left. The commit measured is later than the
+release 0.5.2, which compiles one slow unit of this project again
+([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)).
 
 The first build of anything gains nothing: every unit is compiled, then stored. Method, full tables
 and the other cases without a gain are in [docs/measurements.md](docs/measurements.md).
@@ -157,7 +158,7 @@ would show.
 
 | To share between…           | Set                                                              |
 |-----------------------------|------------------------------------------------------------------|
-| checkouts, or CI runners    | `CPPMCACHE_BASEDIR` to the root of the project: paths under it become relative |
+| checkouts, or CI runners    | `CPPMCACHE_BASEDIR` to the root of the project: paths under it become relative. With GCC and `import std;`, [CMake 4.3 or later](docs/usage.md#gcc-checkouts-and-the-version-of-cmake) |
 | machines                    | `CPPMCACHE_REMOTE=https://host[:port]` (or `http://`), a [bazel-remote](https://github.com/buchgr/bazel-remote) or any server of Bazel's HTTP caching protocol; `grpcs://host[:port][/instance]` (or `grpc://`) for a server of the Remote Execution API's gRPC interface |
 | machines with different compiler dates | `CPPMCACHE_COMPILERCHECK=content`                     |
 
@@ -218,9 +219,11 @@ The full description is in [docs/design.md](docs/design.md).
   ([details](docs/design.md#early-cutoff-and-source-locations)).
 - With Clang, modules are not shared between checkouts at different paths: a Clang BMI records the
   absolute paths of its sources ([details](docs/usage.md#known-limitations)).
-- With GCC, CMake does not pass the `std` module through the launcher, so a fresh build directory
-  compiles it again ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338));
-  [a workaround](docs/usage.md#caching-the-std-module-with-gcc) caches it.
+- With GCC and `import std;`, use CMake 4.3 or later. Earlier versions do not pass the `std` module
+  through the launcher ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338),
+  [workaround](docs/usage.md#caching-the-std-module-with-gcc)), and name its BMI after the build
+  directory, so that checkouts share next to nothing
+  ([details](docs/usage.md#gcc-checkouts-and-the-version-of-cmake)).
 - With GCC, a module that imports other modules and is listed in several targets is compiled once
   per target: its BMI records where the BMIs it imports are ([why](docs/usage.md#a-module-in-several-targets)).
 - Not cached: profiling builds other than coverage, MSVC's `/Zi` (`/Z7` is), GCC module mappers
@@ -230,7 +233,7 @@ The complete list is in [docs/usage.md](docs/usage.md#known-limitations).
 
 ## Building from source
 
-cppmcache is itself written with C++23 modules and `import std;`. It needs CMake 4.0 to 4.4, Ninja,
+cppmcache is itself written with C++23 modules and `import std;`. It needs CMake 4.0.3 to 4.4, Ninja,
 and GCC 16.1, Clang 20+ with libc++, or MSVC 19.40+.
 
 ```sh

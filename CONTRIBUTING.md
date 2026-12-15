@@ -46,7 +46,7 @@ own messages.
 
 ## Building and testing
 
-You need CMake 4.0 to 4.4, Ninja, and GCC 16.1, Clang 20+ with libc++, or MSVC 19.40+. There are
+You need CMake 4.0.3 to 4.4, Ninja, and GCC 16.1, Clang 20+ with libc++, or MSVC 19.40+. There are
 no CMake presets: name the build directory and the compiler yourself.
 
 ```sh

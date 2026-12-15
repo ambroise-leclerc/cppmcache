@@ -3,10 +3,12 @@
 
 # A project that imports cppmcache with CPM and compiles its own module through it. Configured and
 # built by tests/integration/Consumer.cmake.
-cmake_minimum_required(VERSION 4.0.0)
+cmake_minimum_required(VERSION 4.0.3)
 
 # cppmcache needs `import std;`, and only the top-level project can open CMake's gate for it.
-if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.3")
+if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.4")
+    set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "f35a9ac6-8463-4d38-8eec-5d6008153e7d")
+elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "4.3")
     set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
 else()
     set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "d0edc3af-4c50-42ea-a356-e2862fe7a444")
