@@ -175,6 +175,8 @@ def count_bmis(build: Path) -> int:
     return sum(1 for path in build.rglob("*") if path.suffix in BMI_EXTENSIONS and path.is_file())
 
 
+MEASURED_LINK: dict[str, float] = {}  # the round trip to the external server, once it has been prepared
+
 CREDENTIALS = ("CPPMCACHE_REMOTE_TOKEN", "CPPMCACHE_REMOTE_TOKEN_FILE", "CPPMCACHE_REMOTE_USER", "CPPMCACHE_REMOTE_PASSWORD",
                "CPPMCACHE_REMOTE_PASSWORD_FILE")
 
@@ -256,6 +258,8 @@ class CacheServer:
             self.wait_ready(args.remote_url, args.remote_ca_cert, external=True)
         else:
             self.wait_ready_grpc(args.remote_url, args.remote_ca_cert)
+        # After the reset command, which may be what starts the server.
+        MEASURED_LINK["round_trip_ms"] = round_trip_ms(args.remote_url)
 
     def start(self, command: list[str]) -> str:
         """Starts a process that prints its address first, and returns that line."""
@@ -460,14 +464,18 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
     def relocated(record) -> None:
         record("relocated", timed_build(configure(checkouts[1])))
 
-    def require_remote_use(scenario: str, counters: tuple[str, ...]) -> None:
-        """A remote cache that fails costs a remote error and a local build, which would time as if it had worked."""
+    def require_remote_use(scenario: str, counters: tuple[str, ...], *, no_hits: bool = False) -> None:
+        """A remote cache that fails costs a remote error and a local build, which would time as if it had worked.
+
+        With `no_hits`, a build served by the remote cache is refused too: the server was not empty."""
         if not args.remote_url:
             return
         stats = print_stats(launcher.tool, launcher.env)
         if stats.get("remote_error", 0) or not any(stats.get(counter, 0) for counter in counters):
             sys.exit(f"{scenario}: the remote cache was not used ({stats.get('remote_error', 0)} remote errors, none of {', '.join(counters)}): "
                      "check the URL, the credentials and the certificate with CPPMCACHE_LOG")
+        if no_hits and stats.get("remote_hit", 0):
+            sys.exit(f"{scenario}: {stats['remote_hit']} compilations were served by the remote cache, which the reset command left populated")
 
     def remote(record) -> None:
         server = CacheServer(args)
@@ -476,8 +484,11 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
             # The first build populates the remote cache, whether or not it is reported.
             launcher.reset_cache()
             record("remote-cold", timed_build(configure(checkouts[0])))
-            # Without a reset (remote-cold skipped) the server may already hold everything.
-            require_remote_use("remote-cold", ("remote_store", "remote_hit"))
+            # With remote-cold skipped there may be no reset, and the server may already hold everything.
+            if "remote-cold" in args.skip_scenario:
+                require_remote_use("remote-cold", ("remote_store", "remote_hit"))
+            else:
+                require_remote_use("remote-cold", ("remote_store",), no_hits=True)
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
             require_remote_use("remote-warm", ("remote_hit",))
@@ -723,7 +734,6 @@ def main() -> int:
     launchers.append(Launcher("cppmcache", cppmcache, work))
     launchers = [launcher for launcher in launchers if launcher.name not in args.skip]
 
-    link = round_trip_ms(args.remote_url) if args.remote_url else None
     rounds: dict[str, dict[str, list[dict]]] = {launcher.name: {} for launcher in launchers}
     for number in range(1, args.runs + 1):
         for launcher in launchers:
@@ -741,7 +751,7 @@ def main() -> int:
         "remote": {
             "server": "external" if args.remote_url else args.remote_server,
             "scheme": urllib.parse.urlsplit(args.remote_url).scheme if args.remote_url else ("https" if args.remote_tls else "http"),
-            "round_trip_ms": link,
+            "round_trip_ms": MEASURED_LINK.get("round_trip_ms"),
             "tls": args.remote_tls or bool(args.remote_url and args.remote_url.startswith(("https://", "grpcs://"))),
             "compression": args.remote_compression,
             "delay_ms": args.remote_delay_ms,
