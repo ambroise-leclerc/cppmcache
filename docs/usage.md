@@ -170,6 +170,12 @@ export CPPMCACHE_REMOTE=grpcs://cache.example.com/my-instance
   ContentAddressableStorage.FindMissingBlobs, BatchReadBlobs and BatchUpdateBlobs, and
   ByteStream.Read and Write for blobs above 3 MiB. A manifest is stored as an ActionResult, as over
   HTTP, under a digest whose size is a nominal 1.
+- CI runs the same test against bazel-remote, Buildbarn (bb-storage) and BuildBuddy, which differ
+  in the limit on the size of a batch, the status of a missing blob and the names of ByteStream
+  resources, and against a small server of its own that refuses batches, to cover the fallback: a
+  batch that a server refuses with INVALID_ARGUMENT or RESOURCE_EXHAUSTED is sent blob by blob
+  through ByteStream. Recent Buildbarn releases need content-defined chunking in their
+  configuration, which cppmcache does not use; CI runs the last one without it.
 - Blobs travel uncompressed, and the client is written in this project (HTTP/2 and HPACK
   included) rather than taken from the gRPC libraries, which would weigh on every project that
   imports cppmcache.
