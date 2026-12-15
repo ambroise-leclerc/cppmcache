@@ -319,8 +319,8 @@ real link replaces none of the rows of the model: it sits beside them.
   ([below](#how-ccache-used-to-break-the-msvc-build)).
 - **What is left of a clean build from a populated cache.** The C files of the bundled zstd go
   straight to the compiler, with every launcher: the script sets `CMAKE_CXX_COMPILER_LAUNCHER` only.
-  The tables above measure a commit later than the release 0.5.2, although it still bears that
-  version. Up to 0.5.2, one unit of 47 was compiled again as well, `RemoteTransport.cpp`, refused as
+  The tables above say 0.5.2, the version that the commit measured still bore, but it has the sources
+  of 0.5.3. Up to 0.5.2, one unit of 47 was compiled again as well, `RemoteTransport.cpp`, refused as
   `input changed during the compilation` because the build wrote to the top of the build directory
   while it was compiled ([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)). On a
   Ryzen 9 3900X with GCC 16.1, medians of 3 rounds, fixing that took the rebuild from 13.1 s
