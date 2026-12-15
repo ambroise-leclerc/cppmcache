@@ -52,6 +52,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import GrpcServer  # noqa: E402 - after the path that makes it importable
 
+SKIPPED = 77  # the status that CTest is told means "skipped" (SKIP_RETURN_CODE)
 KEY = re.compile(r"^/(ac|cas)/([0-9a-f]{64})$")
 
 
@@ -158,6 +159,11 @@ def main() -> int:
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
 
     if not args.serve and os.environ.get("CPPMCACHE_TEST_REMOTE"):
+        if args.grpc:
+            # These variants test the server of GrpcServer.py itself (its refusals, its call counts):
+            # against another server they would pass without testing what they are named for.
+            print("skipped: this variant needs the gRPC server of this directory, and CPPMCACHE_TEST_REMOTE names another", file=sys.stderr)
+            return SKIPPED
         return subprocess.run(command, check=False).returncode
 
     passed: dict[str, str] = {}

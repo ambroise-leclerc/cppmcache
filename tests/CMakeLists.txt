@@ -196,7 +196,7 @@ if(CPPMCACHE_REMOTE AND Python3_Interpreter_FOUND)
                 -DFAMILY=${remote_family}
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-remote-${encoding}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Remote.cmake)
-        set_tests_properties(integration.remote.${encoding} PROPERTIES LABELS "integration;remote")
+        set_tests_properties(integration.remote.${encoding} PROPERTIES LABELS "integration;remote" SKIP_RETURN_CODE 77)
     endforeach()
 else()
     message(STATUS "Remote cache integration tests skipped: they need CPPMCACHE_REMOTE=ON and a Python 3 interpreter")
