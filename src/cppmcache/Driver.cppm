@@ -1189,8 +1189,9 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
                                           const fs::path&                 cwd,
                                           const std::string&              source,
                                           const std::vector<std::string>& dependencies,
-                                          const std::vector<std::string>& probedNames = {},
-                                          const std::vector<std::string>& quotedNames = {}) {
+                                          const std::vector<std::string>& probedNames  = {},
+                                          const std::vector<std::string>& quotedNames  = {},
+                                          std::set<std::string>*          testedPlaces = nullptr) {
     // Every path is made comparable first: on Windows the compiler's report and the command line
     // do not spell a directory the same way.
     const auto absolute = [&](const std::string& path) {
@@ -1295,12 +1296,19 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
     // The place a tested name designates. `..` after a symbolic link leads where the operating system
     // takes it, beside the link's target, which lexical normalisation does not: such a name is also
     // watched where the existing directories resolve it.
+    const auto addPlace = [&](const fs::path& path) {
+        const std::string place = comparablePath(path).generic_string();
+        candidates.insert(place);
+        if (testedPlaces != nullptr) {
+            testedPlaces->insert(place);
+        }
+    };
     const auto addProbe = [&](const fs::path& path) {
-        candidates.insert(comparablePath(path).generic_string());
+        addPlace(path);
         if (std::ranges::contains(path, fs::path{".."})) {
             std::error_code error;
             if (const fs::path resolved = fs::weakly_canonical(path, error); !error) {
-                candidates.insert(comparablePath(resolved).generic_string());
+                addPlace(resolved);
             }
         }
     };

@@ -116,9 +116,9 @@ directory, a branch switch:
 Medians of 3 rounds from run [49212732620](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49212732620) of commit `52c8e3f`, 2026-12-14, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
 <!-- measurements:gain:end -->
 
-One unit of this project is compiled again in every one of those rebuilds, and accounts for most of
-the time left. In a local run it was the slowest one, the network client: cppmcache refuses to store
-a result when a directory it watches changed during the compilation, and here the build wrote to it.
+Two things are compiled again in each of those rebuilds, and make up most of the time left: the C
+files of the bundled zstd, which the benchmark gives to the compiler directly, and one slow unit that
+0.5.2 wrongly refuses to store ([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)).
 
 The first build of anything gains nothing: every unit is compiled, then stored. Method, full tables
 and the other cases without a gain are in [docs/measurements.md](docs/measurements.md).

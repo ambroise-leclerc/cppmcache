@@ -375,6 +375,46 @@ if(NOT FAMILY STREQUAL "msvc")
     build(uncached 2)
     set(COMPILER "${real_compiler}")
 
+    message(STATUS "22. the build writes to the working directory while the compiler runs")
+    # `second/top.h`, spelt `../top.h` from `second/sub`, is watched as `first/../top.h`: a place at
+    # the top of the working directory. Nothing the compiler reads changes there.
+    file(MAKE_DIRECTORY "${WORK_DIR}/second/sub")
+    file(WRITE "${WORK_DIR}/second/top.h" "#define VALUE 1\n")
+    file(WRITE "${WORK_DIR}/src/busy.cpp"
+        "#include <cstdio>\n#include \"top.h\"\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
+    set(compile -std=c++23 -Ifirst -Isecond -Isecond/sub -MD -MF out/main.o.d -o out/main.o -c src/busy.cpp)
+    file(WRITE "${wrapper}" "#!/bin/sh\n\"${real_compiler}\" \"$@\" || exit $?\ncase \" $* \" in *\" src/busy.cpp \"*) : > build.log ;; esac\n")
+    set(COMPILER "${wrapper}")
+    build(miss 1)
+    file(REMOVE "${WORK_DIR}/build.log")
+    build(hit 1)
+    # A header both tested and read: `conf/lib/site.h`, where one could shadow it, ends like the
+    # tested name but is not a place where the test looks, and none of its directories exists.
+    file(MAKE_DIRECTORY "${WORK_DIR}/pkg/conf/lib" "${WORK_DIR}/pkg/sub")
+    file(WRITE "${WORK_DIR}/pkg/conf/lib/site.h" "#define VALUE 1\n")
+    file(WRITE "${WORK_DIR}/src/busy.cpp"
+        "#include <cstdio>\n#if ${has_include}(<lib/site.h>)\n#include <lib/site.h>\n#endif\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
+    set(compile -std=c++23 -Ifirst -Ipkg/conf -Ipkg/sub -MD -MF out/main.o.d -o out/main.o -c src/busy.cpp)
+    build(miss 1)
+    file(REMOVE "${WORK_DIR}/build.log")
+    build(hit 1)
+    set(compile -std=c++23 -Ifirst -Isecond -Isecond/sub -MD -MF out/main.o.d -o out/main.o -c src/busy.cpp)
+    # A header moved to that place keeps its old date: the listing tells that it appeared.
+    file(WRITE "${WORK_DIR}/aged/top.h" "#define VALUE 2\n")
+    file(WRITE "${WORK_DIR}/src/busy.cpp"
+        "#include <cstdio>\n#include \"top.h\"\nint main() { std::printf(\"%d\\n\", VALUE + 2); }\n")
+    file(WRITE "${wrapper}" "#!/bin/sh\n\"${real_compiler}\" \"$@\" || exit $?\ncase \" $* \" in *\" src/busy.cpp \"*) mv aged/top.h top.h ;; esac\n")
+    build(uncached 3)
+    file(REMOVE "${WORK_DIR}/top.h")
+    # A tested header that comes and goes there leaves no trace but the date of the directory.
+    file(WRITE "${WORK_DIR}/src/fleeting.cpp"
+        "#include <cstdio>\n#if ${has_include}(\"fleeting.h\")\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"
+        "int main() { std::printf(\"%d\\n\", VALUE); }\n")
+    set(compile -std=c++23 -I. -MD -MF out/main.o.d -o out/main.o -c src/fleeting.cpp)
+    file(WRITE "${wrapper}" "#!/bin/sh\ncase \" $* \" in *\" src/fleeting.cpp \"*) : > fleeting.h ;; esac\n\"${real_compiler}\" \"$@\" || exit $?\nrm -f fleeting.h\n")
+    build(uncached 2)
+    set(COMPILER "${real_compiler}")
+
     message(STATUS "18. trigraphs replaced before lines are spliced: nothing is stored")
     string(REPLACE "include" "??/\ninclude" trigraph "${has_include}")
     file(WRITE "${WORK_DIR}/src/trigraph.cpp"

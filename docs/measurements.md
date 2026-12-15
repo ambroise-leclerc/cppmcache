@@ -317,12 +317,14 @@ real link replaces none of the rows of the model: it sits beside them.
 - **ccache with MSVC.** Since 4.14.4, ccache passes to the compiler the commands that produce or
   consume a module. Earlier versions cached them and broke the build
   ([below](#how-ccache-used-to-break-the-msvc-build)).
-- **The unit cppmcache does not cache.** One unit of cppmcache's own build, 1 of 47, is compiled
-  again in every scenario, and takes most of the time of the clean builds from a populated cache.
-  In a local build with GCC 16.1 it is `RemoteTransport.cpp`, which took 12 s of a 13 s rebuild: it
-  is reported as `input changed during the compilation`, because the build wrote to the top of the
-  build directory, which cppmcache watches for this unit, while it was compiled. With version
-  0.2.0, when all 42 units were cached, the same rebuild took 0.7 to 1.8 s
+- **What is left of a clean build from a populated cache.** The C files of the bundled zstd go
+  straight to the compiler, with every launcher: the script sets `CMAKE_CXX_COMPILER_LAUNCHER` only.
+  In the tables above, one unit of 47 is compiled again as well, `RemoteTransport.cpp`, refused as
+  `input changed during the compilation` because the build wrote to the top of the build directory
+  while it was compiled ([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)). On a
+  Ryzen 9 3900X with GCC 16.1, medians of 3 rounds, fixing that took the rebuild from 13.1 s
+  (12.8–13.2) to 10.0 s (9.8–10.0); zstd's slowest file alone takes 9.7 s of them. Version 0.2.0,
+  which had neither zstd nor that refusal, rebuilt in 0.7 to 1.8 s
   ([run 46272711849](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46272711849)).
 - **An empty cache with GCC.** In run 49212732620 the GCC job failed its `--check-cold` test: the
   clean build with an empty cache took 76.8 s with cppmcache against 74.3 s with ccache, 3 % more,
