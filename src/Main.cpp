@@ -6,6 +6,7 @@
  */
 import std;
 import cppmcache.cache;
+import cppmcache.http;
 import cppmcache.store;
 
 namespace {
@@ -83,10 +84,7 @@ void warnAboutSettings(const cppmcache::Config& config) {
 
 void showConfig(const cppmcache::Config& config) {
     for (const auto& setting : config.settings) {
-        std::println("{:<32} {:<40} {}",
-                     setting.name,
-                     setting.value.empty() ? std::string{"(not set)"} : setting.value,
-                     setting.fromEnvironment ? "environment" : "default");
+        std::println("{:<32} {:<40} {}", setting.name, setting.value.empty() ? std::string{"(not set)"} : setting.value, setting.source);
         if (!setting.problem.empty()) {
             std::println("{:<32} ! {}", "", setting.problem);
         }
@@ -146,8 +144,17 @@ int run(int argc, char** argv) {
         usage();
         return arguments.empty() ? 1 : 0;
     }
-    const cppmcache::Config config = cppmcache::loadConfig();
-    const std::string&      first  = arguments.front();
+    cppmcache::Config config = cppmcache::loadConfig();
+    // A URL that the remote client would reject is a setting that cannot be read, as far as the
+    // user is concerned: the remote cache is not used, and this says why.
+    if (!config.remoteUrl.empty() && !cppmcache::parseHttpUrl(config.remoteUrl)) {
+        for (auto& setting : config.settings) {
+            if (setting.name == "CPPMCACHE_REMOTE") {
+                setting.problem = cppmcache::describeRejectedUrl(config.remoteUrl) + ": the remote cache is not used";
+            }
+        }
+    }
+    const std::string& first = arguments.front();
     if (first == "--version" || first == "-V") {
         std::println("cppmcache version {}", CPPMCACHE_VERSION);
         return 0;

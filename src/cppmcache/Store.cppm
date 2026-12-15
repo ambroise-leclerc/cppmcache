@@ -41,9 +41,9 @@ export namespace cppmcache {
 // One setting as the environment gave it, for `--show-config` and for the warnings.
 struct SettingReport {
     std::string name;
-    std::string value;                    // the value in effect, credentials masked
-    bool        fromEnvironment = false;  // false: the default
-    std::string problem;                  // not empty: the value cannot be read, and is ignored
+    std::string value;    // the value in effect, credentials masked
+    std::string source;   // "environment", "default", or the variable a default derives from
+    std::string problem;  // not empty: the value cannot be read, and is ignored
 };
 
 struct Config {
@@ -130,16 +130,23 @@ bool isSwitchOn(std::string_view text) {
 
 // The URL of a remote cache without what could be a credential in it: `user:password@`.
 std::string maskedUrl(std::string_view url) {
+    // A query or a fragment may carry a token, whatever the URL's validity: it is not repeated.
+    std::string tail;
+    if (const auto query = url.find_first_of("?#"); query != std::string_view::npos) {
+        tail = std::string{url[query]} + "***";
+        url  = url.substr(0, query);
+    }
     // Without a scheme the value is no URL that cppmcache accepts, but it may still hold a
     // password, which a message must not repeat.
-    const auto scheme    = url.find("://");
-    const auto authority = scheme == std::string_view::npos ? 0 : scheme + 3;
-    const auto end       = url.find_first_of("/?#", authority);
-    const auto at        = url.substr(authority, end == std::string_view::npos ? end : end - authority).rfind('@');
-    if (at == std::string_view::npos) {
-        return std::string{url};
+    const auto  scheme    = url.find("://");
+    const auto  authority = scheme == std::string_view::npos ? 0 : scheme + 3;
+    const auto  end       = url.find('/', authority);
+    const auto  at        = url.substr(authority, end == std::string_view::npos ? end : end - authority).rfind('@');
+    std::string result{url};
+    if (at != std::string_view::npos) {
+        result = std::string{url.substr(0, authority)} + "***" + std::string{url.substr(authority + at)};
     }
-    return std::string{url.substr(0, authority)} + "***" + std::string{url.substr(authority + at)};
+    return result + tail;
 }
 
 Config loadConfig() {
@@ -147,7 +154,7 @@ Config loadConfig() {
     // Records a setting. `problem` is the reason the environment's value is ignored, and `effect` what
     // is done instead.
     const auto note = [&](std::string name, std::string value, bool fromEnvironment, std::string problem = {}) {
-        config.settings.push_back({std::move(name), std::move(value), fromEnvironment, std::move(problem)});
+        config.settings.push_back({std::move(name), std::move(value), fromEnvironment ? "environment" : "default", std::move(problem)});
     };
     const auto toggle = [&](const char* name) {
         const auto value = environment(name);
@@ -172,6 +179,15 @@ Config loadConfig() {
         config.directory = fs::temp_directory_path() / "cppmcache";
     }
     note("CPPMCACHE_DIR", config.directory.string(), environment("CPPMCACHE_DIR").has_value());
+    // Where the directory comes from when CPPMCACHE_DIR does not give it: the variable that does.
+    if (!environment("CPPMCACHE_DIR")) {
+        for (const char* name : {"XDG_CACHE_HOME", "LOCALAPPDATA", "HOME"}) {
+            if (environment(name)) {
+                config.settings.back().source = std::format("default, from {}", name);
+                break;
+            }
+        }
+    }
 
     if (const auto maxSize = environment("CPPMCACHE_MAXSIZE")) {
         if (const auto value = parseSize(*maxSize)) {

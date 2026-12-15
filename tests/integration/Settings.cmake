@@ -144,6 +144,16 @@ if(NOT output MATCHES "CPPMCACHE_MAXSIZE +2147483648 bytes +environment" OR NOT 
     message(FATAL_ERROR "--show-config:\n${output}")
 endif()
 
+message(STATUS "5b. a remote URL that is rejected is said, without repeating its credentials, and the source of the directory is named")
+cppmcache(ENV "CPPMCACHE_REMOTE=cache.example.com/?token=s3cr3t-query" ARGS --show-config)
+if(output MATCHES "s3cr3t-query" OR NOT output MATCHES "CPPMCACHE_REMOTE [^\n]*environment\n *! ")
+    message(FATAL_ERROR "--show-config and a rejected URL:\n${output}")
+endif()
+cppmcache(ENV --unset=CPPMCACHE_DIR "XDG_CACHE_HOME=${WORK_DIR}/xdg" ARGS --show-config)
+if(NOT output MATCHES "CPPMCACHE_DIR [^\n]*default, from XDG_CACHE_HOME")
+    message(FATAL_ERROR "--show-config does not say where the directory comes from:\n${output}")
+endif()
+
 message(STATUS "6. an unknown option is refused, not launched")
 cppmcache(ARGS --foo)
 if(status EQUAL 0 OR NOT errors MATCHES "unknown option --foo" OR errors MATCHES "launch")
