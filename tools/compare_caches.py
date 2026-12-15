@@ -312,7 +312,7 @@ class CacheServer:
                         context.set_alpn_protocols(["h2"])
                         connection = context.wrap_socket(connection, server_hostname=parts.hostname)
                     connection.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + b"\0\0\0\x04\0\0\0\0\0")
-                    if len(connection.recv(9)) == 9:
+                    if connection.recv(9):  # any byte: the first frame of a server that is up
                         return
             except (OSError, ssl.SSLError):
                 pass
