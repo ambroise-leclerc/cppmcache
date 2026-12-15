@@ -130,23 +130,24 @@ bool isSwitchOn(std::string_view text) {
 
 // The URL of a remote cache without what could be a credential in it: `user:password@`.
 std::string maskedUrl(std::string_view url) {
-    // A query or a fragment may carry a token, whatever the URL's validity: it is not repeated.
-    std::string tail;
-    if (const auto query = url.find_first_of("?#"); query != std::string_view::npos) {
-        tail = std::string{url[query]} + "***";
-        url  = url.substr(0, query);
-    }
-    // Without a scheme the value is no URL that cppmcache accepts, but it may still hold a
-    // password, which a message must not repeat.
+    // The user information is what precedes the last `@` of the authority, which ends at the first
+    // `/`: looked for first, because a password may hold a `?` or a `#` that a rejected URL would
+    // otherwise split at. Without a scheme the value is no URL that cppmcache accepts, but it may
+    // still hold a password, which a message must not repeat.
     const auto  scheme    = url.find("://");
     const auto  authority = scheme == std::string_view::npos ? 0 : scheme + 3;
     const auto  end       = url.find('/', authority);
     const auto  at        = url.substr(authority, end == std::string_view::npos ? end : end - authority).rfind('@');
-    std::string result{url};
+    std::string masked{url.substr(0, authority)};
     if (at != std::string_view::npos) {
-        result = std::string{url.substr(0, authority)} + "***" + std::string{url.substr(authority + at)};
+        masked += "***";
     }
-    return result + tail;
+    std::string_view rest = url.substr(at == std::string_view::npos ? authority : authority + at);
+    // A query or a fragment may carry a token: it is not repeated either.
+    if (const auto query = rest.find_first_of("?#"); query != std::string_view::npos) {
+        return masked + std::string{rest.substr(0, query + 1)} + "***";
+    }
+    return masked + std::string{rest};
 }
 
 Config loadConfig() {
