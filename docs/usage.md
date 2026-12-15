@@ -118,6 +118,32 @@ Measured on this repository, built by CMake from one directory and then from ano
 cache: 37 misses, then 37 hits. Every such measurement so far used two directories of one machine;
 sharing between two machines through a remote cache has not been measured yet.
 
+### GCC, checkouts and the version of CMake
+
+GCC writes into a BMI the path of every BMI it imports, and reads them from there
+([below](#a-module-in-several-targets)), so a module is shared between two checkouts only if the BMIs
+it imports have the same path relative to the build directory in both. CMake chooses those paths.
+For a module of an imported target it compiles a BMI of its own, in `<target>@synth_<hash>.dir`, and
+the hash can depend on where the checkout is:
+
+| CMake | `import std;` | Modules of a package found by `find_package` |
+|---|---|---|
+| up to 4.2 | not shared: `std` is an imported target, and the hash is that of the absolute build directory | not shared, for the same reason |
+| 4.3 | shared: `std` is compiled by an ordinary target | not shared |
+| 4.4 | shared | shared, when the package is installed at the same path: the directory has a number instead of a hash |
+
+"Not shared" holds for every unit that imports such a module, directly or not: it misses in the
+second checkout, and is compiled. Rebuilding in the same checkout is not affected.
+
+CMake 4.4 also compiles a second BMI of a module of the project for a target that imports it with
+another C++ standard, `CXX_EXTENSIONS`, `CXX_STANDARD_REQUIRED` or compile option (warnings, macros
+and include directories do not count). It names that BMI after the absolute path of its source, so
+the units that import it are not shared. Giving both targets the same settings avoids it.
+
+On this repository with GCC 16.1, the build of a second checkout served from the cache of the first
+has 3 hits and 42 misses with CMake 4.1.6 and 4.2.3, 47 hits and no miss with 4.3.6, and 36 hits and
+11 misses with 4.4.5, where the 11 are the tests, which import SpecLab with other settings.
+
 ## Sharing a cache between machines
 
 With `CPPMCACHE_REMOTE` set, cppmcache also uses a server of
@@ -236,13 +262,15 @@ written with `import std;`, the importing project must open CMake's gate for it,
 ## Caching the `std` module with GCC
 
 With Clang and MSVC, CMake builds the `std` module in a target of its own, which uses the compiler
-launcher like any other. With GCC it declares `std` as an imported target, whose BMI is compiled
-for each consumer by a target CMake synthesises (`__CMAKE__CXX23@synth_<hash>`), with
+launcher like any other, and CMake 4.3 and later do so with GCC too. With GCC, CMake up to 4.2
+declares `std` as an imported target, whose BMI is compiled
+for its consumers by a target CMake synthesises (`__CMAKE__CXX23@synth_<hash>`), with
 `-fmodule-only`. The Ninja generator never applies the launcher to those compilations:
 `cmNinjaTargetGenerator::WriteCxxModuleBmiBuildStatement()` does not set the `LAUNCHER` variable
 the rule expects, up to CMake's current development branch
-([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338)). The same holds for every module of an
-imported target, such as an installed library that exports modules. The `std` module is the
+([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338)). With every version of CMake, the
+same holds for every module of an imported target, such as an installed library that exports
+modules. The `std` module is the
 longest compilation of a small project (about 4 s with GCC 16.1), and every unit waits for it.
 
 `RULE_LAUNCH_COMPILE` does reach those compilations. Setting it in the top-level `CMakeLists.txt`,
@@ -258,6 +286,9 @@ On this repository with GCC 16.1, a clean build from a populated cache then take
 - CMake documents `RULE_LAUNCH_COMPILE` as meant for its own use by CTest; it may change.
 - It also prefixes the dependency scans (`-E`), which cppmcache passes straight to the compiler
   and counts as passed through.
+
+The workaround caches the BMI, but does not change its path: it does not make checkouts
+[share their modules](#gcc-checkouts-and-the-version-of-cmake).
 
 It can be combined with `CMAKE_CXX_COMPILER_LAUNCHER=cppmcache`: cppmcache named twice in a row
 runs once.
@@ -554,7 +585,7 @@ The time of cppmcache itself is `total` minus `compile`.
 ## Building it
 
 cppmcache is itself written with C++23 modules and `import std;`, so it needs a recent toolchain:
-CMake 4.0 to 4.4, Ninja, and GCC 16.1, Clang 20 or later with libc++, or MSVC 19.40 or later.
+CMake 4.0.3 to 4.4, Ninja, and GCC 16.1, Clang 20 or later with libc++, or MSVC 19.40 or later.
 There are no CMake presets; the build is configured like any other CMake project.
 
 ```sh
@@ -612,8 +643,10 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
   nothing; a command with several sources is passed through. A `/sourceDependencies` report the
   command asks for is read like the one cppmcache asks for otherwise, and written on a hit, with
   absolute paths as MSVC writes them.
-- With GCC, CMake compiles the BMI of `std` without the launcher, so it is rebuilt in every fresh
-  build directory unless the workaround [below](#caching-the-std-module-with-gcc) is used.
+- With GCC, CMake up to 4.2 compiles the BMI of `std` without the launcher, so it is rebuilt in
+  every fresh build directory unless the workaround [below](#caching-the-std-module-with-gcc) is used.
+- With GCC, whether checkouts share the units that import `std` or the modules of a package depends
+  on the version of CMake ([above](#gcc-checkouts-and-the-version-of-cmake)).
 - The digest of a file is memoised once the file is 50 ms old by the local clock (two seconds on
   file systems with coarse times; see [design.md](design.md#hashing-files)). On a network
   file system whose server clock runs behind the client's by more than that, a file rewritten
