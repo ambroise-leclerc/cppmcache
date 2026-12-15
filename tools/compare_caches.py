@@ -183,10 +183,14 @@ def round_trip_ms(url: str, samples: int = 20) -> float:
     """The median time of a TCP connection to the server of a URL, which costs one round trip."""
     parts = urllib.parse.urlsplit(url)
     default = {"http": 80, "https": 443, "grpc": 80, "grpcs": 443}[parts.scheme]
+    # The name is resolved once, outside the timed connections: DNS is not part of the round trip.
+    family, kind, protocol, _, address = socket.getaddrinfo(parts.hostname, parts.port or default, type=socket.SOCK_STREAM)[0]
     times = []
     for _ in range(samples):
         start = time.perf_counter()
-        with socket.create_connection((parts.hostname, parts.port or default), timeout=10):
+        with socket.socket(family, kind, protocol) as connection:
+            connection.settimeout(10)
+            connection.connect(address)
             times.append((time.perf_counter() - start) * 1000)
     return statistics.median(times)
 
@@ -422,6 +426,15 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
     def relocated(record) -> None:
         record("relocated", timed_build(configure(checkouts[1])))
 
+    def require_remote_use(scenario: str, counter: str) -> None:
+        """A remote cache that fails costs a remote error and a local build, which would time as if it had worked."""
+        if not args.remote_url:
+            return
+        stats = print_stats(launcher.tool, launcher.env)
+        if stats.get("remote_error", 0) or not stats.get(counter, 0):
+            sys.exit(f"{scenario}: the remote cache was not used ({stats.get('remote_error', 0)} remote errors, {counter} {stats.get(counter, 0)}): "
+                     "check the URL, the credentials and the certificate with CPPMCACHE_LOG")
+
     def remote(record) -> None:
         server = CacheServer(args)
         launcher.env.update(server.env)
@@ -429,8 +442,10 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
             # The first build populates the remote cache, whether or not it is reported.
             launcher.reset_cache()
             record("remote-cold", timed_build(configure(checkouts[0])))
+            require_remote_use("remote-cold", "remote_store")
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
+            require_remote_use("remote-warm", "remote_hit")
         finally:
             for variable in server.env:
                 del launcher.env[variable]
