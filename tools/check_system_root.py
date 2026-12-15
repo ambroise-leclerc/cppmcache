@@ -41,6 +41,9 @@ def main() -> int:
     try:
         assert server.stdout is not None
         url = server.stdout.readline().strip()
+        if not url.startswith("https://"):
+            print("the test server did not start", file=sys.stderr)
+            return 1
         with tempfile.TemporaryDirectory() as work:
             directory = Path(work)
             (directory / "probe.cpp").write_text("int probe() { return 17; }\n")
@@ -52,8 +55,12 @@ def main() -> int:
                 command = [str(binary), args.compiler, "-c", "probe.cpp", "-o", "probe.o"]
             subprocess.run(command, cwd=directory, env=environment, check=True)
             stats = subprocess.run([str(binary), "--print-stats"], env=environment, capture_output=True, text=True, check=True).stdout
-            match = re.search(r"^remote_error\t(\d+)$", stats, re.MULTILINE)
-            errors = int(match.group(1)) if match else -1
+
+            def counter(name: str) -> int:
+                match = re.search(rf"^{name}\t(\d+)$", stats, re.MULTILINE)
+                return int(match.group(1)) if match else -1
+
+            errors, misses = counter("remote_error"), counter("remote_miss")
             log = directory / "cppmcache.log"
             print(log.read_text() if log.exists() else "", end="")
     finally:
@@ -62,6 +69,11 @@ def main() -> int:
     if errors < 0:
         print(stats, file=sys.stderr)
         print("the statistics have no remote_error counter", file=sys.stderr)
+        return 1
+    if errors == 0 and misses < 1:
+        # Nothing went wrong, but nothing reached the server either: no evidence of a handshake.
+        print(stats, file=sys.stderr)
+        print("the compilation made no request to the server", file=sys.stderr)
         return 1
     answer = "trusted" if errors == 0 else "untrusted"
     print(f"{url}: its root is {answer} by {binary.name}")
