@@ -491,7 +491,8 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
                 require_remote_use("remote-cold", ("remote_store",), no_hits=True)
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
-            require_remote_use("remote-warm", ("remote_hit",))
+            if "remote-warm" not in args.skip_scenario:
+                require_remote_use("remote-warm", ("remote_hit",))
         finally:
             for variable in server.env:
                 del launcher.env[variable]
@@ -622,8 +623,9 @@ def markdown(report: dict) -> str:
                 + (f", {remote['bandwidth_mbit']:g} Mbit/s each way" if remote["bandwidth_mbit"] else ", unlimited bandwidth"))
         uploads = "compressed uploads" if remote.get("compression") else "uncompressed uploads"
         if remote["server"] == "external":
-            lines += [f"Remote scenarios: a server on another host over {remote['scheme']}, round trip {remote['round_trip_ms']:.1f} ms "
-                      f"(median of 20 TCP connections), {uploads}.", ""]
+            lines += [f"Remote scenarios: a server on another host over {remote['scheme']}, round trip "
+                      + (f"{remote['round_trip_ms']:.1f} ms (median of 20 TCP connections)" if remote["round_trip_ms"] is not None else "not measured")
+                      + f", {uploads}.", ""]
         else:
             server = "bazel-remote" if remote["server"] == "bazel-remote" else "the test server"
             lines += [f"Remote scenarios: {server} on this machine over {'https' if remote['tls'] else 'http'}, {link}, {uploads}.", ""]
