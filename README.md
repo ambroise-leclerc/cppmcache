@@ -1,9 +1,14 @@
+<div align="center">
+
 # cppmcache
 
-**A compiler cache that understands C++20 modules.**
+**The compiler cache that understands C++20 modules.**
+
+Put it in front of GCC, Clang or MSVC, as you would ccache,<br>
+and stop recompiling modules that have not changed.
 
 [![CI](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/ambroise-leclerc/cppmcache?label=release)](https://github.com/ambroise-leclerc/cppmcache/releases)
+[![Release](https://img.shields.io/github/v/release/ambroise-leclerc/cppmcache?label=release)](https://github.com/ambroise-leclerc/cppmcache/releases/latest)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 ![Status: prototype](https://img.shields.io/badge/status-prototype-orange)
 
@@ -13,74 +18,110 @@
 [![macOS, Clang 21](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=macOS%2C%20Clang%2021%20with%20libc%2B%2B&label=macOS%20%C2%B7%20Clang%2021)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 [![Windows, MSVC](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Windows%2C%20MSVC&label=Windows%20%C2%B7%20MSVC)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 
-cppmcache is used like ccache, as a prefix to the compiler. Unlike ccache, it caches **module
-interface units** (the object *and* the BMI) and **the units that import modules**, and it knows
-when a change to a module does not reach its importers.
+[Quick start](#quick-start) · [Measurements](#what-you-gain) · [Compilers](#supported-compilers) · [Shared cache](#sharing-the-cache) · [Limits](#limits-to-know-about) · [Full documentation](docs/usage.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/rebuild-dark.svg">
+  <img alt="Build times of MduX. Clean build with a populated cache: 60.9 s without a cache, 59.9 s with ccache, 6.2 s with cppmcache. Rebuild after a comment edit in a core module: 29.9 s, 30.6 s and 1.7 s." src="docs/images/rebuild-light.svg" width="740">
+</picture>
+
+<sub><a href="https://github.com/ambroise-leclerc/MduX">MduX</a>, 336 units, GCC 16.1, ccache 4.12.3, Ryzen 9 3900X. Median of 3 rounds, <a href="docs/measurements.md#mdux">measured on 2026-12-15</a>.</sub>
+
+</div>
 
 ## Why
 
-ccache does not cache named modules: imported BMIs are not part of its key, and a hit cannot
-restore the BMI an interface produces ([ccache#1252](https://github.com/ccache/ccache/issues/1252)).
-On a modules project it passes most compilations straight to the compiler, or, for a unit that
-imports a module, may serve an object built against an older BMI.
+You moved to modules, and your compiler cache stopped helping. ccache's manual says that it
+[does not support standard C++20 modules](https://ccache.dev/manual/4.14.4.html#_c_modules): on a
+modules project it passes most compilations straight to the compiler
+([ccache#1252](https://github.com/ccache/ccache/issues/1252)). cppmcache was designed for them.
 
-## What you gain
+- **Modules are cached, whole.** Interface units are restored with their object *and* their BMI, and
+  so are the units that import them. Header units and precompiled headers are covered too.
+- **Edits stop where they stop mattering.** When a change to an interface leaves its BMI as it was,
+  every importer is a hit. GCC gains the most from this ([why](docs/design.md#early-cutoff-and-source-locations)).
+- **One line to adopt, one line to remove.** It is a CMake compiler launcher: no change to your
+  sources or targets. A command it does not understand goes to the compiler unchanged.
+- **It tells you why.** `cppmcache -s` lists the reasons why compilations were not cached, the most
+  frequent first.
+- **Ready for teams and CI.** A GitHub Action, and a remote cache over HTTP(S) or gRPC that works
+  with bazel-remote, Buildbarn and BuildBuddy.
 
-Rebuilding from an empty build directory with a populated cache — a fresh CI job, a new checkout, a
-branch switch. These rows are generated from the reports of a run of the Benchmark workflow by
-`tools/publish_measurements.py`; that workflow runs every week and republishes them in its summary.
-
-<!-- measurements:gain:begin -->
-| Project and compiler | No cache | ccache | cppmcache | Gain |
-|---|---:|---:|---:|---:|
-| cppmcache itself, GCC 16.1 | 76.1 s | 75.2 s (2 units of 42 cached) | **1.0 s** | 78× |
-| cppmcache itself, Clang 21 on Linux | 28.6 s | 22.4 s (12 units of 42 cached) | **0.7 s** | 40× |
-| cppmcache itself, Clang 21 on macOS | 30.4 s | 30.8 s (2 units of 42 cached) | **1.8 s** | 17× |
-| cppmcache itself, MSVC 19.52 | 49.4 s | 1.6 s (42 units of 42 cached), then the build fails after an edit | **1.3 s** | 39× |
-
-Medians of 3 rounds from run [46272711849](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46272711849) of commit `23be186`, 2026-11-29, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
-<!-- measurements:gain:end -->
-
-On [MduX](https://github.com/ambroise-leclerc/MduX), with GCC 16.1, 343 units and 24 cores, the same
-rebuild took **15.2 s with cppmcache** (343 hits) against 75.5 s without a cache, and after a comment
-is edited in a core module interface, 122 units re-run by the build system took **1.8 s instead of
-34.4 s** (121 hits), because the BMI did not change. Those are single local runs. All 950 tests of
-MduX pass on a build served entirely from the cache.
-
-Method, full tables and the cases where cppmcache gains nothing are in
-[docs/measurements.md](docs/measurements.md).
+No modules in your project? Stay with [ccache](https://ccache.dev): it is mature, and modules are
+what cppmcache adds.
 
 ## Quick start
 
-**In GitHub Actions**, with a released binary and the cache kept between runs:
+### GitHub Actions
+
+Installs a released binary, checks it, and keeps the cache between runs:
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.5.1
+- uses: ambroise-leclerc/cppmcache@v0.5.2
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
 - run: cmake --build build
 - run: cppmcache -s
 ```
 
-**Anywhere else**, download a binary from the
-[releases](https://github.com/ambroise-leclerc/cppmcache/releases) (Linux x86_64 and aarch64 with
-glibc 2.35 or later, macOS 15 or later on Apple Silicon, Windows x86_64) and name it as
-the compiler launcher:
+### On your machine
+
+Download the archive of your platform from the
+[latest release](https://github.com/ambroise-leclerc/cppmcache/releases/latest): Linux x86_64 and
+aarch64 (glibc 2.35 or later), macOS 15 or later on Apple Silicon, Windows x86_64. On Linux x86_64,
+for example:
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=/path/to/cppmcache
+curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v0.5.2/cppmcache-0.5.2-linux-x86_64.tar.gz | tar xz
+cmake -S . -B build -G Ninja \
+    -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-0.5.2-linux-x86_64/bin/cppmcache
+cmake --build build
 ```
 
-**From source, inside your own build**, with [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake):
+Delete `build`, configure and build again: the second build comes from the cache.
+
+### From source, inside your own build
+
+With [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake)
+([requirements](docs/usage.md#importing-it-with-cpm)):
 
 ```cmake
-CPMAddPackage("gh:ambroise-leclerc/cppmcache#<commit>")
+CPMAddPackage("gh:ambroise-leclerc/cppmcache#v0.5.2")
 cppmcache_enable(my_library my_executable)
 ```
 
-`cppmcache -s` shows the statistics, with the reasons why compilations were not cached, the most
-frequent first; `-z` zeroes them and `-C` clears the cache ([statistics](docs/usage.md#reading-the-statistics)).
-The cache keeps itself under 5 GiB by evicting the entries used least recently; `CPPMCACHE_MAXSIZE`
-changes the limit ([eviction](docs/usage.md#bounding-the-size-of-the-cache)).
+`cppmcache -s` shows the [statistics](docs/usage.md#reading-the-statistics), `-z` zeroes them and
+`-C` clears the cache, which [keeps itself under 5 GiB](docs/usage.md#bounding-the-size-of-the-cache)
+unless `CPPMCACHE_MAXSIZE` says otherwise.
+
+## What you gain
+
+On [MduX](https://github.com/ambroise-leclerc/MduX), 336 units built with GCC 16.1 on 24 threads, the
+whole project rebuilds in **6.2 s instead of 60.9 s**, every unit a hit. After a comment is edited
+in a core module interface, the build system runs 125 units again: **1.7 s instead of 29.9 s**,
+because the BMI did not change and 124 of them are hits. Those are medians of 3 rounds
+([table](docs/measurements.md#mdux)).
+
+The Benchmark workflow measures cppmcache's own build every week, on each platform. This is a
+rebuild from an empty build directory with a populated cache — a fresh CI job, a new build
+directory, a branch switch:
+
+<!-- measurements:gain:begin -->
+| Project and compiler | No cache | ccache | cppmcache | Gain |
+|---|---:|---:|---:|---:|
+| cppmcache itself, GCC 16.1 | 75.2 s | 72.3 s (3 units of 47 cached) | **18.3 s** | 4× |
+| cppmcache itself, Clang 21 on Linux | 36.2 s | 27.0 s (15 units of 47 cached) | **10.7 s** | 3× |
+| cppmcache itself, Clang 21 on macOS | 44.4 s | 44.1 s (3 units of 47 cached) | **16.1 s** | 3× |
+| cppmcache itself, MSVC 19.52 | 104.0 s | 99.2 s (3 units of 47 cached) | **24.4 s** | 4× |
+
+Medians of 3 rounds from run [49212732620](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49212732620) of commit `52c8e3f`, 2026-12-14, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
+<!-- measurements:gain:end -->
+
+One unit of this project is compiled again in every one of those rebuilds, and accounts for most of
+the time left. In a local run it was the slowest one, the network client: cppmcache refuses to store
+a result when a directory it watches changed during the compilation, and here the build wrote to it.
+
+The first build of anything gains nothing: every unit is compiled, then stored. Method, full tables
+and the other cases without a gain are in [docs/measurements.md](docs/measurements.md).
 
 ## Supported compilers
 
@@ -91,21 +132,26 @@ changes the limit ([eviction](docs/usage.md#bounding-the-size-of-the-cache)).
 | MSVC 19.40+            | Windows        | `/interface`, `/ifcOutput`, `/reference name=path`             |
 | clang-cl               | Windows, Linux | none: cl's module options are passed through                   |
 
-CI builds and tests cppmcache, and runs its integration tests through it, with GCC 16.1, Clang 21
-and Clang 23 with libc++ on Linux, Clang 21 on macOS, and the MSVC of GitHub's `windows-2025`
-image (19.52 at the time of writing). Clang 22 has been tested by hand. These are the commands
-CMake writes with the Ninja generator. Anything cppmcache does not
-understand is passed to the compiler unchanged, so it never breaks a build it cannot cache, and
-`cppmcache -s` says why. A compiler is recognised by its name (`g++`, `clang++-21`, `cl`…), by the
-name a symbolic link leads to, or else, for a program of the machine named `c++` or `cc` such as a
-copy of a compiler, by what it prints when asked for `--version`; that answer is part of the key. A
-compiler that is a script is passed through: its environment can change the compiler it runs or its
-options, which nothing in the key would show.
+These are the commands CMake writes with the Ninja generator. CI builds and tests cppmcache, and
+runs its integration tests through it, with GCC 16.1, Clang 21 and Clang 23 with libc++ on Linux,
+Clang 21 on macOS, and the MSVC of GitHub's `windows-2025` image. Clang 22 has been tested by hand.
 
-**With MSVC, Debug builds are not cached unless they use `/Z7`.** CMake's default, `/Zi`, writes to a
-PDB shared by the compilations of a target. Configure with
-`-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` to get `/Z7`, which is cached
-([details](docs/usage.md#msvc-debug-builds)).
+> [!IMPORTANT]
+> With MSVC, Debug builds are not cached unless they use `/Z7`. CMake's default, `/Zi`, writes to a
+> PDB shared by the compilations of a target. Configure with
+> `-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` to get `/Z7`
+> ([details](docs/usage.md#msvc-debug-builds)).
+
+<details>
+<summary>How a compiler is recognised</summary>
+
+By its name (`g++`, `clang++-21`, `cl`…), by the name a symbolic link leads to, or else, for a
+program of the machine named `c++` or `cc` such as a copy of a compiler, by what it prints when
+asked for `--version`; that answer is part of the key. A compiler that is a script is passed
+through: its environment can change the compiler it runs or its options, which nothing in the key
+would show.
+
+</details>
 
 ## Sharing the cache
 
@@ -120,6 +166,11 @@ come from the environment or from files, never from the URL. Details are in
 [docs/usage.md](docs/usage.md#sharing-a-cache-between-machines).
 
 ## Configuration
+
+Everything is set through environment variables, and the defaults suit a single machine.
+
+<details>
+<summary>All the variables</summary>
 
 | Variable                      | Effect                                                          |
 |-------------------------------|-----------------------------------------------------------------|
@@ -137,6 +188,8 @@ come from the environment or from files, never from the URL. Details are in
 | `CPPMCACHE_LOG`               | file to which each call appends its outcome, the reason and the time of each phase ([format](docs/usage.md#reading-the-log)) |
 | `CPPMCACHE_DISABLE`           | run the compiler directly                                       |
 | `CPPMCACHE_RECACHE`           | ignore existing entries and replace them                        |
+
+</details>
 
 ## How it works, briefly
 
@@ -163,6 +216,8 @@ The full description is in [docs/design.md](docs/design.md).
   interface changes it; with Clang, so does any edit that changes the length of the file, and with
   MSVC even a comment edited in place
   ([details](docs/design.md#early-cutoff-and-source-locations)).
+- With Clang, modules are not shared between checkouts at different paths: a Clang BMI records the
+  absolute paths of its sources ([details](docs/usage.md#known-limitations)).
 - With GCC, CMake does not pass the `std` module through the launcher, so a fresh build directory
   compiles it again ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338));
   [a workaround](docs/usage.md#caching-the-std-module-with-gcc) caches it.

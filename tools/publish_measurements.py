@@ -20,12 +20,14 @@ docs/measurements.md with the full tables. From reports measured elsewhere:
         --measurements docs/measurements.md gcc.json clang.json
 
 replaces the block "local", which must have been added to the file, with the full tables, and says
-on which machine they were measured.
+on which machine they were measured. With --chart docs/images/rebuild, the first report is also drawn
+as docs/images/rebuild-light.svg and docs/images/rebuild-dark.svg, the chart of the README.
 """
 
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import subprocess
@@ -127,6 +129,42 @@ def full_tables(reports: list[dict], note: str) -> str:
     return "\n".join(parts).rstrip() + "\n"
 
 
+# The scenarios of the chart, and what each is called in it.
+CHART_SCENARIOS = (("warm", "Clean build, populated cache"), ("edit", "Rebuild after a comment edit in a core module"))
+# Background-free, so that it sits on GitHub's page: ink, secondary ink, bar, bar of cppmcache.
+CHART_THEMES = {"light": ("#1f2328", "#59636e", "#afb8c1", "#0969da"), "dark": ("#f0f6fc", "#9198a1", "#57606a", "#4493f8")}
+
+
+def chart(report: dict, theme: str) -> str:
+    """Horizontal bars of the median times of CHART_SCENARIOS, one per launcher, as SVG."""
+    ink, secondary, bar, accent = CHART_THEMES[theme]
+    launchers = (("none", "No cache"), ("ccache", "ccache"), ("cppmcache", "cppmcache"))
+    groups = []
+    for key, title in CHART_SCENARIOS:
+        rows = [(name, label, report["results"].get(name, {}).get(key)) for name, label in launchers]
+        groups.append((title, [(name, label, cell["median"]) for name, label, cell in rows if cell and not cell.get("failed")]))
+    longest = max(value for _, rows in groups for _, _, value in rows)
+    parts, y = [], 24
+    for title, rows in groups:
+        parts.append(f'<text x="0" y="{y}" font-size="16" font-weight="600" fill="{ink}">{html.escape(title)}</text>')
+        y += 14
+        for name, label, value in rows:
+            own = name == "cppmcache"
+            width = max(3.0, 560 * value / longest)
+            weight = ' font-weight="600"' if own else ""
+            parts += [
+                f'<text x="92" y="{y + 17}" font-size="14" text-anchor="end"{weight} fill="{ink if own else secondary}">{label}</text>',
+                f'<rect x="104" y="{y + 2}" width="{width:.1f}" height="20" rx="3" fill="{accent if own else bar}"/>',
+                f'<text x="{112 + width:.1f}" y="{y + 17}" font-size="14"{weight} fill="{ink}">{value:.1f} s</text>',
+            ]
+            y += 28
+        y += 30
+    description = "; ".join(f"{title}: " + ", ".join(f"{label} {value:.1f} s" for _, label, value in rows) for title, rows in groups)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 {y - 24}" width="740" height="{y - 24}" role="img" '
+            'font-family="-apple-system, BlinkMacSystemFont, \'Segoe UI\', \'Noto Sans\', Helvetica, Arial, sans-serif">\n'
+            f"<title>{html.escape(description)}</title>\n" + "\n".join(parts) + "\n</svg>\n")
+
+
 def replace_block(path: Path, block: str, content: str) -> None:
     text = path.read_text(encoding="utf-8")
     pattern = re.compile(rf"(<!-- measurements:{block}:begin -->\n).*?(<!-- measurements:{block}:end -->)", re.DOTALL)
@@ -144,6 +182,7 @@ def main() -> int:
     parser.add_argument("--block", default="ci", help="block of docs/measurements.md to replace (default: ci)")
     parser.add_argument("--readme", type=Path, help="README whose block 'gain' is replaced (CI runs only)")
     parser.add_argument("--measurements", type=Path, help="file whose block --block is replaced")
+    parser.add_argument("--chart", type=Path, metavar="PREFIX", help="draw the first report as PREFIX-light.svg and PREFIX-dark.svg")
     args = parser.parse_args()
     if bool(args.run) == bool(args.reports):
         parser.error("give either --run or report files")
@@ -165,7 +204,11 @@ def main() -> int:
         replace_block(args.readme, "gain", gain_table(reports, note))
     if args.measurements:
         replace_block(args.measurements, args.block, full_tables(reports, note))
-    if not args.readme and not args.measurements:
+    if args.chart:
+        args.chart.parent.mkdir(parents=True, exist_ok=True)
+        for theme in CHART_THEMES:
+            args.chart.with_name(f"{args.chart.name}-{theme}.svg").write_text(chart(reports[0], theme), encoding="utf-8")
+    if not args.readme and not args.measurements and not args.chart:
         print(gain_table(reports, note) if args.run else "")
         print(full_tables(reports, note))
     return 0
