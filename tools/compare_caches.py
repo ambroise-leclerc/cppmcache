@@ -184,13 +184,25 @@ def round_trip_ms(url: str, samples: int = 20) -> float:
     parts = urllib.parse.urlsplit(url)
     default = {"http": 80, "https": 443, "grpc": 80, "grpcs": 443}[parts.scheme]
     # The name is resolved once, outside the timed connections: DNS is not part of the round trip.
-    family, kind, protocol, _, address = socket.getaddrinfo(parts.hostname, parts.port or default, type=socket.SOCK_STREAM)[0]
+    # The first address that connects is the one that is timed.
+    chosen = None
+    for family, kind, protocol, _, address in socket.getaddrinfo(parts.hostname, parts.port or default, type=socket.SOCK_STREAM):
+        try:
+            with socket.socket(family, kind, protocol) as connection:
+                connection.settimeout(10)
+                connection.connect(address)
+            chosen = (family, kind, protocol, address)
+            break
+        except OSError:
+            continue
+    if chosen is None:
+        sys.exit(f"cannot connect to {parts.hostname}")
     times = []
     for _ in range(samples):
         start = time.perf_counter()
-        with socket.socket(family, kind, protocol) as connection:
+        with socket.socket(chosen[0], chosen[1], chosen[2]) as connection:
             connection.settimeout(10)
-            connection.connect(address)
+            connection.connect(chosen[3])
             times.append((time.perf_counter() - start) * 1000)
     return statistics.median(times)
 
@@ -426,13 +438,13 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
     def relocated(record) -> None:
         record("relocated", timed_build(configure(checkouts[1])))
 
-    def require_remote_use(scenario: str, counter: str) -> None:
+    def require_remote_use(scenario: str, counters: tuple[str, ...]) -> None:
         """A remote cache that fails costs a remote error and a local build, which would time as if it had worked."""
         if not args.remote_url:
             return
         stats = print_stats(launcher.tool, launcher.env)
-        if stats.get("remote_error", 0) or not stats.get(counter, 0):
-            sys.exit(f"{scenario}: the remote cache was not used ({stats.get('remote_error', 0)} remote errors, {counter} {stats.get(counter, 0)}): "
+        if stats.get("remote_error", 0) or not any(stats.get(counter, 0) for counter in counters):
+            sys.exit(f"{scenario}: the remote cache was not used ({stats.get('remote_error', 0)} remote errors, none of {', '.join(counters)}): "
                      "check the URL, the credentials and the certificate with CPPMCACHE_LOG")
 
     def remote(record) -> None:
@@ -442,10 +454,11 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
             # The first build populates the remote cache, whether or not it is reported.
             launcher.reset_cache()
             record("remote-cold", timed_build(configure(checkouts[0])))
-            require_remote_use("remote-cold", "remote_store")
+            # Without a reset (remote-cold skipped) the server may already hold everything.
+            require_remote_use("remote-cold", ("remote_store", "remote_hit"))
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
-            require_remote_use("remote-warm", "remote_hit")
+            require_remote_use("remote-warm", ("remote_hit",))
         finally:
             for variable in server.env:
                 del launcher.env[variable]
