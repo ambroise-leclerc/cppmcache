@@ -888,4 +888,32 @@ const speclab::Register cacheDirectoryCheck{"Storage: what the cache directory a
                                                     .Execute();
                                             }};
 
+const speclab::Register switches{
+    "Settings: switches and credentials in a URL",
+    "unit,store,config",
+    [] {
+        return speclab::Test("CONFIG-001")
+            .Then("0, false, no and off, in any case, are off, and any other value is on",
+                  [] {
+                      Checks checks;
+                      for (const char* off : {"0", "false", "FALSE", "No", "off", "OFF"}) {
+                          checks.expect(!isSwitchOn(off), off);
+                      }
+                      for (const char* on : {"1", "true", "yes", "on", "anything", "00"}) {
+                          checks.expect(isSwitchOn(on), on);
+                      }
+                      checks.raise();
+                  })
+            .Then("a URL shows no credential",
+                  [] {
+                      Checks checks;
+                      checks.expect(maskedUrl("https://user:secret@cache.example.com:8443/x") == "https://***@cache.example.com:8443/x", "user and password");
+                      checks.expect(maskedUrl("grpc://token@host") == "grpc://***@host", "a token as user");
+                      checks.expect(maskedUrl("http://host/path@here") == "http://host/path@here", "an @ in the path is not a credential");
+                      checks.expect(maskedUrl("http://host") == "http://host", "none");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace

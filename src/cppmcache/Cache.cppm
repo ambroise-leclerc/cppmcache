@@ -1962,6 +1962,13 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     Store store{config.directory};
     store.replaceBlobs(config.recache);
     Context context{.store = store, .config = config, .cwd = fs::current_path()};
+    // A setting that cannot be read is ignored, and said in the log: a warning on every compilation
+    // would flood a build. `cppmcache -s` and `--show-config` say it too.
+    for (const auto& setting : config.settings) {
+        if (!setting.problem.empty()) {
+            context.log("config warning", std::format("{}: {}", setting.name, setting.problem));
+        }
+    }
     // With a log, the compiler's own time is part of the duration logged, so that a slow build can
     // be told apart from a slow cache even when nothing is cached. Without one, the compiler replaces
     // this process.
