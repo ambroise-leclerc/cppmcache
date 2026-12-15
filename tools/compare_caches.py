@@ -31,7 +31,8 @@ bazel-remote or any server of the Remote Execution API (http://, https://, grpc:
 credentials are read from the CPPMCACHE_REMOTE_USER, _PASSWORD and _TOKEN variables (or their
 _FILE forms) of the environment. The remote-cold scenario needs an empty remote cache: since the
 script cannot empty a server it did not start, --remote-reset-command gives a shell command that
-does, run before each round (`ssh cache-host docker restart bazel-remote`, for example). The report
+does, run before each round, and is required (unless remote-cold is skipped): it must stop the
+server, delete the cache directory and start it again. The report
 gives the round trip to the server, measured as the median time of 20 TCP connections.
 
 Each cell of the report is the median of the rounds, with the lowest and highest times. The
@@ -236,7 +237,7 @@ class CacheServer:
             if name in os.environ:
                 self.env[name] = os.environ[name]
         if args.remote_url.startswith(("http://", "https://")):
-            self.wait_ready(args.remote_url)
+            self.wait_ready(args.remote_url, args.remote_ca_cert, external=True)
 
     def start(self, command: list[str]) -> str:
         """Starts a process that prints its address first, and returns that line."""
@@ -261,8 +262,15 @@ class CacheServer:
         port = subprocess.run(["docker", "port", self.container, "8080/tcp"], capture_output=True, text=True, check=True).stdout
         return "127.0.0.1:" + port.split()[0].rpartition(":")[2]
 
-    def wait_ready(self, url: str) -> None:
-        context = ssl.create_default_context(cafile=str(TEST_CERTIFICATES / "ca.pem")) if url.startswith("https") else None
+    def wait_ready(self, url: str, authorities: Path | None = None, external: bool = False) -> None:
+        """Waits for an http(s) server to answer. An https one is checked against the test root, or, if it is an
+        external server, against `authorities` or the system's roots."""
+        if not url.startswith("https"):
+            context = None
+        elif external:
+            context = ssl.create_default_context(cafile=str(authorities) if authorities else None)  # the system's roots by default
+        else:
+            context = ssl.create_default_context(cafile=str(TEST_CERTIFICATES / "ca.pem"))
         for _ in range(60):
             try:
                 urllib.request.urlopen(f"{url}/ac/{'0' * 64}", timeout=2, context=context)
@@ -632,6 +640,9 @@ def main() -> int:
             parser.error("--remote-url must be an http://, https://, grpc:// or grpcs:// URL")
         if args.remote_tls or args.remote_server != "test" or args.remote_delay_ms or args.remote_bandwidth_mbit:
             parser.error("--remote-url replaces --remote-server, --remote-tls, --remote-delay-ms and --remote-bandwidth-mbit")
+        if not args.remote_reset_command and "remote-cold" not in args.skip_scenario:
+            parser.error("--remote-url needs --remote-reset-command, which empties the server before each round: without it remote-cold "
+                         "would find what an earlier round stored (or --skip-scenario remote-cold)")
     elif args.remote_ca_cert or args.remote_reset_command:
         parser.error("--remote-ca-cert and --remote-reset-command need --remote-url")
     args.skip_scenario = [key for key in args.skip_scenario if key not in ("cold", "warm")]

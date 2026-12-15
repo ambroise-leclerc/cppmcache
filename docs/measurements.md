@@ -269,12 +269,14 @@ tools/compare_caches.py --source <MduX> --work <work> --cppmcache <cppmcache> \
     --edit include/mdux/core/Units.cppm --cmake-arg=-DCMAKE_CXX_COMPILER=g++ --cmake-arg=-DENABLE_CACHE=OFF \
     --skip none --skip ccache --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
     --remote-url https://cache.example.com:8443 [--remote-ca-cert ca.pem] \
-    --remote-reset-command "ssh cache.example.com docker restart bazel-remote-scratch" \
+    --remote-reset-command "ssh cache.example.com sudo /usr/local/bin/reset-bazel-remote" \
     [--remote-compression] --runs 3 --profile
 ```
 
-`--remote-url` also takes `grpc://` and `grpcs://`. The reset command must leave the server
-empty: the remote-cold scenario is only a cold one if nothing of it was stored by an earlier round.
+`--remote-url` also takes `grpc://` and `grpcs://`. The reset command is required, and it must leave the server
+empty (stop bazel-remote, delete its cache directory, start it again: restarting a container keeps
+its volume): the remote-cold scenario is only a cold one if nothing was stored by an earlier round
+or by another client.
 The report states the round trip, measured as the median time of 20 TCP connections to the server,
 which is what to write next to a row of the table, with the machine, the kind of link (home
 connection, office network, VPN) and its bandwidth, which the script cannot measure. A row from a
