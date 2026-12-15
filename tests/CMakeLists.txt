@@ -134,6 +134,19 @@ add_test(NAME integration.unusable-cache
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Unusable.cmake)
 set_tests_properties(integration.unusable-cache PROPERTIES LABELS "integration;robustness")
 
+# -march=native and its siblings: two processors never share an entry. The test simulates the
+# processor with a shell wrapper around the compiler, so it needs a POSIX shell.
+if(NOT relocation_family STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32)
+    add_test(NAME integration.native-processor
+        COMMAND ${CMAKE_COMMAND}
+            -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+            -DCOMPILER=${CMAKE_CXX_COMPILER}
+            -DFAMILY=${relocation_family}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-native-processor
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Native.cmake)
+    set_tests_properties(integration.native-processor PROPERTIES LABELS "integration;robustness")
+endif()
+
 # Header shadowing: a file created earlier in the search order must force a recompilation.
 add_test(NAME integration.shadow
     COMMAND ${CMAKE_COMMAND}

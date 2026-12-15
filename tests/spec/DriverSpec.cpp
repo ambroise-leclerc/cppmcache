@@ -539,4 +539,65 @@ const speclab::Register headerUnits{
             .Execute();
     }};
 
+const speclab::Register nativeProcessor{
+    "Driver: what a native processor option stands for",
+    "unit,driver,robustness",
+    [] {
+        // What `-###` prints, shortened.
+        const std::string gcc   = "Using built-in specs.\nCOLLECT_GCC_OPTIONS='-march=native' '-c'\n"
+                                  " /opt/gcc/libexec/gcc/x86_64/16.1.0/cc1plus -quiet -D_GNU_SOURCE e.cpp \"-march=znver2\" -mmmx -mavx2 -mno-avx512f"
+                                  " --param \"l1-cache-size=32\" --param \"l2-cache-size=512\" \"-mtune=znver2\" -quiet \n"
+                                  " as -v -o e.o /tmp/ccXXXX.s\n";
+        const std::string clang = "Ubuntu clang version 20.1.8\n (in-process)\n \"/usr/lib/llvm-20/bin/clang\" \"-cc1\" \"-triple\" \"x86_64-pc-linux-gnu\""
+                                  " \"-mrelocation-model\" \"pic\" \"-target-cpu\" \"znver2\" \"-target-feature\" \"+avx\" \"-target-feature\" \"-xop\""
+                                  " \"-tune-cpu\" \"generic\" \"-main-file-name\" \"e.cpp\"\n";
+        return speclab::Test("DRIVER-NATIVE-001")
+            .Then("the options that ask for the processor of the machine are recognised",
+                  [] {
+                      Checks checks;
+                      for (const char* option : {"-march=native", "-mtune=native", "-mcpu=native"}) {
+                          checks.expect(namesNativeProcessor(option), option);
+                      }
+                      for (const char* option : {"-march=znver2", "-mtune=generic", "-mavx2", "-march=native2", "-mno-native"}) {
+                          checks.expect(!namesNativeProcessor(option), option);
+                      }
+                      checks.raise();
+                  })
+            .Then("GCC's report gives the processor, the features and the cache sizes, and nothing else",
+                  [gcc] {
+                      const auto text = nativeProcessorOf(gcc);
+                      Checks     checks;
+                      checks.expect(text.has_value(), "understood");
+                      if (text) {
+                          checks.expect(text->contains("-march=znver2\n") && text->contains("-mtune=znver2\n"), "processor");
+                          checks.expect(text->contains("-mno-avx512f\n") && text->contains("--param l1-cache-size=32\n"), "features and caches");
+                          checks.expect(!text->contains("-quiet") && !text->contains("e.cpp") && !text->contains("COLLECT"), "no path, no other option");
+                      }
+                      checks.raise();
+                  })
+            .Then("Clang's report gives the target CPU, the tuning and the features",
+                  [clang] {
+                      const auto text = nativeProcessorOf(clang);
+                      Checks     checks;
+                      checks.expect(text.has_value(), "understood");
+                      if (text) {
+                          checks.expect(text->contains("-target-cpu znver2\n") && text->contains("-tune-cpu generic\n"), "processor");
+                          checks.expect(text->contains("-target-feature +avx\n") && text->contains("-target-feature -xop\n"), "features");
+                          checks.expect(!text->contains("e.cpp") && !text->contains("pic"), "nothing else");
+                      }
+                      checks.raise();
+                  })
+            .Then("two processors give two texts, and a report without a processor gives none",
+                  [gcc] {
+                      std::string other = gcc;
+                      other.replace(other.find("znver2"), 6, "skylake");
+                      Checks checks;
+                      checks.expect(nativeProcessorOf(gcc) != nativeProcessorOf(other), "the texts differ");
+                      checks.expect(!nativeProcessorOf(""), "empty report");
+                      checks.expect(!nativeProcessorOf("error: unrecognised command-line option '-march=native'\n"), "error");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace
