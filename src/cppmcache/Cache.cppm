@@ -525,11 +525,34 @@ constexpr std::string_view manifestOutput = "manifest";
 // one, and servers refuse zero for a hash that is not that of the empty blob: it gets a nominal 1.
 constexpr std::int64_t manifestKeySize = 1;
 
+// A blob of the local CAS that is not whole is removed and counted: it is then fetched from the
+// remote cache or compiled again, and stored anew.
+void reportDamagedBlob(Context& context, const Digest& digest) {
+    context.log("damaged blob", std::format("{} is not what its digest says; removed", digest.hash));
+    context.store.count("damaged_blob");
+}
+
+// Whether the local CAS holds this blob and it is whole. `checkContent` also compares the digest.
+bool useLocalBlob(Context& context, const Digest& digest, bool checkContent) {
+    bool       damaged = false;
+    const bool usable  = context.store.casUsable(digest, checkContent, &damaged);
+    if (damaged) {
+        reportDamagedBlob(context, digest);
+    }
+    return usable;
+}
+
 // Content of a blob, from the local CAS or else from the remote cache. A blob that came from the
 // remote cache is checked against its digest and kept locally.
 std::optional<std::string> fetchBlob(Context& context, const Digest& digest) {
-    if (context.store.casHas(digest)) {
-        return readFile(context.store.casPath(digest));
+    // What this reads is small, a manifest: its content is checked as it is read.
+    if (useLocalBlob(context, digest, false)) {
+        if (auto content = readFile(context.store.casPath(digest)); content && digestOf(*content) == digest) {
+            return content;
+        }
+        reportDamagedBlob(context, digest);
+        std::error_code error;
+        fs::remove(context.store.casPath(digest), error);
     }
     if (context.remote == nullptr) {
         return std::nullopt;
@@ -1010,7 +1033,7 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
         if (!context.outputPath(file.path).has_value()) {
             return std::nullopt;
         }
-        if (!store.casHas(file.digest)) {
+        if (!useLocalBlob(context, file.digest, context.config.verifyBlobs)) {
             missing.push_back(file.digest);
         }
     }
@@ -1124,7 +1147,7 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
             }
         }
     }
-    if (knownDigest && context.store.casHas(*knownDigest)) {
+    if (knownDigest && useLocalBlob(context, *knownDigest, true)) {
         known = readFile(context.store.casPath(*knownDigest));
         // A damaged local copy must not replace the server's manifest with what it holds.
         if (known && digestOf(*known) != *knownDigest) {
@@ -1142,7 +1165,13 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
             continue;
         }
         auto content = readFile(context.store.casPath(result.outputFiles[i].digest));
-        if (!content) {
+        // A damaged blob is not sent: it would damage the cache of everyone.
+        if (!content || digestOf(*content) != result.outputFiles[i].digest) {
+            if (content) {
+                reportDamagedBlob(context, result.outputFiles[i].digest);
+                std::error_code error;
+                fs::remove(context.store.casPath(result.outputFiles[i].digest), error);
+            }
             stored = false;
             break;
         }
@@ -1868,7 +1897,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return execute(original);
     }
 
-    Store   store{config.directory};
+    Store store{config.directory};
+    store.replaceBlobs(config.recache);
     Context context{.store = store, .config = config, .cwd = fs::current_path()};
     // With a log, the compiler's own time is part of the duration logged, so that a slow build can
     // be told apart from a slow cache even when nothing is cached. Without one, the compiler replaces

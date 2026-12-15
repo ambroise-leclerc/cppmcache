@@ -114,6 +114,16 @@ add_test(NAME integration.relocation
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Relocate.cmake)
 set_tests_properties(integration.relocation PROPERTIES LABELS "integration;relocation")
 
+# A damaged cache: a blob that is cut, emptied or altered is compiled again, not served.
+add_test(NAME integration.damage
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-damage
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Damage.cmake)
+set_tests_properties(integration.damage PROPERTIES LABELS "integration;robustness")
+
 # Header shadowing: a file created earlier in the search order must force a recompilation.
 add_test(NAME integration.shadow
     COMMAND ${CMAKE_COMMAND}

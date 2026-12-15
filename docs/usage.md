@@ -545,6 +545,7 @@ added. A program should ignore the names it does not know.
 | `remote_miss`      | lookups that the remote cache could not answer either      |
 | `remote_store`     | results published to the remote cache                      |
 | `remote_error`     | failed requests to the remote cache, each one counted      |
+| `damaged_blob`     | blobs of the local cache found damaged and removed         |
 | `cache_size`       | size of the local cache, in bytes (not a counter)          |
 | `max_size`         | the limit of `CPPMCACHE_MAXSIZE`, in bytes; 0 for none     |
 

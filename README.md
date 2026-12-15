@@ -188,6 +188,7 @@ Everything is set through environment variables, and the defaults suit a single 
 | `CPPMCACHE_LOG`               | file to which each call appends its outcome, the reason and the time of each phase ([format](docs/usage.md#reading-the-log)) |
 | `CPPMCACHE_DISABLE`           | run the compiler directly                                       |
 | `CPPMCACHE_RECACHE`           | ignore existing entries and replace them                        |
+| `CPPMCACHE_VERIFY`            | check the digest of every blob served, not only its size ([cost](docs/design.md#damaged-blobs)) |
 
 </details>
 

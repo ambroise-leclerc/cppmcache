@@ -763,4 +763,94 @@ const speclab::Register evictionTrigger{
             .Execute();
     }};
 
+// A blob is damaged by cutting it, emptying it or changing one byte, as a failing disk or a copy
+// that stopped halfway would.
+void damage(const fs::path& blob, std::string_view how) {
+    const std::string content = readFile(blob).value_or("");
+    std::string       damaged = content;
+    if (how == "truncated") {
+        damaged.resize(content.size() / 2);
+    } else if (how == "empty") {
+        damaged.clear();
+    } else {
+        damaged[content.size() / 2] = static_cast<char>(damaged[content.size() / 2] ^ 0x01);
+    }
+    std::ofstream output{blob, std::ios::binary | std::ios::trunc};
+    output << damaged;
+}
+
+const speclab::Register damagedBlobs{"Storage: a damaged blob is never served", "unit,store,robustness", [] {
+                                         return speclab::Test<Sandbox>("STORE-009")
+                                             .Then("a truncated and an empty blob are refused by the size alone, and removed",
+                                                   [](Sandbox& sandbox) {
+                                                       Checks checks;
+                                                       for (const char* how : {"truncated", "empty"}) {
+                                                           const Digest digest = sandbox.store.casPut(std::string(1000, 'a'));
+                                                           damage(sandbox.store.casPath(digest), how);
+                                                           bool damaged = false;
+                                                           checks.expect(!sandbox.store.casUsable(digest, false, &damaged),
+                                                                         std::format("{} blob is not usable", how));
+                                                           checks.expect(damaged, std::format("{} blob is reported", how));
+                                                           checks.expect(!sandbox.store.casHas(digest), std::format("{} blob is removed", how));
+                                                           sandbox.store.casPut(std::string(1000, 'a'));
+                                                       }
+                                                       checks.raise();
+                                                   })
+                                             .Then("an altered blob is detected when the content is checked, and not by the size alone",
+                                                   [](Sandbox& sandbox) {
+                                                       Checks       checks;
+                                                       const Digest digest = sandbox.store.casPut(std::string(1000, 'b'));
+                                                       damage(sandbox.store.casPath(digest), "altered");
+                                                       checks.expect(sandbox.store.casUsable(digest, false), "the size alone is not enough to see it");
+                                                       bool damaged = false;
+                                                       checks.expect(!sandbox.store.casUsable(digest, true, &damaged), "the content check refuses it");
+                                                       checks.expect(damaged && !sandbox.store.casHas(digest), "and removes it");
+                                                       checks.raise();
+                                                   })
+                                             .Then("a blob that is not whole is not restored, whatever was checked before",
+                                                   [](Sandbox& sandbox) {
+                                                       Checks         checks;
+                                                       const Digest   digest   = sandbox.store.casPut(std::string(1000, 'c'));
+                                                       const fs::path restored = sandbox.root / "out" / "file";
+                                                       damage(sandbox.store.casPath(digest), "truncated");
+                                                       checks.expect(!sandbox.store.casRestore(digest, restored), "truncated blob refused");
+                                                       checks.expect(!fs::exists(restored), "nothing is put in place");
+                                                       checks.expect(!sandbox.store.casHas(digest), "the blob is removed");
+                                                       sandbox.store.casPut(std::string(1000, 'c'));
+                                                       damage(sandbox.store.casPath(digest), "altered");
+                                                       checks.expect(!sandbox.store.casRestore(digest, restored, true),
+                                                                     "altered blob refused when the content is checked");
+                                                       checks.raise();
+                                                   })
+                                             .Execute();
+                                     }};
+
+const speclab::Register damagedBlobRepair{"Storage: a blob of the wrong size is replaced, and one is always replaced on request", "unit,store,robustness", [] {
+                                              return speclab::Test<Sandbox>("STORE-010")
+                                                  .Then("casPut() replaces a blob of the wrong size, and keeps one that is right",
+                                                        [](Sandbox& sandbox) {
+                                                            Checks       checks;
+                                                            const Digest digest = sandbox.store.casPut("content");
+                                                            damage(sandbox.store.casPath(digest), "truncated");
+                                                            sandbox.store.casPut("content");
+                                                            checks.expect(readFile(sandbox.store.casPath(digest)).value_or("") == "content", "replaced");
+                                                            checks.raise();
+                                                        })
+                                                  .Then("with replaceBlobs(), a blob of the right size and wrong content is replaced too",
+                                                        [](Sandbox& sandbox) {
+                                                            Checks       checks;
+                                                            const Digest digest = sandbox.store.casPut("content");
+                                                            damage(sandbox.store.casPath(digest), "altered");
+                                                            sandbox.store.casPut("content");
+                                                            checks.expect(readFile(sandbox.store.casPath(digest)).value_or("") != "content",
+                                                                          "left alone by default");
+                                                            sandbox.store.replaceBlobs(true);
+                                                            sandbox.store.casPut("content");
+                                                            checks.expect(readFile(sandbox.store.casPath(digest)).value_or("") == "content",
+                                                                          "replaced on request");
+                                                            checks.raise();
+                                                        })
+                                                  .Execute();
+                                          }};
+
 }  // namespace
