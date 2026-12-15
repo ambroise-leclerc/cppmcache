@@ -239,6 +239,25 @@ For reference, the same build takes 53–54 s with an empty local cache and no r
   That is worth less than its cost (a process to start, find and stop, on three platforms) for
   now; HTTP/2 or gRPC (#19) does not change it, since each compilation is still its own process.
 
+### The remote phase on Windows
+
+On the Windows CI runner the remote phase of a compilation that misses took about 220 ms (9.6 s
+for 43 compilations) where Linux and macOS took 80 to 140 ms for a whole build, and TCP_NODELAY
+(#78) changed nothing there. `tools/probe_remote_latency.py` shows that the network is not the
+reason: on that runner a GET or a PUT of the test server costs 0.1 to 0.3 ms, Nagle's algorithm
+or not, and in the integration test the remote phase of cppmcache, connection included, is 2 to
+3 ms. The 15 ms that the probe measures for a connection made right after another was closed
+does not show in cppmcache's own figures.
+
+What differs in the benchmark is that the compilers keep every core busy. A process that waits
+for the network becomes ready when the answer arrives, then waits for a core, and Windows
+hands cores out in quanta of about 15 ms: each of the round trips of a lookup can cost a quantum
+for the client and for the server. A hit, when little else runs, spends 23 ms in the remote phase
+(1.1 s for 47 compilations). Running the benchmark's test server above normal priority brought
+the misses from 9.6 s for 43 compilations to 7.2 s for 47 (154 ms each, one run of each: not a
+result to rely on to the percent). The rest is the client waiting for its own turn, which
+no server can shorten; fewer round trips in a lookup would be what shortens it.
+
 ## Reading the tables
 
 - **ccache and modules.** With GCC, ccache passes every unit that imports or provides a module
