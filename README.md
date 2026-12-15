@@ -57,7 +57,7 @@ what cppmcache adds.
 Installs a released binary, checks it, and keeps the cache between runs:
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.5.2
+- uses: ambroise-leclerc/cppmcache@v0.5.3
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
 - run: cmake --build build
 - run: cppmcache -s
@@ -71,9 +71,9 @@ aarch64 (glibc 2.35 or later), macOS 15 or later on Apple Silicon, Windows x86_6
 for example:
 
 ```sh
-curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v0.5.2/cppmcache-0.5.2-linux-x86_64.tar.gz | tar xz
+curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v0.5.3/cppmcache-0.5.3-linux-x86_64.tar.gz | tar xz
 cmake -S . -B build -G Ninja \
-    -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-0.5.2-linux-x86_64/bin/cppmcache
+    -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-0.5.3-linux-x86_64/bin/cppmcache
 cmake --build build
 ```
 
@@ -85,7 +85,7 @@ With [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake)
 ([requirements](docs/usage.md#importing-it-with-cpm)):
 
 ```cmake
-CPMAddPackage("gh:ambroise-leclerc/cppmcache#v0.5.2")
+CPMAddPackage("gh:ambroise-leclerc/cppmcache#v0.5.3")
 cppmcache_enable(my_library my_executable)
 ```
 
@@ -117,9 +117,8 @@ Medians of 3 rounds from run [49641459760](https://github.com/ambroise-leclerc/c
 <!-- measurements:gain:end -->
 
 Every C++ unit is a hit in those rebuilds; the C files of the bundled zstd, which the benchmark gives
-to the compiler directly, make up most of the time left. The commit measured is later than the
-release 0.5.2, which compiles one slow unit of this project again
-([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)).
+to the compiler directly, make up most of the time left. The commit measured has the
+sources of cppmcache 0.5.3.
 
 The first build of anything gains nothing: every unit is compiled, then stored. Method, full tables
 and the other cases without a gain are in [docs/measurements.md](docs/measurements.md).
