@@ -288,16 +288,16 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bazel-remote"
           python3 tests/integration/RealServer.py --binary "${RUNNER_TEMP}/bazel-remote" --build-dir build
 
-      # stdnet reads the system's anchors with SecTrustCopyAnchorCertificates, which may not include
-      # a root that an administrator installed in the keychain: the first run shows the control (the
-      # test root is unknown), the second what the binary does once the root is trusted.
+      # stdnet reads the system's anchors with SecTrustCopyAnchorCertificates: a root that an
+      # administrator installed in the System keychain must be trusted, the control (the test root
+      # before it is installed) must not be.
       - name: Check which roots https trusts
         run: |
           set -euo pipefail
           compiler="${CPPMCACHE_LLVM_ROOT}/bin/clang++"
           python3 tools/check_system_root.py --binary build/cppmcache --compiler "$compiler" --family clang --expect untrusted
           sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain tests/integration/tls/ca.pem
-          python3 tools/check_system_root.py --binary build/cppmcache --compiler "$compiler" --family clang
+          python3 tools/check_system_root.py --binary build/cppmcache --compiler "$compiler" --family clang --expect trusted
 
   windows-msvc:
     name: Windows, MSVC
@@ -339,16 +339,21 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-      # bazel-remote publishes no Windows binary: it is built with the Go toolchain of the runner,
-      # at the version that the other jobs run. Over http and grpc, then https and grpcs with Basic
-      # authentication (Schannel and the gRPC client's ALPN h2 included).
-      - name: Test the remote cache against bazel-remote
+      # bazel-remote refuses to build for Windows, and publishes no binary. Buildbarn's bb-storage is
+      # Go as well and builds there: the gRPC client and its Schannel TLS meet a real server, at the
+      # version of the Linux job (tests/integration/buildbarn/storage.jsonnet). TLS and credentials
+      # are covered by the CTest variants, which use the Python server.
+      - name: Test the gRPC client against Buildbarn
         shell: bash
         run: |
           set -euo pipefail
           go version
-          GOBIN="${RUNNER_TEMP}/bin" go install github.com/buchgr/bazel-remote/v2@v2.6.4
-          python tests/integration/RealServer.py --binary "${RUNNER_TEMP}/bin/bazel-remote.exe" --build-dir build
+          GOBIN="${RUNNER_TEMP}/bin" go install github.com/buildbarn/bb-storage/cmd/bb_storage@338f6e4210df3a4d1b7fd0e3705b8dfb04737792
+          "${RUNNER_TEMP}/bin/bb_storage.exe" tests/integration/buildbarn/storage.jsonnet &
+          server=$!
+          trap 'kill "$server" 2> /dev/null || true' EXIT
+          python tests/integration/WaitForGrpc.py 8980
+          CPPMCACHE_TEST_REMOTE=grpc://127.0.0.1:8980 ctest --test-dir build -R 'integration\.remote\.plain' --output-on-failure
 
       # A root that an administrator installed in the Windows store must be trusted by https.
       - name: Check which roots https trusts

@@ -187,6 +187,13 @@ its certificate must chain to a trusted root and name the host of the URL, and b
 The roots are the system's, or only those of `CPPMCACHE_REMOTE_CA_CERT`, a PEM file, for a server
 whose certificate comes from a private authority. There is no option to skip the verification.
 
+The system's roots are the ones the platform trusts: the Windows ROOT store, the anchors that
+Security.framework gives on macOS, and the distribution's CA bundle (or `SSL_CERT_FILE`) elsewhere.
+CI installs a test root in the system's store on macOS (the System keychain) and on Windows (the
+Root store) and checks that https then accepts it, so a company root installed there needs no
+`CPPMCACHE_REMOTE_CA_CERT`. On Linux, add it to the bundle of the distribution
+(`update-ca-certificates`).
+
 ```sh
 export CPPMCACHE_REMOTE=https://cache.example.com
 export CPPMCACHE_REMOTE_TOKEN_FILE=/run/secrets/cache-token   # or CPPMCACHE_REMOTE_TOKEN=...
