@@ -124,7 +124,10 @@ def main() -> int:
             results.setdefault("keep-alive", []).append(timed(get_missing))
 
             def pipelined() -> None:
-                connection.sendall(b"".join(request("GET", missing, authority) for _ in range(3)))
+                # One send per request, as the client writes a pipelined batch: with Nagle's algorithm on,
+                # the second small write waits for the acknowledgement of the first.
+                for _ in range(3):
+                    connection.sendall(request("GET", missing, authority))
                 for _ in range(3):
                     read_response(connection, buffer, range(404, 405))
 
