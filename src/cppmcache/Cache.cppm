@@ -2238,6 +2238,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
                      "cppmcache: the cache directory {} could not hold the output of the compiler ({}): compiling again without the cache",
                      config.directory.string(),
                      context.abandoned);
+        removeOwnResponseFile();
         return bypass("the cache directory could not hold the output of the compiler", context.abandoned);
     }
     reportRemote();

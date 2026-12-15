@@ -523,6 +523,10 @@ once per call, and what happens depends on what is wrong with it:
 A read-only cache directory serves a remote cache's hits only if their blobs are already in it:
 fetching them means storing them locally.
 
+A disk that fills up is noticed by the free space left where the compiler's output is captured. A
+quota that is reached while the disk still has room is not: the diagnostics of that call may be
+incomplete.
+
 ## Reading the statistics
 
 Every compilation has one outcome, and the same word names it in the statistics and in the log:
