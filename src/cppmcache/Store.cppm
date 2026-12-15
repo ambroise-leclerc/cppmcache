@@ -999,20 +999,28 @@ public:
         constexpr std::uintmax_t minimumFree = std::uintmax_t{1} << 20;
         std::error_code          error;
         fs::create_directories(root_ / "tmp", error);
+        std::string readOnlyProblem;
         if (error) {
-            return {CacheState::unusable, error.message()};
+            // A cache that exists and cannot get its disposable `tmp` directory, as one archived
+            // without it and mounted read-only, still serves its hits.
+            std::error_code rootError;
+            if (!fs::is_directory(root_, rootError)) {
+                return {CacheState::unusable, error.message()};
+            }
+            readOnlyProblem = error.message();
+        } else {
+            if (!fs::is_directory(root_ / "tmp", error)) {
+                return {CacheState::unusable, std::make_error_code(std::errc::not_a_directory).message()};
+            }
+            if (const auto space = freeSpace(root_); space && *space < minimumFree) {
+                return {CacheState::unusable, std::make_error_code(std::errc::no_space_on_device).message()};
+            }
+            if (probeDirectory(root_ / "tmp")) {
+                return {};
+            }
+            readOnlyProblem = lastProbeError_;
         }
-        if (!fs::is_directory(root_ / "tmp", error)) {
-            return {CacheState::unusable, std::make_error_code(std::errc::not_a_directory).message()};
-        }
-        if (const auto space = freeSpace(root_); space && *space < minimumFree) {
-            return {CacheState::unusable, std::make_error_code(std::errc::no_space_on_device).message()};
-        }
-        if (probeDirectory(root_ / "tmp")) {
-            return {};
-        }
-        const std::string readOnlyProblem = lastProbeError_;
-        const fs::path    system          = fs::temp_directory_path(error);
+        const fs::path system = fs::temp_directory_path(error);
         if (!error && probeDirectory(system)) {
             captureDirectory_ = system;
             readOnly_         = true;

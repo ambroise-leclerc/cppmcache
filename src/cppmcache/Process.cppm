@@ -228,20 +228,22 @@ int executeAndWait(const std::vector<std::string>& arguments) {
 #endif
 }
 
-// Runs the command with its outputs redirected to two files; returns its exit code.
-int executeCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError) {
+// Runs the command with its outputs redirected to two files; returns its exit code. Nothing, and
+// the command is not run, if the files cannot be created: `problem` then says why.
+std::optional<int>
+tryExecuteCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError, std::string& problem) {
 #ifdef _WIN32
     const HANDLE output = createInheritableFile(standardOutput);
     const HANDLE error  = createInheritableFile(standardError);
     if (output == INVALID_HANDLE_VALUE || error == INVALID_HANDLE_VALUE) {
-        std::println(std::cerr, "cppmcache: cannot create the capture files: Windows error {}", ::GetLastError());
+        problem = std::format("cannot create the capture files: Windows error {}", ::GetLastError());
         if (output != INVALID_HANDLE_VALUE) {
             ::CloseHandle(output);
         }
         if (error != INVALID_HANDLE_VALUE) {
             ::CloseHandle(error);
         }
-        return 127;
+        return std::nullopt;
     }
     const int exitCode = spawnAndWait(arguments, output, error);
     ::CloseHandle(output);
@@ -252,14 +254,14 @@ int executeCaptured(const std::vector<std::string>& arguments, const fs::path& s
     // reported as that of the launch: the compiler would be accused of what the cache directory did.
     const int output = ::open(standardOutput.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (output < 0) {
-        std::println(std::cerr, "cppmcache: cannot create {}: {}", standardOutput.string(), std::generic_category().message(errno));
-        return 127;
+        problem = std::format("cannot create {}: {}", standardOutput.string(), std::generic_category().message(errno));
+        return std::nullopt;
     }
     const int error = ::open(standardError.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (error < 0) {
-        std::println(std::cerr, "cppmcache: cannot create {}: {}", standardError.string(), std::generic_category().message(errno));
+        problem = std::format("cannot create {}: {}", standardError.string(), std::generic_category().message(errno));
         ::close(output);
-        return 127;
+        return std::nullopt;
     }
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
@@ -292,6 +294,17 @@ int executeCaptured(const std::vector<std::string>& arguments, const fs::path& s
     }
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
 #endif
+}
+
+// As tryExecuteCaptured(), for what only reads the captured text: the files that could not be
+// created leave it empty, and the command is not run.
+int executeCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError) {
+    std::string problem;
+    if (const auto exitCode = tryExecuteCaptured(arguments, standardOutput, standardError, problem)) {
+        return *exitCode;
+    }
+    std::println(std::cerr, "cppmcache: {}", problem);
+    return 127;
 }
 
 }  // namespace cppmcache
