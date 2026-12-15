@@ -21,6 +21,9 @@ module;
 
 // The reason a file could not be created is the system's, which only errno holds.
 #include <errno.h>
+#ifndef _WIN32
+    #include <sys/statvfs.h>
+#endif
 
 export module cppmcache.store;
 
@@ -616,6 +619,23 @@ std::chrono::nanoseconds settleDelay(std::int64_t stampNanoseconds) {
     return std::chrono::seconds{2};
 }
 
+// Bytes a process may still write on the file system that holds `path`. std::filesystem::space()
+// is not used where it can be avoided: libc++ answers "unknown" (the largest number) for a file
+// system with no free block, which is the very case that matters here.
+std::optional<std::uintmax_t> freeSpace(const fs::path& path) {
+#ifdef _WIN32
+    std::error_code error;
+    const auto      space = fs::space(path, error);
+    return error ? std::nullopt : std::optional{space.available};
+#else
+    struct statvfs state{};
+    if (::statvfs(path.c_str(), &state) != 0) {
+        return std::nullopt;
+    }
+    return static_cast<std::uintmax_t>(state.f_bavail) * static_cast<std::uintmax_t>(state.f_frsize);
+#endif
+}
+
 // What the cache directory allows.
 enum class CacheState {
     usable,    // files can be created in it
@@ -985,7 +1005,7 @@ public:
         if (!fs::is_directory(root_ / "tmp", error)) {
             return {CacheState::unusable, std::make_error_code(std::errc::not_a_directory).message()};
         }
-        if (const auto space = fs::space(root_, error); !error && space.available < minimumFree) {
+        if (const auto space = freeSpace(root_); space && *space < minimumFree) {
             return {CacheState::unusable, std::make_error_code(std::errc::no_space_on_device).message()};
         }
         if (probeDirectory(root_ / "tmp")) {
@@ -1010,9 +1030,8 @@ public:
     // incomplete. The compilation is then run again without the cache, instead of keeping the
     // diagnostics that were lost, or storing them.
     bool captureSpaceLow() const {
-        std::error_code error;
-        const auto      space = fs::space(captureDirectory_.empty() ? root_ : captureDirectory_, error);
-        return !error && space.available < (std::uintmax_t{1} << 20);
+        const auto space = freeSpace(captureDirectory_.empty() ? root_ : captureDirectory_);
+        return space && *space < (std::uintmax_t{1} << 20);
     }
 
 private:
