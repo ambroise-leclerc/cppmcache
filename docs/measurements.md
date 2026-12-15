@@ -257,6 +257,28 @@ for the client and for the server. A hit, when little else runs, spends 23 ms in
 the misses from 9.6 s for 43 compilations to 7.2 s for 47 (154 ms each, one run of each: not a
 result to rely on to the percent). The rest is the client waiting for its own turn, which
 no server can shorten; fewer round trips in a lookup would be what shortens it.
+### Over a real link
+
+The model above leaves out loss, congestion control and jitter. To measure a real link, start a
+bazel-remote on another host (a cloud instance, an office server), then, from the machine that
+builds:
+
+```sh
+export CPPMCACHE_REMOTE_USER=... CPPMCACHE_REMOTE_PASSWORD=...   # if the server asks for them
+tools/compare_caches.py --source <MduX> --work <work> --cppmcache <cppmcache> \
+    --edit include/mdux/core/Units.cppm --cmake-arg=-DCMAKE_CXX_COMPILER=g++ --cmake-arg=-DENABLE_CACHE=OFF \
+    --skip none --skip ccache --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
+    --remote-url https://cache.example.com:8443 [--remote-ca-cert ca.pem] \
+    --remote-reset-command "ssh cache.example.com docker restart bazel-remote-scratch" \
+    [--remote-compression] --runs 3 --profile
+```
+
+`--remote-url` also takes `grpc://` and `grpcs://`. The reset command must leave the server
+empty: the remote-cold scenario is only a cold one if nothing of it was stored by an earlier round.
+The report states the round trip, measured as the median time of 20 TCP connections to the server,
+which is what to write next to a row of the table, with the machine, the kind of link (home
+connection, office network, VPN) and its bandwidth, which the script cannot measure. A row from a
+real link replaces none of the rows of the model: it sits beside them.
 
 ## Reading the tables
 
