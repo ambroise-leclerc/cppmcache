@@ -509,6 +509,20 @@ cppmcache --cleanup        # or -c: evicts now, if the cache exceeds the limit
   removed after a day.
 - `cppmcache -s` shows the size of the cache and its limit; `--print-stats` gives both in bytes.
 
+## When the cache directory cannot be used
+
+A cache never makes a build fail that the compiler alone would pass. The cache directory is checked
+once per call, and what happens depends on what is wrong with it:
+
+| State of the directory | What cppmcache does |
+|---|---|
+| it cannot be created (its parent is read-only, or is a file), is a file, or its default place is under a home directory that does not exist | the compiler runs as if cppmcache were not there; the standard error says once, `cppmcache: the cache directory <path> cannot be used (<error>): compiling without the cache` |
+| it exists and holds the entries, but no new file can be created in it (a cache mounted read-only) | hits are served; a miss compiles and is not stored, as `uncacheable: the cache directory is read-only`; the files of the call go to the system's temporary directory; nothing is printed |
+| the disk is full | as for the first row, with the error `No space left on device`; if it fills up during a compilation, the diagnostics captured so far may be incomplete, so the compiler is run again without the cache |
+
+A read-only cache directory serves a remote cache's hits only if their blobs are already in it:
+fetching them means storing them locally.
+
 ## Reading the statistics
 
 Every compilation has one outcome, and the same word names it in the statistics and in the log:
@@ -564,7 +578,9 @@ object file, the reason or the digest of the action, then where the time went, i
 2026-11-29T17:10:32.714Z	miss	CMakeFiles/app.dir/main.cpp.o	3f2a…	total=4890.2 key=1.3 match=0.4 prepare=0.2 compile=4861.0 inputs=18.9 shadows=2.1 store=6.3
 ```
 
-A `remote error` line is written for every failed request to the remote cache. A command passed
+A `remote error` line is written for every failed request to the remote cache, and a `damaged blob`
+line for every blob of the local cache that was found damaged and removed (the call goes on, and has
+its own line). A command passed
 through is logged after the compiler has run, with its time under `compile`.
 
 | Phase     | What it covers                                                                  |

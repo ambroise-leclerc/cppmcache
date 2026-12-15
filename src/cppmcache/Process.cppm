@@ -248,10 +248,23 @@ int executeCaptured(const std::vector<std::string>& arguments, const fs::path& s
     ::CloseHandle(error);
     return exitCode;
 #else
+    // The files are created here and not by file actions of posix_spawnp(), whose error would be
+    // reported as that of the launch: the compiler would be accused of what the cache directory did.
+    const int output = ::open(standardOutput.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (output < 0) {
+        std::println(std::cerr, "cppmcache: cannot create {}: {}", standardOutput.string(), std::generic_category().message(errno));
+        return 127;
+    }
+    const int error = ::open(standardError.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (error < 0) {
+        std::println(std::cerr, "cppmcache: cannot create {}: {}", standardError.string(), std::generic_category().message(errno));
+        ::close(output);
+        return 127;
+    }
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, 1, standardOutput.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    posix_spawn_file_actions_addopen(&actions, 2, standardError.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    posix_spawn_file_actions_adddup2(&actions, output, 1);
+    posix_spawn_file_actions_adddup2(&actions, error, 2);
     auto  argv  = toArgv(arguments);
     pid_t child = 0;
     #ifdef __APPLE__
@@ -262,6 +275,8 @@ int executeCaptured(const std::vector<std::string>& arguments, const fs::path& s
     #endif
     const int spawned = ::posix_spawnp(&child, argv.front(), &actions, nullptr, argv.data(), environment);
     posix_spawn_file_actions_destroy(&actions);
+    ::close(output);
+    ::close(error);
     if (spawned != 0) {
         std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(spawned));
         return 127;

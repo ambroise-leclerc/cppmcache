@@ -124,6 +124,16 @@ add_test(NAME integration.damage
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Damage.cmake)
 set_tests_properties(integration.damage PROPERTIES LABELS "integration;robustness")
 
+# A cache directory that cannot be used: the build gives what the compiler alone would give.
+add_test(NAME integration.unusable-cache
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-unusable-cache
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Unusable.cmake)
+set_tests_properties(integration.unusable-cache PROPERTIES LABELS "integration;robustness")
+
 # Header shadowing: a file created earlier in the search order must force a recompilation.
 add_test(NAME integration.shadow
     COMMAND ${CMAKE_COMMAND}

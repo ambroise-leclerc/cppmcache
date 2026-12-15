@@ -17,6 +17,11 @@
  * - `size/added`: one byte appended per KiB stored since then;
  * - `tmp/`: temporary files.
  */
+module;
+
+// The reason a file could not be created is the system's, which only errno holds.
+#include <errno.h>
+
 export module cppmcache.store;
 
 import std;
@@ -611,6 +616,18 @@ std::chrono::nanoseconds settleDelay(std::int64_t stampNanoseconds) {
     return std::chrono::seconds{2};
 }
 
+// What the cache directory allows.
+enum class CacheState {
+    usable,    // files can be created in it
+    readOnly,  // it exists but holds no new file: hits are served, nothing is stored
+    unusable,  // it cannot be created, is not a directory, or the disk is full
+};
+
+struct CacheCheck {
+    CacheState  state = CacheState::usable;
+    std::string problem;  // the system's own words, when the state is not usable
+};
+
 // What an eviction found and did. `before` and `after` are sizes in bytes.
 struct Eviction {
     std::uintmax_t before  = 0;
@@ -942,13 +959,79 @@ public:
         return evictLocked(limit);
     }
 
+    // A free name for a file that lives for one call: where the compiler's output is captured, a
+    // dependency report, an empty source. It is in the cache directory, or in the system's
+    // temporary one when the cache directory is read-only (see check()).
     fs::path temporaryFile(std::string_view suffix) const {
+        if (!captureDirectory_.empty()) {
+            return captureDirectory_ / ("cppmcache-" + uniqueName() + std::string{suffix});
+        }
         std::error_code error;
         fs::create_directories(root_ / "tmp", error);
         return root_ / "tmp" / (uniqueName() + std::string{suffix});
     }
 
+    // Finds out, once per call, whether the cache directory can hold the files a compilation needs.
+    // Where it holds none but exists, hits are still served and the files of the call go to the
+    // system's temporary directory. Where even that fails, or the cache directory cannot exist or
+    // is full, the state is `unusable` and the caller runs the compiler without the cache.
+    CacheCheck check() {
+        constexpr std::uintmax_t minimumFree = std::uintmax_t{1} << 20;
+        std::error_code          error;
+        fs::create_directories(root_ / "tmp", error);
+        if (error) {
+            return {CacheState::unusable, error.message()};
+        }
+        if (!fs::is_directory(root_ / "tmp", error)) {
+            return {CacheState::unusable, std::make_error_code(std::errc::not_a_directory).message()};
+        }
+        if (const auto space = fs::space(root_, error); !error && space.available < minimumFree) {
+            return {CacheState::unusable, std::make_error_code(std::errc::no_space_on_device).message()};
+        }
+        if (probeDirectory(root_ / "tmp")) {
+            return {};
+        }
+        const std::string readOnlyProblem = lastProbeError_;
+        const fs::path    system          = fs::temp_directory_path(error);
+        if (!error && probeDirectory(system)) {
+            captureDirectory_ = system;
+            readOnly_         = true;
+            return {CacheState::readOnly, readOnlyProblem};
+        }
+        return {CacheState::unusable, std::format("{}; the temporary directory: {}", readOnlyProblem, lastProbeError_)};
+    }
+
+    // True after check() found the directory read-only: nothing is worth storing.
+    bool readOnly() const {
+        return readOnly_;
+    }
+
+    // Whether the disk that holds this call's captured output is so full that the output may be
+    // incomplete. The compilation is then run again without the cache, instead of keeping the
+    // diagnostics that were lost, or storing them.
+    bool captureSpaceLow() const {
+        std::error_code error;
+        const auto      space = fs::space(captureDirectory_.empty() ? root_ : captureDirectory_, error);
+        return !error && space.available < (std::uintmax_t{1} << 20);
+    }
+
 private:
+    // Whether a file can be created in `directory`.
+    bool probeDirectory(const fs::path& directory) {
+        const fs::path probe = directory / (uniqueName() + ".probe");
+        errno                = 0;
+        {
+            std::ofstream output{probe, std::ios::binary};
+            if (!output) {
+                lastProbeError_ = std::generic_category().message(errno != 0 ? errno : EACCES);
+                return false;
+            }
+        }
+        std::error_code error;
+        fs::remove(probe, error);
+        return true;
+    }
+
     // Record: 64 hexadecimal digits, a space, the time-macro flag, a space, the digest's size, a
     // space, then the computed-probe, paste-join and binary flags; then one line per probed header
     // name, prefixed with "n ", one per name tested in quotes, prefixed with "q ", and one per paste
@@ -1255,7 +1338,10 @@ private:
 
     fs::path       root_;
     bool           replaceBlobs_ = false;
-    std::uintmax_t written_      = 0;  // bytes this process added to the cache, not counted in `size/added` yet
+    bool           readOnly_     = false;
+    fs::path       captureDirectory_;  // set by check() when the cache directory holds no file
+    std::string    lastProbeError_;
+    std::uintmax_t written_ = 0;       // bytes this process added to the cache, not counted in `size/added` yet
 };
 
 }  // namespace cppmcache

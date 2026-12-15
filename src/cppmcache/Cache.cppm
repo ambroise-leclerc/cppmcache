@@ -267,6 +267,9 @@ std::string moduleTreeName(std::string_view prefix, const std::string& name) {
 
 // Everything that is common to lookup and storage for a given call.
 struct Context {
+    // The disk filled up during the compilation: the captured output may be incomplete and the
+    // compiler is run again without the cache.
+    bool                      abandoned = false;
     Store&                    store;
     const Config&             config;
     fs::path                  cwd;
@@ -1406,6 +1409,10 @@ int compileAndStore(Context& context) {
     if (ownDepfile && !noReport) {
         fs::remove(depfile, error);
     }
+    if (store.captureSpaceLow()) {
+        context.abandoned = true;
+        return exitCode;
+    }
     emit(std::cout, standardOutput);
     emit(std::cerr, standardError);
 
@@ -1421,6 +1428,9 @@ int compileAndStore(Context& context) {
         context.log("uncacheable", reason.text());
         return exitCode;
     };
+    if (store.readOnly()) {
+        return uncacheable("the cache directory is read-only");
+    }
     if (sidecarUnknown) {
         return uncacheable(sidecarUnknown->category, sidecarUnknown->detail);
     }
@@ -1932,6 +1942,18 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return exitCode;
     };
 
+    // A cache directory that cannot be used must not cost the build what the compiler alone would
+    // give. The message names the directory and the error, and is said once per call; a directory
+    // that merely holds no new file, such as a cache mounted read-only on purpose, is only logged.
+    const CacheCheck cacheCheck = store.check();
+    if (cacheCheck.state == CacheState::unusable) {
+        std::println(std::cerr,
+                     "cppmcache: the cache directory {} cannot be used ({}): compiling without the cache",
+                     config.directory.string(),
+                     cacheCheck.problem);
+        return bypass("the cache directory cannot be used", cacheCheck.problem);
+    }
+
     const auto                 compiler = findProgram(original.front());
     std::optional<std::string> versionText;  // what a compiler recognised by its output printed
     if (compiler) {
@@ -2196,6 +2218,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         }
     }
     const int exitCode = compileAndStore(context);
+    if (context.abandoned) {
+        std::println(std::cerr, "cppmcache: the disk of the cache directory {} is full: compiling again without the cache", config.directory.string());
+        return bypass("the cache directory is full");
+    }
     reportRemote();
     removeOwnResponseFile();
     store.enforceLimit(config.maxSize);
