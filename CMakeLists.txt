@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Ambroise Leclerc
 
-cmake_minimum_required(VERSION 4.0.0)
+cmake_minimum_required(VERSION 4.0.3)
 
-# `import std;` is still behind an experimental CMake gate, whose UUID depends on the CMake series
+# `import std;` is still behind an experimental CMake gate, whose UUID depends on the CMake version
 # and which must be set before the first project() call. A stand-alone build sets it here; a project
 # that imports cppmcache (add_subdirectory, FetchContent, CPM) owns that setting and must have done
 # the same before its own project() call.
 if(NOT DEFINED PROJECT_NAME)
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.3")
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "4.4")
+        set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "f35a9ac6-8463-4d38-8eec-5d6008153e7d")
+    elseif(CMAKE_VERSION VERSION_GREATER_EQUAL "4.3")
         set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
     else()
         set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "d0edc3af-4c50-42ea-a356-e2862fe7a444")
