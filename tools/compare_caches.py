@@ -195,7 +195,13 @@ class CacheServer:
 
     def start(self, command: list[str]) -> str:
         """Starts a process that prints its address first, and returns that line."""
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+        # A build keeps every core busy with compilers. A Windows thread that becomes ready waits for
+        # its turn in units of the scheduler's quantum (about 15 ms), and the server needs a turn for
+        # each request it answers: above normal, it gets one at once. (A request costs 0.2 ms in
+        # the probe of tools/probe_remote_latency.py on an idle machine, and cppmcache's remote phase
+        # 2 to 3 ms in the integration test, against about 220 ms per compilation in this benchmark.)
+        priority = {"creationflags": subprocess.ABOVE_NORMAL_PRIORITY_CLASS} if sys.platform == "win32" else {}
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, **priority)
         self.processes.append(process)
         assert process.stdout is not None
         return process.stdout.readline().strip()
