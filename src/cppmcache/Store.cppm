@@ -1016,11 +1016,16 @@ public:
             if (!fs::is_directory(root_ / "tmp", error)) {
                 return {CacheState::unusable, std::make_error_code(std::errc::not_a_directory).message()};
             }
-            if (const auto space = freeSpace(root_); space && *space < minimumFree) {
+            if (const auto space = freeSpace(root_ / "tmp"); space && *space < minimumFree) {
                 return {CacheState::unusable, std::make_error_code(std::errc::no_space_on_device).message()};
             }
             if (probeDirectory(root_ / "tmp")) {
                 return {};
+            }
+            // Only a refusal of the permissions makes it read-only; a disk out of inodes or a quota
+            // that is reached is not.
+            if (!lastProbeRefused_) {
+                return {CacheState::unusable, lastProbeError_};
             }
             readOnlyProblem = lastProbeError_;
         }
@@ -1042,7 +1047,7 @@ public:
     // incomplete. The compilation is then run again without the cache, instead of keeping the
     // diagnostics that were lost, or storing them.
     bool captureSpaceLow() const {
-        const auto space = freeSpace(captureDirectory_.empty() ? root_ : captureDirectory_);
+        const auto space = freeSpace(captureDirectory_.empty() ? root_ / "tmp" : captureDirectory_);
         return space && *space < (std::uintmax_t{1} << 20);
     }
 
@@ -1054,7 +1059,9 @@ private:
         {
             std::ofstream output{probe, std::ios::binary};
             if (!output) {
-                lastProbeError_ = std::generic_category().message(errno != 0 ? errno : EACCES);
+                const int code    = errno != 0 ? errno : EACCES;
+                lastProbeError_   = std::generic_category().message(code);
+                lastProbeRefused_ = code == EACCES || code == EROFS || code == EPERM;
                 return false;
             }
         }
@@ -1370,9 +1377,10 @@ private:
     fs::path       root_;
     bool           replaceBlobs_ = false;
     bool           readOnly_     = false;
-    fs::path       captureDirectory_;  // set by check() when the cache directory holds no file
+    fs::path       captureDirectory_;          // set by check() when the cache directory holds no file
     std::string    lastProbeError_;
-    std::uintmax_t written_ = 0;       // bytes this process added to the cache, not counted in `size/added` yet
+    bool           lastProbeRefused_ = false;  // the last probe failed for want of permission
+    std::uintmax_t written_          = 0;      // bytes this process added to the cache, not counted in `size/added` yet
 };
 
 }  // namespace cppmcache
