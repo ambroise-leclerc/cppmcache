@@ -68,7 +68,9 @@ remote cache if there is one, or compiled and stored again. `casPut()` replaces 
 is wrong, and `CPPMCACHE_RECACHE` replaces it in every case.
 
 A blob of the right size and the wrong content, such as a flipped bit, is only found by hashing it.
-`CPPMCACHE_VERIFY` asks for that on every hit. It is off by default because of what it costs.
+`CPPMCACHE_VERIFY` asks for that on every hit, on the copy that is about to be put in place, so that
+a blob changed between the check and the copy is caught as well; the blob is then removed and the
+hit is tried again, from the remote cache if there is one. It is off by default because of what it costs.
 Measured on 2026-12-15 on an AMD Ryzen 9 3900X (SHA instructions, Linux, GCC 16.1, ext4), a hit on
 an object of 31 MB, the size of GCC's `std` BMI, took 28 ms with the size check alone and 52 ms with
 the digest: about 0.8 ms per MB, which makes a build with large BMIs noticeably slower and one of

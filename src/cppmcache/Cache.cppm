@@ -1014,7 +1014,7 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
 
 // Restores the outputs recorded for a matching entry. What the local store lacks is fetched from
 // the remote cache. Returns nothing if the result is not available anywhere.
-std::optional<int> serve(Context& context, const ManifestEntry& entry) {
+std::optional<int> serve(Context& context, const ManifestEntry& entry, bool retried = false) {
     Store& store                      = context.store;
     const auto [action, actionDigest] = context.action(entry);
     auto resultBytes                  = store.actionGet(actionDigest);
@@ -1033,7 +1033,7 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
         if (!context.outputPath(file.path).has_value()) {
             return std::nullopt;
         }
-        if (!useLocalBlob(context, file.digest, context.config.verifyBlobs)) {
+        if (!useLocalBlob(context, file.digest, false)) {
             missing.push_back(file.digest);
         }
     }
@@ -1049,10 +1049,22 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry) {
     context.phase("fetch");
     bool restored = true;
     for (const auto& file : result->outputFiles) {
-        restored = restored && store.casRestore(file.digest, *context.outputPath(file.path));
+        restored = restored && store.casRestore(file.digest, *context.outputPath(file.path), context.config.verifyBlobs);
     }
     context.phase("restore");
     if (!restored) {
+        // A blob the copy showed to be damaged was removed: it is counted, and fetched from the
+        // remote cache, if there is one, by a second attempt.
+        bool damaged = false;
+        for (const auto& file : result->outputFiles) {
+            if (!store.casHas(file.digest)) {
+                reportDamagedBlob(context, file.digest);
+                damaged = true;
+            }
+        }
+        if (damaged && !retried) {
+            return serve(context, entry, true);
+        }
         context.log("error", "restoration impossible");
         return std::nullopt;
     }
