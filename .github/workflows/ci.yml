@@ -345,6 +345,13 @@ jobs:
       # grpcs with credentials, the fallback to ByteStream) run on Windows against the Python
       # servers of tests/integration, Schannel and ALPN h2 included.
 
+      # Where a request to the test server spends its time (#81), with plain sockets: no cppmcache.
+      - name: Time the requests to the test server
+        shell: bash
+        run: |
+          python tools/probe_remote_latency.py
+          python tools/probe_remote_latency.py --delay
+
       # A root that an administrator installed in the Windows store must be trusted by https.
       - name: Check which roots https trusts
         shell: bash
