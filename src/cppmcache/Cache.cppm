@@ -735,11 +735,11 @@ std::vector<fs::path> precompiledHeaderCandidates(Context& context) {
 // The files that exist now where a header shadowing one of the entry's dependencies would be, in
 // the form a manifest records them. Nothing if the search path of the compiler is unknown, or if a
 // `__has_include` test could look where no candidate is; `obstacle` then says which.
-std::optional<std::vector<std::string>> presentShadows(Context&                  context,
-                                                       const ManifestEntry&      entry,
-                                                       Reason*                   obstacle = nullptr,
-                                                       std::vector<fs::path>*    watched  = nullptr,
-                                                       std::vector<std::string>* tested   = nullptr) {
+std::optional<std::vector<std::string>> presentShadows(Context&               context,
+                                                       const ManifestEntry&   entry,
+                                                       Reason*                obstacle = nullptr,
+                                                       std::vector<fs::path>* watched  = nullptr,
+                                                       std::set<std::string>* tested   = nullptr) {
     const auto refuse = [&](std::string category, std::string detail = {}) -> std::optional<std::vector<std::string>> {
         if (obstacle != nullptr) {
             *obstacle = Reason{std::move(category), std::move(detail)};
@@ -854,9 +854,6 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
     if (!joins.empty() && (spelledByPieces(hasIncludeName, pieces) || spelledByPieces(hasIncludeNextName, pieces))) {
         return refuse("__has_include may be built by token pasting", joins);
     }
-    if (tested != nullptr) {
-        *tested = probedNames;
-    }
     std::vector<std::string> present;
     std::error_code          error;
     auto                     userDirectories = context.invocation.includeDirectories;
@@ -871,7 +868,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&                 
             }
         }
     }
-    auto candidates = shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames);
+    auto candidates = shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames, tested);
     for (const auto& candidate : precompiledHeaderCandidates(context)) {
         // A directory there holds several precompiled headers, of which the compiler picks one.
         if (fs::is_directory(candidate, error)) {
@@ -1281,6 +1278,20 @@ int compileAndStore(Context& context) {
             outputEntries.insert(comparablePath(item->path()));
         }
     }
+    // So does the rest of the build to the working directory, which a build tool and its other jobs
+    // write to at any time: it is listed as well. Nothing if it cannot be, and its date is then used.
+    const fs::path                    workingDirectory = comparablePath(context.cwd);
+    std::optional<std::set<fs::path>> workingEntries;
+    if (!std::ranges::contains(outputDirectories, workingDirectory)) {
+        std::error_code listing;
+        workingEntries.emplace();
+        for (fs::directory_iterator item{context.cwd, listing}; !listing && item != fs::directory_iterator{}; item.increment(listing)) {
+            workingEntries->insert(comparablePath(item->path()));
+        }
+        if (listing) {
+            workingEntries.reset();
+        }
+    }
 
     // A `.dwo` or `.gcno` file is not written by every such command: Clang writes no `.dwo` without
     // -g. The previous one is set aside while the compiler runs, so that one present afterwards is
@@ -1643,17 +1654,17 @@ int compileAndStore(Context& context) {
     // cannot be checked against a new header must not exist.
     // A test whose header name a macro supplies, or whose operator is built or renamed, could look
     // anywhere: no set of places to watch covers it, so the result is not stored.
-    Reason                   obstacle;
-    std::vector<fs::path>    watched;
-    std::vector<std::string> tested;
-    const auto               shadows = presentShadows(context, entry, &obstacle, &watched, &tested);
+    Reason                obstacle;
+    std::vector<fs::path> watched;
+    std::set<std::string> tested;  // those of `watched` where a `__has_include` test looks
+    const auto            shadows = presentShadows(context, entry, &obstacle, &watched, &tested);
     if (!shadows) {
         return uncacheable(obstacle.category, obstacle.detail);
     }
     // The places are inspected after the compilation: a file that appeared there, changed or left
     // while the compiler ran may not be in the state it saw. A file present is dated; a removal is
-    // dated by its directory, or, in a directory that receives the outputs, told by the listing made
-    // before the compiler ran.
+    // dated by its directory, or, in a directory that receives the outputs and in the working
+    // directory, told by the listing made before the compiler ran.
     std::set<fs::path> bases{comparablePath(context.sourceAbsolute.parent_path())};
     for (const auto& list : {std::cref(context.searchPath->quote), std::cref(context.searchPath->angle), std::cref(invocation.includeDirectories)}) {
         for (const auto& directory : list.get()) {
@@ -1666,10 +1677,9 @@ int compileAndStore(Context& context) {
     for (const auto& dependency : entry.dependencies) {
         bases.insert(comparablePath(absoluteNormal(context.cwd, dependency.path).parent_path()));
     }
-    // The suffixes a tested name gives a place, computed once: there can be thousands of places.
-    std::vector<std::string> testedSuffixes;
-    for (const auto& name : tested) {
-        testedSuffixes.push_back("/" + fs::path{name}.generic_string());
+    std::set<fs::path> precompiledPlaces;
+    for (const auto& candidate : precompiledHeaderCandidates(context)) {
+        precompiledPlaces.insert(comparablePath(candidate));
     }
     std::unordered_set<std::string> checkedDirectories;
     for (const auto& place : watched) {
@@ -1687,10 +1697,7 @@ int compileAndStore(Context& context) {
         fs::path   entryOnPath = comparablePath(place);
         fs::path   directory   = entryOnPath.parent_path();
         bool       climbed     = false;
-        const auto generic     = entryOnPath.generic_string();
-        const bool probe       = std::ranges::any_of(testedSuffixes, [&](const std::string& suffix) {
-            return generic.ends_with(suffix);
-        });
+        const bool probe       = tested.contains(entryOnPath.generic_string());
         while (probe && !fs::is_directory(directory, error) && directory.has_relative_path() && !bases.contains(directory)) {
             entryOnPath = directory;
             directory   = directory.parent_path();
@@ -1701,6 +1708,16 @@ int compileAndStore(Context& context) {
         }
         if (std::ranges::contains(outputDirectories, directory)) {
             if (!fs::exists(entryOnPath, error) && outputEntries.contains(entryOnPath)) {
+                return uncacheable("input changed during the compilation", entryOnPath.generic_string());
+            }
+            continue;
+        }
+        // A shadowing header the compiler read is in the dependency file, so comparing its presence
+        // with the listing is enough, and tells a file moved there with an old date. A tested header
+        // or a precompiled one can be used without being named: if it came and went while the
+        // compiler ran, only the date of the directory says so.
+        if (workingEntries && directory == workingDirectory && !probe && !precompiledPlaces.contains(entryOnPath)) {
+            if (fs::exists(entryOnPath, error) != workingEntries->contains(entryOnPath)) {
                 return uncacheable("input changed during the compilation", entryOnPath.generic_string());
             }
             continue;

@@ -104,7 +104,10 @@ object. ccache's direct mode has this limit; cppmcache checks for it.
   no other trace), means the state the compiler saw is unknown, and nothing is stored. Writing the
   outputs changes the date of the directories that receive them, so those are listed before the
   compiler runs, and a watched file that was in that listing and is gone afterwards counts as
-  removed during the compilation. When a tested header's directory is gone too, the nearest
+  removed during the compilation. The working directory, where the build tool and its other jobs
+  write, is listed too: a place there must be present, or absent, as it was in the listing. Its date
+  still counts for a tested header and for a precompiled one, which the compiler can use without
+  naming it in the dependency file. When a tested header's directory is gone too, the nearest
   directory that remains is dated instead, up to, but not including, the search, project or
   includer directory the place was formed from: other jobs of a parallel build write into those,
   so the removal of a whole first-level subdirectory of one while the compiler runs is not seen. The scan works on preprocessing tokens, as the compiler forms them: lines are spliced
