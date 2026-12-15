@@ -275,6 +275,30 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      # The same remote cache test as on Linux, against bazel-remote: over http and grpc, then over
+      # https and grpcs with Basic authentication. The project publishes a macOS binary, whose
+      # digest is the one of release v2.6.4.
+      - name: Test the remote cache against bazel-remote
+        env:
+          BAZEL_REMOTE_SHA256: ebde44a9dd6fd645b1ee36b6bf5fe141c3e5aa193ae59f031b50cc390cd1a0a2
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "${RUNNER_TEMP}/bazel-remote" "https://github.com/buchgr/bazel-remote/releases/download/v2.6.4/bazel-remote-2.6.4-darwin-arm64"
+          echo "${BAZEL_REMOTE_SHA256}  ${RUNNER_TEMP}/bazel-remote" | shasum -a 256 -c -
+          chmod +x "${RUNNER_TEMP}/bazel-remote"
+          python3 tests/integration/RealServer.py --binary "${RUNNER_TEMP}/bazel-remote" --build-dir build
+
+      # stdnet reads the system's anchors with SecTrustCopyAnchorCertificates, which may not include
+      # a root that an administrator installed in the keychain: the first run shows the control (the
+      # test root is unknown), the second what the binary does once the root is trusted.
+      - name: Check which roots https trusts
+        run: |
+          set -euo pipefail
+          compiler="${CPPMCACHE_LLVM_ROOT}/bin/clang++"
+          python3 tools/check_system_root.py --binary build/cppmcache --compiler "$compiler" --family clang --expect untrusted
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain tests/integration/tls/ca.pem
+          python3 tools/check_system_root.py --binary build/cppmcache --compiler "$compiler" --family clang
+
   windows-msvc:
     name: Windows, MSVC
     runs-on: windows-2025
@@ -314,6 +338,26 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      # bazel-remote publishes no Windows binary: it is built with the Go toolchain of the runner,
+      # at the version that the other jobs run. Over http and grpc, then https and grpcs with Basic
+      # authentication (Schannel and the gRPC client's ALPN h2 included).
+      - name: Test the remote cache against bazel-remote
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          GOBIN="${RUNNER_TEMP}/bin" go install github.com/buchgr/bazel-remote/v2@v2.6.4
+          python tests/integration/RealServer.py --binary "${RUNNER_TEMP}/bin/bazel-remote.exe" --build-dir build
+
+      # A root that an administrator installed in the Windows store must be trusted by https.
+      - name: Check which roots https trusts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/check_system_root.py --binary build/cppmcache.exe --compiler cl --family msvc --expect untrusted
+          certutil -addstore -f Root "$(cygpath -w "${PWD}/tests/integration/tls/ca.pem")"
+          python tools/check_system_root.py --binary build/cppmcache.exe --compiler cl --family msvc --expect trusted
 
   # The repository is also the action that installs a released cppmcache. It is exercised here
   # against the latest release, once there is one.
