@@ -464,7 +464,7 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
     def relocated(record) -> None:
         record("relocated", timed_build(configure(checkouts[1])))
 
-    def require_remote_use(scenario: str, counters: tuple[str, ...], *, no_hits: bool = False) -> None:
+    def require_remote_use(scenario: str, counters: tuple[str, ...], *, no_hits: bool = False, no_misses: bool = False) -> None:
         """A remote cache that fails costs a remote error and a local build, which would time as if it had worked.
 
         With `no_hits`, a build served by the remote cache is refused too: the server was not empty."""
@@ -474,6 +474,8 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         if stats.get("remote_error", 0) or not any(stats.get(counter, 0) for counter in counters):
             sys.exit(f"{scenario}: the remote cache was not used ({stats.get('remote_error', 0)} remote errors, none of {', '.join(counters)}): "
                      "check the URL, the credentials and the certificate with CPPMCACHE_LOG")
+        if no_misses and stats.get("miss", 0):
+            sys.exit(f"{scenario}: {stats['miss']} compilations were not served by the remote cache, which lost part of what the cold build stored")
         if no_hits and stats.get("remote_hit", 0):
             sys.exit(f"{scenario}: {stats['remote_hit']} compilations were served by the remote cache, which the reset command left populated")
 
@@ -492,7 +494,7 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
             if "remote-warm" not in args.skip_scenario:
-                require_remote_use("remote-warm", ("remote_hit",))
+                require_remote_use("remote-warm", ("remote_hit",), no_misses=True)
         finally:
             for variable in server.env:
                 del launcher.env[variable]
