@@ -28,14 +28,22 @@ HERE = Path(__file__).resolve().parent
 USER, PASSWORD = "tester", "bazel-remote-password-7f3a"
 
 
-def wait_for(port: int, seconds: int = 60) -> None:
+def listening(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def wait_for(port: int, process: subprocess.Popen, seconds: int = 60) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=1):
-                return
-        except OSError:
-            time.sleep(0.5)
+        if process.poll() is not None:
+            raise SystemExit(f"bazel-remote exited with status {process.returncode} before it listened on port {port}")
+        if listening(port):
+            return
+        time.sleep(0.5)
     raise SystemExit(f"nothing listens on port {port}")
 
 
@@ -47,15 +55,23 @@ class Server:
             htpasswd = directory.parent / "htpasswd"
             htpasswd.write_text(f"{USER}:{{SHA}}{base64.b64encode(hashlib.sha1(PASSWORD.encode()).digest()).decode()}\n")
             command += [f"--tls_cert_file={HERE / 'tls' / 'server.pem'}", f"--tls_key_file={HERE / 'tls' / 'server.key'}", f"--htpasswd_file={htpasswd}"]
+        # A listener that is already there would answer in place of the server: refuse to go on.
+        for port in (http, grpc):
+            if listening(port):
+                raise SystemExit(f"port {port} is already in use")
         self.process = subprocess.Popen(command)
         self.ports = (http, grpc)
 
     def __enter__(self) -> Server:
-        for port in self.ports:
-            wait_for(port)
+        try:
+            for port in self.ports:
+                wait_for(port, self.process)
+        except BaseException:
+            self.__exit__()
+            raise
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(self, *_: object) -> None:  # also called when the server did not start
         self.process.terminate()
         try:
             self.process.wait(10)
