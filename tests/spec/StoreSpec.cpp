@@ -911,6 +911,7 @@ const speclab::Register switches{
                       checks.expect(maskedUrl("grpc://token@host") == "grpc://***@host", "a token as user");
                       checks.expect(maskedUrl("http://host/path@here") == "http://host/path@here", "an @ in the path is not a credential");
                       checks.expect(maskedUrl("http://host") == "http://host", "none");
+                      checks.expect(maskedUrl("user:password@cache.example.com") == "***@cache.example.com", "no scheme");
                       checks.raise();
                   })
             .Execute();

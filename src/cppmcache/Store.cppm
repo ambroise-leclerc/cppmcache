@@ -130,11 +130,10 @@ bool isSwitchOn(std::string_view text) {
 
 // The URL of a remote cache without what could be a credential in it: `user:password@`.
 std::string maskedUrl(std::string_view url) {
-    const auto scheme = url.find("://");
-    if (scheme == std::string_view::npos) {
-        return std::string{url};
-    }
-    const auto authority = scheme + 3;
+    // Without a scheme the value is no URL that cppmcache accepts, but it may still hold a
+    // password, which a message must not repeat.
+    const auto scheme    = url.find("://");
+    const auto authority = scheme == std::string_view::npos ? 0 : scheme + 3;
     const auto end       = url.find_first_of("/?#", authority);
     const auto at        = url.substr(authority, end == std::string_view::npos ? end : end - authority).rfind('@');
     if (at == std::string_view::npos) {
