@@ -151,6 +151,9 @@ int run(int argc, char** argv) {
         for (auto& setting : config.settings) {
             if (setting.name == "CPPMCACHE_REMOTE") {
                 setting.problem = cppmcache::describeRejectedUrl(config.remoteUrl) + ": the remote cache is not used";
+                // Whatever such a value holds is not repeated: it may be a credential written in a way
+                // that no rule of masking foresees.
+                setting.value = "(rejected, not shown)";
             }
         }
     }
