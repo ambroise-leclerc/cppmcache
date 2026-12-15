@@ -67,10 +67,11 @@ expect_output("4 42")
 file(SHA256 "${WORK_DIR}/out/api.${OBJ}" reference_api.${OBJ})
 compile_all(hit hit hit)
 
-# A compiled again BMI need not be identical to the first one (GCC records the date), so it is
-# checked by what it is for: it is not empty, and its importer compiles and runs.
+# A compiled again BMI need not be identical to the first one (GCC records the date), nor an MSVC
+# object (it records one too), so those are checked by what they are for: not empty, and the program
+# that links them runs.
 function(expect_same_output output)
-    if(output STREQUAL bmi)
+    if(output STREQUAL bmi OR FAMILY STREQUAL "msvc")
         file(SIZE "${WORK_DIR}/out/${output}" size)
         if(size EQUAL 0)
             message(FATAL_ERROR "${output} is empty")
