@@ -19,9 +19,12 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +46,14 @@ def main() -> int:
         url = server.stdout.readline().strip()
         if not url.startswith("https://"):
             print("the test server did not start", file=sys.stderr)
+            return 1
+        # The negative answer only means something if the server works: reach it with its own root.
+        try:
+            urllib.request.urlopen(f"{url}/ac/{'0' * 64}", timeout=10, context=ssl.create_default_context(cafile=str(SERVER.parent / "tls" / "ca.pem")))
+        except urllib.error.HTTPError:
+            pass  # 404: the server answers
+        except OSError as error:
+            print(f"the test server cannot be reached even with its own root: {error}", file=sys.stderr)
             return 1
         with tempfile.TemporaryDirectory() as work:
             directory = Path(work)

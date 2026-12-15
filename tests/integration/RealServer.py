@@ -65,7 +65,7 @@ class Server:
 
 def run_ctest(build: Path, pattern: str, **environment: str) -> None:
     print(f"== ctest -R {pattern} with {environment}", flush=True)
-    subprocess.run(["ctest", "--test-dir", str(build), "-R", pattern, "--output-on-failure"], env=dict(os.environ, **environment), check=True)
+    subprocess.run(["ctest", "--test-dir", str(build), "-R", pattern, "--no-tests=error", "--output-on-failure"], env=dict(os.environ, **environment), check=True)
 
 
 def main() -> int:
