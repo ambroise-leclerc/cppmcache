@@ -72,8 +72,9 @@ def main() -> int:
                 return int(match.group(1)) if match else -1
 
             errors, misses = counter("remote_error"), counter("remote_miss")
-            log = directory / "cppmcache.log"
-            print(log.read_text() if log.exists() else "", end="")
+            log_file = directory / "cppmcache.log"
+            log = log_file.read_text() if log_file.exists() else ""
+            print(log, end="")
     finally:
         server.terminate()
         server.wait()
@@ -85,6 +86,10 @@ def main() -> int:
         # Nothing went wrong, but nothing reached the server either: no evidence of a handshake.
         print(stats, file=sys.stderr)
         print("the compilation made no request to the server", file=sys.stderr)
+        return 1
+    if errors > 0 and not re.search(r"unknown_ca|certificate|untrusted", log, re.IGNORECASE):
+        # Some other failure: it says nothing about the roots.
+        print("the remote error is not a certificate rejection", file=sys.stderr)
         return 1
     answer = "trusted" if errors == 0 else "untrusted"
     print(f"{url}: its root is {answer} by {binary.name}")
