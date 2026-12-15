@@ -21,7 +21,7 @@ def answers(port: int) -> bool:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
             connection.sendall(PREFACE)
-            return len(connection.recv(9)) == 9
+            return bool(connection.recv(9))  # any byte of the first frame: TCP keeps no message boundaries
     except OSError:
         return False
 
