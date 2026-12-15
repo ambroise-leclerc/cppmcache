@@ -1014,7 +1014,7 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
 
 // Restores the outputs recorded for a matching entry. What the local store lacks is fetched from
 // the remote cache. Returns nothing if the result is not available anywhere.
-std::optional<int> serve(Context& context, const ManifestEntry& entry, bool retried = false) {
+std::optional<int> serve(Context& context, const ManifestEntry& entry, std::size_t retries = 0) {
     Store& store                      = context.store;
     const auto [action, actionDigest] = context.action(entry);
     auto resultBytes                  = store.actionGet(actionDigest);
@@ -1062,8 +1062,9 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry, bool retr
                 damaged = true;
             }
         }
-        if (damaged && !retried) {
-            return serve(context, entry, true);
+        // Each attempt removes at least one blob, so the attempts end: one per output at most.
+        if (damaged && retries < result->outputFiles.size()) {
+            return serve(context, entry, retries + 1);
         }
         context.log("error", "restoration impossible");
         return std::nullopt;
