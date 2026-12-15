@@ -297,8 +297,11 @@ class CacheServer:
             try:
                 urllib.request.urlopen(f"{url}/ac/{'0' * 64}", timeout=2, context=context)
                 return
-            except urllib.error.HTTPError:
-                return  # 404: the server answers
+            except urllib.error.HTTPError as error:
+                if error.code >= 500:
+                    time.sleep(0.5)  # a proxy that is up while the cache behind it is not
+                    continue
+                return  # 404, or a request for credentials: the server answers
             except OSError:
                 time.sleep(0.5)
         raise RuntimeError(f"the cache server at {url} did not answer")
