@@ -1003,8 +1003,12 @@ public:
         if (error) {
             // A cache that exists and cannot get its disposable `tmp` directory, as one archived
             // without it and mounted read-only, still serves its hits.
+            // Only a refusal of the permissions makes the cache read-only: a full disk or one out of
+            // inodes is not, and gets the compiler alone.
             std::error_code rootError;
-            if (!fs::is_directory(root_, rootError)) {
+            const bool      refused = error == std::errc::permission_denied || error == std::errc::read_only_file_system
+                                 || error == std::errc::operation_not_permitted;
+            if (!refused || !fs::is_directory(root_, rootError)) {
                 return {CacheState::unusable, error.message()};
             }
             readOnlyProblem = error.message();
