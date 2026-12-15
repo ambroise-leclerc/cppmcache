@@ -242,7 +242,7 @@ For reference, the same build takes 53–54 s with an empty local cache and no r
 ### The remote phase on Windows
 
 On the Windows CI runner the remote phase of a compilation that misses took about 220 ms (9.6 s
-for 43 compilations) where Linux and macOS took 80 to 140 ms for a whole build, and TCP_NODELAY
+for 43 compilations) where the issue measured 0.08 to 0.14 s on Linux and about 0.14 s on macOS, and TCP_NODELAY
 (#78) changed nothing there. `tools/probe_remote_latency.py` shows that the network is not the
 reason: on that runner a GET or a PUT of the test server costs 0.1 to 0.3 ms, Nagle's algorithm
 or not, and in the integration test the remote phase of cppmcache, connection included, is 2 to
