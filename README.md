@@ -108,17 +108,18 @@ directory, a branch switch:
 <!-- measurements:gain:begin -->
 | Project and compiler | No cache | ccache | cppmcache | Gain |
 |---|---:|---:|---:|---:|
-| cppmcache itself, GCC 16.1 | 75.2 s | 72.3 s (3 units of 47 cached) | **18.3 s** | 4× |
-| cppmcache itself, Clang 21 on Linux | 36.2 s | 27.0 s (15 units of 47 cached) | **10.7 s** | 3× |
-| cppmcache itself, Clang 21 on macOS | 44.4 s | 44.1 s (3 units of 47 cached) | **16.1 s** | 3× |
-| cppmcache itself, MSVC 19.52 | 104.0 s | 99.2 s (3 units of 47 cached) | **24.4 s** | 4× |
+| cppmcache itself, GCC 16.1 | 90.2 s | 84.2 s (3 units of 47 cached) | **14.7 s** | 6× |
+| cppmcache itself, Clang 21 on Linux | 56.1 s | 41.0 s (15 units of 47 cached) | **7.7 s** | 7× |
+| cppmcache itself, Clang 21 on macOS | 40.5 s | 31.5 s (3 units of 47 cached) | **6.3 s** | 6× |
+| cppmcache itself, MSVC 19.52 | 65.2 s | 62.0 s (3 units of 47 cached) | **6.3 s** | 10× |
 
-Medians of 3 rounds from run [49212732620](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49212732620) of commit `52c8e3f`, 2026-12-14, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
+Medians of 3 rounds from run [49641459760](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49641459760) of commit `e29bbe1`, 2026-12-15, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
 <!-- measurements:gain:end -->
 
-Two things are compiled again in each of those rebuilds, and make up most of the time left: the C
-files of the bundled zstd, which the benchmark gives to the compiler directly, and one slow unit that
-0.5.2 wrongly refuses to store ([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)).
+Every C++ unit is a hit in those rebuilds; the C files of the bundled zstd, which the benchmark gives
+to the compiler directly, make up most of the time left. The commit measured is later than the
+release 0.5.2, which compiles one slow unit of this project again
+([#99](https://github.com/ambroise-leclerc/cppmcache/issues/99)).
 
 The first build of anything gains nothing: every unit is compiled, then stored. Method, full tables
 and the other cases without a gain are in [docs/measurements.md](docs/measurements.md).
