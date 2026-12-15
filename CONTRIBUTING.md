@@ -69,6 +69,10 @@ the pull request which ones you ran yourself.
 - `integration.remote.*` run several local caches against one server of Bazel's HTTP caching
   protocol. `tests/integration/CacheServer.py` provides that server; set `CPPMCACHE_TEST_REMOTE` to
   the URL of a real one, such as a bazel-remote, to run the same test against it.
+  `tests/integration/GrpcServer.py` is a gRPC server of the Remote Execution API in pure Python,
+  so that the gRPC client is tested on every platform, with TLS and credentials. It can refuse
+  batches of blobs, which no real server of the tests does: that is how the fallback to ByteStream
+  is covered (`integration.remote.grpc-fallback*`).
 - Code that includes a header of the standard library, or of a library that does, must not be in a
   translation unit that uses `import std;`. The networking code shows the pattern: one classic
   `.cpp` file behind a header that includes nothing (`RemoteTransport.hpp`).

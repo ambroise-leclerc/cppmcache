@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Ambroise Leclerc
 """A minimal server of Bazel's HTTP caching protocol, for the tests of the remote cache.
+(With --grpc it is GrpcServer.py's server of the Remote Execution API instead.)
 
 It stores blobs in memory under /ac/<sha256> and /cas/<sha256> and answers GET, HEAD and PUT.
 Like bazel-remote, it refuses a CAS blob whose content does not match its name.
@@ -21,6 +22,15 @@ a real bazel-remote.
     CacheServer.py --serve [--port N]
 
 only serves, until interrupted.
+
+    CacheServer.py --grpc [--batch-limit BYTES [--batch-refusal CODE]] [--expect-call NAME]... -- <command>
+
+serves gRPC (grpc://, or grpcs:// with --tls) instead. A batch of blobs above the limit is refused
+with the given status (8, RESOURCE_EXHAUSTED, by default; 3 is INVALID_ARGUMENT), which the client
+answers by moving those blobs to ByteStream. After the command, each --expect-call names a method
+(ByteStream.Write, ContentAddressableStorage.BatchUpdateBlobs...) that the server must have served,
+at least once or, written NAME>=N, N times,
+and each --expect-no-call one that it must not have.
 """
 
 from __future__ import annotations
@@ -31,11 +41,16 @@ import hashlib
 import os
 import re
 import socket
+import socketserver
 import ssl
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import GrpcServer  # noqa: E402 - after the path that makes it importable
 
 KEY = re.compile(r"^/(ac|cas)/([0-9a-f]{64})$")
 
@@ -133,6 +148,11 @@ def main() -> int:
     credentials = parser.add_mutually_exclusive_group()
     credentials.add_argument("--token", help="require this bearer token")
     credentials.add_argument("--basic", metavar="USER:PASSWORD", help="require Basic authentication with these credentials")
+    parser.add_argument("--grpc", action="store_true", help="serve the gRPC interface of the Remote Execution API")
+    parser.add_argument("--batch-limit", type=int, help="with --grpc, refuse a batch of blobs above this many bytes")
+    parser.add_argument("--batch-refusal", type=int, default=GrpcServer.RESOURCE_EXHAUSTED, help="with --batch-limit, the status of the refusal")
+    parser.add_argument("--expect-call", action="append", default=[], metavar="NAME", help="with --grpc, fail unless the server served this method")
+    parser.add_argument("--expect-no-call", action="append", default=[], metavar="NAME", help="with --grpc, fail if the server served this method")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="command to run, after --")
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -140,28 +160,38 @@ def main() -> int:
     if not args.serve and os.environ.get("CPPMCACHE_TEST_REMOTE"):
         return subprocess.run(command, check=False).returncode
 
-    CacheHandler.chunked = args.chunked
-    CacheHandler.close = args.close
     passed: dict[str, str] = {}
+    authorization = None
     if args.token:
-        CacheHandler.authorization = f"Bearer {args.token}"
+        authorization = f"Bearer {args.token}"
         passed["CPPMCACHE_TEST_TOKEN"] = args.token
     elif args.basic:
         user, _, password = args.basic.partition(":")
-        CacheHandler.authorization = "Basic " + base64.b64encode(args.basic.encode()).decode()
+        authorization = "Basic " + base64.b64encode(args.basic.encode()).decode()
         passed.update(CPPMCACHE_TEST_USER=user, CPPMCACHE_TEST_PASSWORD=password)
-    # A parallel build opens dozens of connections at once: socketserver's backlog of 5 makes
-    # Windows refuse the others and retry them hundreds of milliseconds later.
-    ThreadingHTTPServer.request_queue_size = 128
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), CacheHandler)
-    scheme = "http"
+    context = None
     if args.tls:
         certificates = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tls")
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(os.path.join(certificates, "server.pem"), os.path.join(certificates, "server.key"))
-        server.socket = context.wrap_socket(server.socket, server_side=True)
         passed["CPPMCACHE_TEST_CA"] = os.path.join(certificates, "ca.pem")
-        scheme = "https"
+    if args.grpc:
+        server: socketserver.BaseServer = GrpcServer.GrpcServer(
+            args.port, context=context, authorization=authorization, batch_limit=args.batch_limit, batch_refusal=args.batch_refusal
+        )
+        scheme = "grpcs" if args.tls else "grpc"
+    else:
+        CacheHandler.chunked = args.chunked
+        CacheHandler.close = args.close
+        CacheHandler.authorization = authorization
+        # A parallel build opens dozens of connections at once: socketserver's backlog of 5 makes
+        # Windows refuse the others and retry them hundreds of milliseconds later.
+        ThreadingHTTPServer.request_queue_size = 128
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), CacheHandler)
+        scheme = "http"
+        if context is not None:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            scheme = "https"
     url = f"{scheme}://127.0.0.1:{server.server_address[1]}"
     if args.serve:
         print(url, flush=True)
@@ -176,7 +206,20 @@ def main() -> int:
     thread.start()
     try:
         environment = dict(os.environ, CPPMCACHE_TEST_REMOTE=url, **passed)
-        return subprocess.run(command, env=environment, check=False).returncode
+        status = subprocess.run(command, env=environment, check=False).returncode
+        if status == 0 and args.grpc:
+            calls = server.calls  # type: ignore[attr-defined]
+            print(f"gRPC calls served: {dict(sorted(calls.items()))}", flush=True)
+            for expectation in args.expect_call:
+                name, _, minimum = expectation.partition(">=")
+                if calls.get(name, 0) < int(minimum or 1):
+                    print(f"the server served {name} {calls.get(name, 0)} times, expected at least {int(minimum or 1)}", file=sys.stderr)
+                    status = 1
+            for name in args.expect_no_call:
+                if calls.get(name):
+                    print(f"the server served {name} {calls[name]} times", file=sys.stderr)
+                    status = 1
+        return status
     finally:
         server.shutdown()
 
