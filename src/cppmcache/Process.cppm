@@ -263,10 +263,28 @@ tryExecuteCaptured(const std::vector<std::string>& arguments, const fs::path& st
         ::close(output);
         return std::nullopt;
     }
+    // With standard streams closed, the files may have got 0, 1 or 2: moving the first onto 1 would
+    // then close the descriptor of the second. Both are moved above the standard ones.
+    const auto aboveStandard = [](int descriptor) {
+        if (descriptor > 2) {
+            return descriptor;
+        }
+        const int moved = ::fcntl(descriptor, F_DUPFD_CLOEXEC, 3);
+        ::close(descriptor);
+        return moved;
+    };
+    const int captureOutput = aboveStandard(output);
+    const int captureError  = aboveStandard(error);
+    if (captureOutput < 0 || captureError < 0) {
+        problem = std::format("cannot move the capture files: {}", std::generic_category().message(errno));
+        ::close(captureOutput);
+        ::close(captureError);
+        return std::nullopt;
+    }
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, output, 1);
-    posix_spawn_file_actions_adddup2(&actions, error, 2);
+    posix_spawn_file_actions_adddup2(&actions, captureOutput, 1);
+    posix_spawn_file_actions_adddup2(&actions, captureError, 2);
     auto  argv  = toArgv(arguments);
     pid_t child = 0;
     #ifdef __APPLE__
@@ -277,8 +295,8 @@ tryExecuteCaptured(const std::vector<std::string>& arguments, const fs::path& st
     #endif
     const int spawned = ::posix_spawnp(&child, argv.front(), &actions, nullptr, argv.data(), environment);
     posix_spawn_file_actions_destroy(&actions);
-    ::close(output);
-    ::close(error);
+    ::close(captureOutput);
+    ::close(captureError);
     if (spawned != 0) {
         std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(spawned));
         return 127;
