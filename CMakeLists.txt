@@ -51,6 +51,19 @@ option(CPPMCACHE_GLIBC_COMPAT "Linux: let a binary linked with a static libstdc+
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake)
 
+# The options of the sanitizers, for every target that is compiled, C included. An undefined
+# behaviour stops the program, so that a test cannot pass over it.
+if(CPPMCACHE_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "CPPMCACHE_SANITIZE is for GCC and Clang")
+    endif()
+    string(REPLACE ";" "," cppmcache_sanitizers "${CPPMCACHE_SANITIZE}")
+    set(cppmcache_sanitize_options "-fsanitize=${cppmcache_sanitizers}" -fno-omit-frame-pointer)
+    if("undefined" IN_LIST CPPMCACHE_SANITIZE)
+        list(APPEND cppmcache_sanitize_options -fno-sanitize-recover=undefined)
+    endif()
+endif()
+
 # Everything the targets need is set on the targets, so that nothing leaks into an importing project.
 # CXX_EXTENSIONS is deliberately left to the tree: it must match the dialect the `std` module was
 # built with, and Clang refuses a BMI of `std` compiled as gnu++23 in a c++23 compilation.
@@ -71,17 +84,8 @@ function(cppmcache_configure_target target)
         target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
         target_link_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
     endif()
-    # Sanitizers: the `std` module, which CMake builds for each target, is built with them too. An
-    # undefined behaviour stops the program, so that a test cannot pass over it.
+    # Sanitizers: the `std` module, which CMake builds for each target, is built with them too.
     if(CPPMCACHE_SANITIZE)
-        if(MSVC)
-            message(FATAL_ERROR "CPPMCACHE_SANITIZE is for GCC and Clang")
-        endif()
-        string(REPLACE ";" "," cppmcache_sanitizers "${CPPMCACHE_SANITIZE}")
-        set(cppmcache_sanitize_options "-fsanitize=${cppmcache_sanitizers}" -fno-omit-frame-pointer)
-        if("undefined" IN_LIST CPPMCACHE_SANITIZE)
-            list(APPEND cppmcache_sanitize_options -fno-sanitize-recover=undefined)
-        endif()
         target_compile_options(${target} PRIVATE ${cppmcache_sanitize_options})
         target_link_options(${target} PRIVATE ${cppmcache_sanitize_options})
     endif()
@@ -186,9 +190,8 @@ if(CPPMCACHE_REMOTE)
     target_include_directories(cppmcache_zstd SYSTEM PUBLIC "${zstd_SOURCE_DIR}/lib")
     set_target_properties(cppmcache_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
     # The decoder of what a server sends compressed is fuzzed and run under the sanitizers like the rest.
-    if(CPPMCACHE_SANITIZE AND NOT MSVC)
-        string(REPLACE ";" "," cppmcache_zstd_sanitizers "${CPPMCACHE_SANITIZE}")
-        target_compile_options(cppmcache_zstd PRIVATE "-fsanitize=${cppmcache_zstd_sanitizers}" -fno-omit-frame-pointer)
+    if(CPPMCACHE_SANITIZE)
+        target_compile_options(cppmcache_zstd PRIVATE ${cppmcache_sanitize_options})
     endif()
     if(CPPMCACHE_FUZZ)
         target_compile_options(cppmcache_zstd PRIVATE -fsanitize=fuzzer-no-link)
