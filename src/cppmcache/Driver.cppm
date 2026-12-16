@@ -300,7 +300,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                              "-ftime-trace"};
     // A configuration file (--config) supplies options the key would not see, and the other options
     // here name a file whose content would stay out of the key and out of the dependency file.
-    static const std::array<std::string_view, 13> clangBypassPrefix{"-fprebuilt-module-path",
+    static const std::array<std::string_view, 14> clangBypassPrefix{"-fprebuilt-module-path",
                                                                     "-fmodule-map-file",
                                                                     "-fmodules-cache-path",
                                                                     "-ftime-trace=",
@@ -308,6 +308,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                                     "-fthinlto-index",
                                                                     "--config",
                                                                     "-ivfsoverlay",
+                                                                    "-vfsoverlay",
                                                                     "-frandomize-layout-seed-file=",
                                                                     "-fsanitize-coverage-allowlist=",
                                                                     "-fsanitize-coverage-ignorelist=",

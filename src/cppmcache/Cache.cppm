@@ -726,6 +726,9 @@ std::optional<std::string> nativeProcessor(Context& context) {
 struct ClangConfiguration {
     std::string              digest;            // of the paths and contents of the files, empty if there are none
     std::vector<std::string> macroDefinitions;  // the macros they define, to be examined like those of the command
+    // The directories they add to the search path, where a header could come to shadow another.
+    std::vector<std::string> includeDirectories;
+    std::vector<std::string> userIncludeDirectories;
 };
 
 // Reads every configuration file Clang could pick up by itself: beside the compiler and in the
@@ -819,19 +822,25 @@ std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, c
 
     // The options are read as those of a command: what would pass the command through, or add an
     // input or an output to follow, passes it through here too.
-    const bool msvc = context.kind == CompilerKind::clangCl;
-    options.emplace_back(msvc ? "/c" : "-c");
-    options.emplace_back("cppmcache-configuration.cpp");
-    const Invocation read = msvc ? parseMsvc(options, true) : parseCommand(context.kind, options);
+    const bool msvc  = context.kind == CompilerKind::clangCl;
+    const auto parse = [&](std::vector<std::string> arguments) {
+        arguments.emplace_back(msvc ? "/c" : "-c");
+        arguments.emplace_back("cppmcache-configuration.cpp");
+        return msvc ? parseMsvc(arguments, true) : parseCommand(context.kind, arguments);
+    };
+    const Invocation read = parse(options);
     if (read.passthrough) {
         return refused(files.front(), std::format("{} {}", read.passthrough->category, read.passthrough->detail));
     }
-    if (!read.moduleFiles.empty() || !read.moduleOutput.empty() || !read.forcedIncludes.empty() || !read.includedPrecompiledHeaders.empty()
-        || !read.depfile.empty() || read.writesPrecompiledHeader || read.splitDwarf || read.splitDwarfSingle || read.coverageData || read.coverageNotes
-        || read.systemHeadersOmitted || std::ranges::any_of(read.keyArguments, namesNativeProcessor) || requestsDebugInformation(read.keyArguments)) {
+    if (read.object != parse({}).object || !read.moduleFiles.empty() || !read.moduleOutput.empty() || !read.forcedIncludes.empty()
+        || !read.includedPrecompiledHeaders.empty() || !read.depfile.empty() || read.writesPrecompiledHeader || read.splitDwarf || read.splitDwarfSingle
+        || read.coverageData || read.coverageNotes || read.systemHeadersOmitted || std::ranges::any_of(read.keyArguments, namesNativeProcessor)
+        || requestsDebugInformation(read.keyArguments)) {
         return refused(files.front(), "an input or an output");
     }
-    configuration.macroDefinitions = read.macroDefinitions;
+    configuration.macroDefinitions       = read.macroDefinitions;
+    configuration.includeDirectories     = read.includeDirectories;
+    configuration.userIncludeDirectories = read.userIncludeDirectories;
     return configuration;
 }
 
@@ -2205,6 +2214,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         }
         configurationDigest = std::move(configuration->digest);
         std::ranges::copy(configuration->macroDefinitions, std::back_inserter(macroDefinitions));
+        std::ranges::copy(configuration->includeDirectories, std::back_inserter(context.invocation.includeDirectories));
+        std::ranges::copy(configuration->userIncludeDirectories, std::back_inserter(context.invocation.userIncludeDirectories));
     }
     for (const auto& definition : macroDefinitions) {
         if (const auto equals = definition.find_first_of(msvc ? "=#" : "="); equals != std::string::npos) {

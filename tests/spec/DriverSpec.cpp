@@ -630,6 +630,7 @@ const speclab::Register clangConfigurationFiles{
                       checks.expect(passes({"--config-system-dir=d"}), "--config-system-dir");
                       checks.expect(passes({"-fauto-profile=p"}), "-fauto-profile");
                       checks.expect(passes({"-ivfsoverlay", "v.yaml"}), "-ivfsoverlay");
+                      checks.expect(passes({"-vfsoverlay", "v.yaml"}), "-vfsoverlay");
                       checks.expect(!passes({"--no-default-config"}), "--no-default-config");
                       checks.expect(parseCommand(CompilerKind::gcc, {"-fauto-profile=p", "-c", "a.cpp"}).passthrough.has_value(), "GCC's -fauto-profile");
                       checks.raise();
