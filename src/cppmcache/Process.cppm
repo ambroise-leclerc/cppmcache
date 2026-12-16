@@ -119,6 +119,10 @@ std::vector<char*> toArgv(const std::vector<std::string>& arguments) {
 
 export namespace cppmcache {
 
+// What tells a cppmcache executable from a compiler, whatever its name and version: a message that
+// every release prints, and so holds.
+constexpr std::string_view executableMarker = "cppmcache: no compiler on the command line";
+
 // The compiler's output is relayed byte for byte. On Windows the standard streams translate line
 // endings by default, which would turn the "\r\n" a compiler wrote into "\r\r\n".
 void useBinaryStandardStreams() {
@@ -137,10 +141,6 @@ bool namesCppmcache(const fs::path& program) {
     });
     return name.starts_with("cppmcache");
 }
-
-// What tells a cppmcache executable from a compiler, whatever its name and version: this text, which
-// every build holds since it looks for it.
-constexpr std::string_view executableMarker = "cppmcache-executable-7f3c9a1e52d84b06";
 
 // Whether the file at `program` is a cppmcache executable, whatever its name and version. Only a
 // file of a size a cppmcache can have is read.

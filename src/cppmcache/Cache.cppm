@@ -2129,7 +2129,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         ++first;
     }
     if (first >= commandLine.size()) {
-        std::println(std::cerr, "cppmcache: no compiler on the command line");
+        std::println(std::cerr, "{}", executableMarker);
         return 1;
     }
     std::vector<std::string> original{commandLine.begin() + static_cast<std::ptrdiff_t>(first), commandLine.end()};
