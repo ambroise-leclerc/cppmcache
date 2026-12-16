@@ -136,6 +136,16 @@ if(UNIX)
         # Not declared: the same command now gives other permissions.
         file(WRITE "${WORK_DIR}/mode" "700")
     endforeach()
+    # A link written as an output is not stored: it would come back as a plain file.
+    file(WRITE "${WORK_DIR}/script" "#!/bin/sh\necho ran >> journal && ln -sf ../input.txt out/link\n")
+    foreach(round first second)
+        file(REMOVE "${WORK_DIR}/journal")
+        execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" run --output out/link -- "${WORK_DIR}/script"
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE result)
+        if(NOT result EQUAL 0 OR NOT EXISTS "${WORK_DIR}/journal" OR NOT IS_SYMLINK "${WORK_DIR}/out/link")
+            message(FATAL_ERROR "${round}: a command that writes a link must run")
+        endif()
+    endforeach()
 endif()
 
 message(STATUS "7. a command that cannot be cached is run")

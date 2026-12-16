@@ -161,22 +161,36 @@ struct RunCall {
         return result;
     }
 
+    // Writes the outputs of a result, all of them or none: each is first restored beside its place.
     bool restore(const ActionResult& result) {
+        std::vector<std::pair<fs::path, fs::path>> staged;
+        std::error_code                            error;
+        bool                                       whole = true;
         for (const auto& file : result.outputFiles) {
             const fs::path destination = absolute(file.path);
-            if (!store.casRestore(file.digest, destination, config.verifyBlobs)) {
-                return false;
+            fs::path       beside      = destination;
+            beside                    += std::format(".cppmcache-new-{}", staged.size());
+            if (fs::is_directory(destination, error) || !store.casRestore(file.digest, beside, config.verifyBlobs)) {
+                whole = false;
+                break;
             }
+            staged.emplace_back(beside, destination);
 #ifndef _WIN32
-            std::error_code error;
             if (file.mode) {
-                fs::permissions(destination, static_cast<fs::perms>(*file.mode) & fs::perms::all, fs::perm_options::replace, error);
+                fs::permissions(beside, static_cast<fs::perms>(*file.mode) & fs::perms::all, fs::perm_options::replace, error);
             } else {
-                fs::permissions(destination, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
+                fs::permissions(beside, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
             }
 #endif
         }
-        return true;
+        for (const auto& [beside, destination] : staged) {
+            if (whole) {
+                fs::rename(beside, destination, error);
+                whole = !error;
+            }
+            fs::remove(beside, error);
+        }
+        return whole;
     }
 
     void upload(const Digest& action, const ActionResult& result) {
@@ -363,6 +377,10 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     const auto known      = config.recache ? std::nullopt : call.find(actionDigest, outputs, fromRemote);
     // An input that changed since it was read: what was computed from it describes another command.
     const auto changedInput = [&]() -> std::optional<std::string> {
+        std::error_code missing;
+        if (fs::last_write_time(real, missing) >= started || missing) {
+            return request.command.front();
+        }
         for (std::size_t i = 0; i < read.size(); ++i) {
             std::error_code unreadable;
             if (fs::last_write_time(read[i], unreadable) >= started || unreadable) {
@@ -457,8 +475,12 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     result.stdoutRaw = standardOutput;
     result.stderrRaw = standardError;
     for (const auto& output : outputs) {
-        const fs::path path    = call.absolute(output);
-        const auto     content = fs::is_regular_file(path, error) ? readFile(path) : std::nullopt;
+        const fs::path path = call.absolute(output);
+        // A hit would restore a plain file in the place of a link.
+        if (fs::is_symlink(fs::symlink_status(path, error))) {
+            return uncacheable("an output is a symbolic link", output);
+        }
+        const auto content = fs::is_regular_file(path, error) ? readFile(path) : std::nullopt;
         if (!content) {
             return uncacheable("a declared output was not written", output);
         }
