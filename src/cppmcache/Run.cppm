@@ -167,8 +167,14 @@ struct RunCall {
             if (!store.casRestore(file.digest, destination, config.verifyBlobs)) {
                 return false;
             }
+#ifndef _WIN32
             std::error_code error;
-            fs::permissions(destination, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
+            if (file.mode) {
+                fs::permissions(destination, static_cast<fs::perms>(*file.mode) & fs::perms::all, fs::perm_options::replace, error);
+            } else {
+                fs::permissions(destination, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
+            }
+#endif
         }
         return true;
     }
@@ -262,6 +268,9 @@ export int runDeclared(const Config& config, const RunRequest& request) {
         return execute(request.command);
     }
 
+    // Taken before anything is read: an input changed from here on is seen.
+    const auto started = fs::file_time_type::clock::now();
+
     const auto program = findProgram(request.command.front());
     if (!program) {
         return bypass("program not found", request.command.front());
@@ -309,7 +318,11 @@ export int runDeclared(const Config& config, const RunRequest& request) {
         if (fs::exists(status) && !fs::is_regular_file(status)) {
             return bypass("an output is not a regular file", output);
         }
-        if (std::ranges::contains(read, path)) {
+        // The same file under another name, through a link for instance, is that file.
+        if (std::ranges::any_of(read, [&](const fs::path& input) {
+                std::error_code absent;
+                return input == path || fs::equivalent(input, path, absent);
+            })) {
             return bypass("an output is also an input", output);
         }
     }
@@ -371,7 +384,6 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     }
     const fs::path capturedOutput = store.temporaryFile(".out");
     const fs::path capturedError  = store.temporaryFile(".err");
-    const auto     started        = fs::file_time_type::clock::now();
     std::string    captureProblem;
     const auto     exitCode = tryExecuteCaptured(request.command, capturedOutput, capturedError, captureProblem);
     if (!exitCode) {
@@ -435,15 +447,14 @@ export int runDeclared(const Config& config, const RunRequest& request) {
         if (!content) {
             return uncacheable("a declared output was not written", output);
         }
-        const bool executable = (fs::status(path, error).permissions() & executeBits) != fs::perms::none;
-        result.outputFiles.push_back({output, store.casPut(*content), executable});
-    }
-#ifdef _WIN32
-    // Windows has no executable bit: every file reports it.
-    for (auto& file : result.outputFiles) {
-        file.executable = false;
-    }
+        OutputFile file{output, store.casPut(*content)};
+#ifndef _WIN32
+        const fs::perms permissions = fs::status(path, error).permissions();
+        file.executable             = (permissions & executeBits) != fs::perms::none;
+        file.mode                   = static_cast<std::uint32_t>(permissions & fs::perms::all);
 #endif
+        result.outputFiles.push_back(std::move(file));
+    }
     store.casPut(command.encode());
     store.casPut(action.encode());
     store.actionPut(actionDigest, result.encode());

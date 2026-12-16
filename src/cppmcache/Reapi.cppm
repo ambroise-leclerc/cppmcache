@@ -95,6 +95,9 @@ struct OutputFile {
     std::string path;
     Digest      digest;
     bool        executable = false;
+    // The permission bits, where the platform has them (NodeProperties.unix_mode). A server may
+    // drop them, and `executable` is then what remains.
+    std::optional<std::uint32_t> mode{};
 };
 
 struct ActionResult {
@@ -110,6 +113,13 @@ struct ActionResult {
             output.bytes(1, file.path);
             output.message(2, encodeDigest(file.digest));
             output.varint(4, file.executable ? 1 : 0);
+            if (file.mode) {
+                ProtoWriter mode;
+                mode.varint(1, *file.mode);
+                ProtoWriter properties;
+                properties.message(3, mode.take());
+                output.message(7, properties.take());
+            }
             writer.message(2, output.take());
         }
         writer.varint(4, static_cast<std::uint64_t>(static_cast<std::int64_t>(exitCode)));
@@ -136,6 +146,20 @@ struct ActionResult {
                         file.digest = *digest;
                     } else if (part->number == 4 && part->wire == 0) {
                         file.executable = part->value != 0;
+                    } else if (part->number == 7 && part->wire == 2) {
+                        ProtoReader properties{part->data};
+                        while (const auto property = properties.next()) {
+                            if (property->number != 3 || property->wire != 2) {
+                                continue;
+                            }
+                            file.mode = 0;
+                            ProtoReader mode{property->data};
+                            while (const auto value = mode.next()) {
+                                if (value->number == 1 && value->wire == 0) {
+                                    file.mode = static_cast<std::uint32_t>(value->value);
+                                }
+                            }
+                        }
                     }
                 }
                 if (!output.ok()) {
