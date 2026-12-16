@@ -7,7 +7,9 @@ would let the workaround go. It is reviewed at each release
 
 Last review: 2026-11-30, on Linux, with GCC 16.1.0 and 16.2.0 (the `gcc` images) and the headers of
 libc++ 21. Nothing was run on macOS for this review: the two macOS lines rest on libc++'s
-availability markup and on the comments of the release workflow.
+availability markup and on the comments of the release workflow. The `statvfs` line was added on
+2026-12-16 with the work on [#104](https://github.com/ambroise-leclerc/cppmcache/issues/104) and was seen on Linux with libc++ only;
+the other lines were not reviewed again for 0.6.0.
 
 | Workaround | Where | Still needed | Reported | It can go when |
 |---|---|---|---|---|
@@ -19,6 +21,7 @@ availability markup and on the comments of the release workflow.
 | stdexec fetched at configure time | through stdnet | yes | no defect: not implemented yet | libstdc++ provides `std::execution` in C++23 mode |
 | GCC pinned to 16.1.0 in CI | workflows | yes | [SpecLab#17](https://github.com/ambroise-leclerc/SpecLab/issues/17); not yet to GCC | a GCC 16.2.x builds SpecLab's BMIs |
 | CMake pinned to 4.3.6, 4.5 unsupported | `CMakeLists.txt`, workflows | yes | no defect: a policy | SpecLab qualifies a newer series |
+| The free space read with `statvfs`, not `std::filesystem::space()` | `Store.cppm` | yes, for libc++ 21 | not yet: seen with a full tmpfs, not reduced | libc++ answers a number, not "unknown", for a file system with no free block |
 | The macOS binary linked against the system libc++ | release workflow | yes | not yet: not reduced | LLVM's libc++ linked statically runs |
 
 ## What was checked
