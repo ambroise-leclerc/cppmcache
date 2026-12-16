@@ -380,25 +380,21 @@ bool timeMacroPiece(std::string_view identifier) {
 }
 
 // Whether `text` holds the assembler's directive `name`, written in any case. `.include` counts only
-// when an argument follows: `"x.include"` names a file.
-bool holdsDirective(std::string_view text, std::string_view name, bool needsSpace) {
-    const auto lower = [](char c) {
-        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+// when an argument follows, after blank space or an escape sequence, which may stand for one
+// (`\x20`) or for the quote of the file name: `"x.include"` names a file.
+bool holdsDirective(std::string_view text, std::string_view name, bool needsArgument) {
+    const auto same = [](char a, char b) {
+        return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
     };
-    const auto same = [&](char a, char b) {
-        return lower(a) == b;
-    };
-    for (std::size_t from = 0; from < text.size();) {
-        const auto found = std::ranges::search(text.substr(from), name, same);
+    for (std::string_view rest = text; !rest.empty();) {
+        const auto found = std::ranges::search(rest, name, same);
         if (found.empty()) {
             return false;
         }
-        const std::size_t      after = static_cast<std::size_t>(found.end() - text.data());
-        const std::string_view rest  = text.substr(after);
-        if (!needsSpace || rest.starts_with(' ') || rest.starts_with('\t') || rest.starts_with("\\t")) {
+        rest.remove_prefix(static_cast<std::size_t>(found.end() - rest.begin()));
+        if (!needsArgument || rest.starts_with(' ') || rest.starts_with('\t') || rest.starts_with('\\')) {
             return true;
         }
-        from = after;
     }
     return false;
 }

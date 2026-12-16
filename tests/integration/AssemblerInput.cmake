@@ -22,10 +22,10 @@ set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache" --unse
     --unset=CPPMCACHE_LOG --unset=CPPMCACHE_REMOTE --unset=CPPMCACHE_BASEDIR --unset=CPPMCACHE_COMPILERCHECK)
 
 set(incbin "\\n.incbin \\\"blob\\\"\\n.text\\n")
-file(WRITE "${WORK_DIR}/source.cpp" "asm(\".section .rodata${incbin}\");\nint q;\n")
-file(WRITE "${WORK_DIR}/embed.h" "asm(\".section .rodata${incbin}\");\n")
+file(WRITE "${WORK_DIR}/source.cpp" "asm(\".data${incbin}\");\nint q;\n")
+file(WRITE "${WORK_DIR}/embed.h" "asm(\".data${incbin}\");\n")
 file(WRITE "${WORK_DIR}/header.cpp" "#include \"embed.h\"\nint q;\n")
-file(WRITE "${WORK_DIR}/bare.s" ".section .rodata\n.incbin \"blob\"\n")
+file(WRITE "${WORK_DIR}/bare.s" ".data\n.incbin \"blob\"\n")
 file(WRITE "${WORK_DIR}/macro.cpp" "asm(DIRECTIVE);\nint q;\n")
 file(WRITE "${WORK_DIR}/include.cpp" "asm(\".include \\\"part.s\\\"\\n.text\\n\");\nint q;\n")
 
@@ -33,7 +33,7 @@ file(WRITE "${WORK_DIR}/include.cpp" "asm(\".include \\\"part.s\\\"\\n.text\\n\"
 # requires an object that holds it.
 function(build marker)
     file(WRITE "${WORK_DIR}/blob" "${marker}")
-    file(WRITE "${WORK_DIR}/part.s" ".section .rodata\n.ascii \"${marker}\"\n")
+    file(WRITE "${WORK_DIR}/part.s" ".data\n.ascii \"${marker}\"\n")
     file(REMOVE "${WORK_DIR}/out.o")
     execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${ARGN} -c -o out.o
         WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
@@ -60,7 +60,7 @@ build(marker-first -x assembler-with-cpp bare.s)
 build(marker-second -x assembler-with-cpp bare.s)
 
 message(STATUS "a directive from a macro of the command line")
-set(definition "-DDIRECTIVE=\".section .rodata\\n.incbin \\\"blob\\\"\\n.text\\n\"")
+set(definition "-DDIRECTIVE=\".data\\n.incbin \\\"blob\\\"\\n.text\\n\"")
 build(marker-first ${definition} macro.cpp)
 build(marker-second ${definition} macro.cpp)
 
