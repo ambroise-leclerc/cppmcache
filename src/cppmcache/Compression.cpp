@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Ambroise Leclerc
 /**
  * @file Compression.cpp
- * @brief zstd (https://github.com/facebook/zstd) for the remote cache.
+ * @brief zstd (https://github.com/facebook/zstd) for the local and remote caches.
  */
 #include "Compression.hpp"
 
@@ -21,6 +21,30 @@ unsigned long long bound(unsigned long long size) noexcept {
 long long compress(const char* input, unsigned long long size, char* output, unsigned long long capacity, int level) noexcept {
     const size_t written = ZSTD_compress(output, static_cast<size_t>(capacity), input, static_cast<size_t>(size), level);
     return ZSTD_isError(written) != 0U ? -1 : static_cast<long long>(written);
+}
+
+long long pack(const char* input, unsigned long long size, char* output, unsigned long long capacity, int level) noexcept {
+    ZSTD_CCtx* context = ZSTD_createCCtx();
+    if (context == nullptr) {
+        return -1;
+    }
+    ZSTD_CCtx_setParameter(context, ZSTD_c_compressionLevel, level);
+    ZSTD_CCtx_setParameter(context, ZSTD_c_checksumFlag, 1);
+    const size_t written = ZSTD_compress2(context, output, static_cast<size_t>(capacity), input, static_cast<size_t>(size));
+    ZSTD_freeCCtx(context);
+    return ZSTD_isError(written) != 0U ? -1 : static_cast<long long>(written);
+}
+
+long long frameContentSize(const char* input, unsigned long long size) noexcept {
+    const size_t frame = ZSTD_findFrameCompressedSize(input, static_cast<size_t>(size));
+    if (ZSTD_isError(frame) != 0U || frame != static_cast<size_t>(size)) {
+        return -1;
+    }
+    const unsigned long long content = ZSTD_getFrameContentSize(input, static_cast<size_t>(size));
+    if (content == ZSTD_CONTENTSIZE_UNKNOWN || content == ZSTD_CONTENTSIZE_ERROR) {
+        return -1;
+    }
+    return static_cast<long long>(content);
 }
 
 long long decompress(const char* input, unsigned long long size, unsigned long long limit, Grow grow, void* owner) noexcept {

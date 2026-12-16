@@ -5,7 +5,8 @@
  * @brief Local storage on the REAPI model: CAS, ActionCache, manifests, counters.
  *
  * Layout under the cache root:
- * - `cas/ab/<sha256>`: blobs (objects, BMIs, Action and Command messages);
+ * - `cas/ab/<sha256>`: blobs (objects, BMIs, Action and Command messages), as they are;
+ * - `cas/ab/<sha256>.zst`: the same, compressed, under the digest of the content;
  * - `ac/ab/<sha256>`: ActionResult, indexed by the digest of the Action;
  * - `manifest/ab/<sha256>`: manifests, indexed by the manifest key;
  * - `stat/ab/<sha256>`: digests memoised by (path, size, modification time);
@@ -21,6 +22,8 @@
  * - `tmp/`: temporary files.
  */
 module;
+
+#include "Compression.hpp"
 
 // The reason a file could not be created is the system's, which only errno holds.
 #include <errno.h>
@@ -67,6 +70,8 @@ struct Config {
     std::string remoteUrl;
     // A PEM file of the only roots trusted over https, empty for the system's.
     std::string remoteAuthorities;
+    // Blobs of the local cache are stored zstd-compressed (CPPMCACHE_COMPRESSION).
+    bool compressBlobs = true;
     // Content blobs are uploaded zstd-compressed (CPPMCACHE_REMOTE_COMPRESSION=zstd).
     bool remoteCompression   = false;
     bool remoteReadOnly      = false;
@@ -259,6 +264,16 @@ Config loadConfig() {
         }
     } else {
         note("CPPMCACHE_REMOTE_TIMEOUT_MS", std::to_string(config.remoteTimeoutMillis), false);
+    }
+    if (const auto compression = environment("CPPMCACHE_COMPRESSION")) {
+        config.compressBlobs  = *compression != "none";
+        const bool understood = *compression == "none" || *compression == "zstd";
+        note("CPPMCACHE_COMPRESSION",
+             config.compressBlobs ? "zstd" : "none",
+             true,
+             understood ? std::string{} : std::format("'{}' is not known ('zstd' and 'none' are): blobs are compressed", *compression));
+    } else {
+        note("CPPMCACHE_COMPRESSION", "zstd", false);
     }
     config.remoteAuthorities = environment("CPPMCACHE_REMOTE_CA_CERT").value_or("");
     note("CPPMCACHE_REMOTE_CA_CERT", config.remoteAuthorities, !config.remoteAuthorities.empty());
@@ -928,31 +943,72 @@ public:
 
     // --- CAS ---------------------------------------------------------------------------------
 
+    // Where a blob is when it is stored as it is, and when it is stored compressed. Both may be
+    // there; the first is preferred, since a file system that can clone restores it without a copy.
     fs::path casPath(const Digest& digest) const {
         return shard("cas", digest.hash);
+    }
+    fs::path compressedPath(const Digest& digest) const {
+        return shard("cas", digest.hash).concat(".zst");
+    }
+
+    // Stores every later blob compressed when that gains enough. What is already there is read in
+    // either form.
+    void compressBlobs(bool compress) {
+        compressBlobs_ = compress;
     }
 
     bool casHas(const Digest& digest) const {
         std::error_code error;
-        return fs::is_regular_file(casPath(digest), error);
+        return fs::is_regular_file(casPath(digest), error) || fs::is_regular_file(compressedPath(digest), error);
+    }
+
+    void casRemove(const Digest& digest) {
+        std::error_code error;
+        fs::remove(casPath(digest), error);
+        fs::remove(compressedPath(digest), error);
+    }
+
+    // The content of a blob, nothing if it is absent or cannot be decompressed. It is not compared
+    // with its digest.
+    std::optional<std::string> casRead(const Digest& digest) const {
+        if (auto content = readFile(casPath(digest))) {
+            return content;
+        }
+        const auto compressed = readFile(compressedPath(digest));
+        if (!compressed) {
+            return std::nullopt;
+        }
+        return unpack(*compressed, digest.size);
     }
 
     // Whether the blob is there and whole: it has the size its digest records and, if asked, the
-    // content too. A blob that fails the check is removed, so that it is fetched or compiled again
+    // content too. Of a compressed blob, the size is the one its frame records, and the frame must
+    // fill the file. A blob that fails the check is removed, so that it is fetched or compiled again
     // instead of being served: `damaged` tells the caller that it was one.
     bool casUsable(const Digest& digest, bool checkContent, bool* damaged = nullptr) {
         std::error_code error;
-        const auto      size = fs::file_size(casPath(digest), error);
-        if (error) {
-            return false;
-        }
-        bool whole = std::cmp_equal(size, digest.size);
-        if (whole && checkContent) {
-            const auto actual = fileDigest(casPath(digest));
-            whole             = actual && *actual == digest;
+        const auto      size  = fs::file_size(casPath(digest), error);
+        bool            whole = false;
+        if (!error) {
+            whole = std::cmp_equal(size, digest.size);
+            if (whole && checkContent) {
+                const auto actual = fileDigest(casPath(digest));
+                whole             = actual && *actual == digest;
+            }
+        } else {
+            const auto compressed = readFile(compressedPath(digest));
+            if (!compressed) {
+                return false;
+            }
+            whole = compression::frameContentSize(compressed->data(), compressed->size()) == digest.size;
+            if (whole && checkContent) {
+                const auto content = unpack(*compressed, digest.size);
+                whole              = content && digestOf(*content) == digest;
+            }
         }
         if (!whole) {
-            fs::remove(casPath(digest), error);
+            casRemove(digest);
             if (damaged != nullptr) {
                 *damaged = true;
             }
@@ -977,27 +1033,65 @@ public:
     // of the wrong size is replaced.
     void casPut(std::string_view content, const Digest& digest) {
         std::error_code error;
-        if (!replaceBlobs_ && fs::file_size(casPath(digest), error) == content.size() && !error) {
-            fs::last_write_time(casPath(digest), fs::file_time_type::clock::now(), error);
-            if (!error) {
+        if (!replaceBlobs_) {
+            fs::path present;
+            if (fs::file_size(casPath(digest), error) == content.size() && !error) {
+                present = casPath(digest);
+            } else if (const auto compressed = readFile(compressedPath(digest));
+                       compressed && std::cmp_equal(compression::frameContentSize(compressed->data(), compressed->size()), content.size())) {
+                present = compressedPath(digest);
+            }
+            if (!present.empty()) {
+                fs::last_write_time(present, fs::file_time_type::clock::now(), error);
+                if (!error) {
+                    return;
+                }
+            }
+        }
+        if (compressBlobs_) {
+            if (const auto compressed = pack(content)) {
+                writeAtomic(compressedPath(digest), *compressed);
+                fs::remove(casPath(digest), error);
                 return;
             }
         }
         writeAtomic(casPath(digest), content);
+        fs::remove(compressedPath(digest), error);
     }
 
     // Copies a blob from the CAS to `destination`, replacing the file atomically. Where the file
-    // system can, the copy is a clone, which shares the blob's data instead of copying it. The copy
-    // is checked before it is put in place: a blob that is not whole is removed and refused.
+    // system can, the copy of a blob stored as it is is a clone, which shares its data instead of
+    // copying it; a compressed one is decompressed into the file. The copy is checked before it is
+    // put in place: a blob that is not whole is removed and refused.
     bool casRestore(const Digest& digest, const fs::path& destination, bool checkContent = false) {
         std::error_code error;
         if (destination.has_parent_path()) {
             fs::create_directories(destination.parent_path(), error);
         }
         const fs::path temporary = siblingTemporary(destination);
-        if (!cloneFile(casPath(digest), temporary) && !fs::copy_file(casPath(digest), temporary, fs::copy_options::overwrite_existing, error)) {
-            fs::remove(temporary, error);
-            return false;
+        const bool     plain     = fs::is_regular_file(casPath(digest), error);
+        if (plain) {
+            if (!cloneFile(casPath(digest), temporary) && !fs::copy_file(casPath(digest), temporary, fs::copy_options::overwrite_existing, error)) {
+                fs::remove(temporary, error);
+                return false;
+            }
+        } else {
+            const auto compressed = readFile(compressedPath(digest));
+            if (!compressed) {
+                return false;
+            }
+            const auto content = unpack(*compressed, digest.size);
+            if (!content) {
+                casRemove(digest);
+                return false;
+            }
+            std::ofstream output{temporary, std::ios::binary | std::ios::trunc};
+            output.write(content->data(), static_cast<std::streamsize>(content->size()));
+            output.close();
+            if (!output) {
+                fs::remove(temporary, error);
+                return false;
+            }
         }
         const auto size  = fs::file_size(temporary, error);
         bool       whole = !error && std::cmp_equal(size, digest.size);
@@ -1007,7 +1101,7 @@ public:
         }
         if (!whole) {
             fs::remove(temporary, error);
-            fs::remove(casPath(digest), error);
+            casRemove(digest);
             return false;
         }
         // The copy keeps the blob's date: the restored file must look freshly produced.
@@ -1565,11 +1659,67 @@ private:
         return true;
     }
 
+    // Below this size, a blob is not worth a frame.
+    static constexpr std::size_t smallestCompressed = 512;
+
+    // `content` compressed at the fastest level, or nothing if that gains less than a tenth.
+    static std::optional<std::string> pack(std::string_view content) {
+        if (content.size() < smallestCompressed) {
+            return std::nullopt;
+        }
+        std::string compressed(static_cast<std::size_t>(compression::bound(content.size())), '\0');
+        const auto  size = compression::pack(content.data(), content.size(), compressed.data(), compressed.size(), 1);
+        if (size < 0 || static_cast<std::size_t>(size) >= content.size() / 10 * 9) {
+            return std::nullopt;
+        }
+        compressed.resize(static_cast<std::size_t>(size));
+        return compressed;
+    }
+
+    // The content of a compressed blob of `size` bytes; nothing if the frame is damaged, which its
+    // checksum tells, or holds another size.
+    static std::optional<std::string> unpack(std::string_view compressed, std::int64_t size) {
+        if (size < 0 || compression::frameContentSize(compressed.data(), compressed.size()) != size) {
+            return std::nullopt;
+        }
+        std::string content;
+        const auto  grow = +[](void* owner, unsigned long long capacity) noexcept -> char* {
+            auto& buffer = *static_cast<std::string*>(owner);
+            try {
+                buffer.resize(static_cast<std::size_t>(capacity));
+            } catch (...) {
+                return nullptr;
+            }
+            return buffer.data();
+        };
+        const auto written = compression::decompress(compressed.data(), compressed.size(), static_cast<unsigned long long>(size), grow, &content);
+        if (written != size) {
+            return std::nullopt;
+        }
+        content.resize(static_cast<std::size_t>(written));
+        return content;
+    }
+
+    // A blob known by its hash alone, as an Action is by the name of its entry.
+    std::optional<std::string> readBlob(std::string_view hash) const {
+        const fs::path path = shard("cas", hash);
+        if (auto content = readFile(path)) {
+            return content;
+        }
+        const auto compressed = readFile(fs::path{path}.concat(".zst"));
+        if (!compressed) {
+            return std::nullopt;
+        }
+        // An Action is a few hundred bytes.
+        const auto size = compression::frameContentSize(compressed->data(), compressed->size());
+        return size < 0 || size > (1 << 20) ? std::nullopt : unpack(*compressed, size);
+    }
+
     // What an ActionCache entry keeps alive in the CAS, each blob once: its Action message, whose
     // digest is its key, the Command that message names, and its outputs.
     std::vector<std::string> referencedBlobs(const fs::path& entry, std::string_view actionHash) const {
         std::vector<std::string> blobs{std::string{actionHash}};
-        if (const auto action = readFile(shard("cas", actionHash))) {
+        if (const auto action = readBlob(actionHash)) {
             ProtoReader reader{*action};
             while (const auto field = reader.next()) {
                 if (field->number == 1 && field->wire == 2) {
@@ -1620,10 +1770,11 @@ private:
             fs::file_time_type time;
             bool               action = false;
         };
-        std::vector<Item>                     roots;
-        std::unordered_map<std::string, Item> blobs;
-        Eviction                              result;
-        const auto                            walk = [&](std::string_view kind, const auto& visit) {
+        std::vector<Item> roots;
+        // A blob may be there in both its forms.
+        std::unordered_multimap<std::string, Item> blobs;
+        Eviction                                   result;
+        const auto                                 walk = [&](std::string_view kind, const auto& visit) {
             std::error_code walkError;
             for (fs::recursive_directory_iterator it{root_ / kind, walkError}, end; !walkError && it != end; it.increment(walkError)) {
                 std::error_code itemError;
@@ -1646,7 +1797,11 @@ private:
             }
         };
         walk("cas", [&](Item item) {
-            blobs.emplace(item.path.filename().string(), std::move(item));
+            std::string name = item.path.filename().string();
+            if (name.ends_with(".zst")) {
+                name.resize(name.size() - 4);
+            }
+            blobs.emplace(std::move(name), std::move(item));
         });
         for (const char* kind : {"ac", "manifest", "stat", "search", "last"}) {
             walk(kind, [&](Item item) {
@@ -1687,8 +1842,10 @@ private:
                 const auto     references = root.action ? referencedBlobs(root.path, root.path.filename().string()) : std::vector<std::string>{};
                 std::uintmax_t cost       = root.size;
                 for (const auto& hash : references) {
-                    if (const auto blob = blobs.find(hash); blob != blobs.end() && !kept.contains(hash)) {
-                        cost += blob->second.size;
+                    if (!kept.contains(hash)) {
+                        for (auto [blob, last] = blobs.equal_range(hash); blob != last; ++blob) {
+                            cost += blob->second.size;
+                        }
                     }
                 }
                 if (size + cost <= target) {
@@ -1736,8 +1893,9 @@ private:
     static constexpr std::chrono::seconds unmarkedBuild{3600};
 
     fs::path       root_;
-    bool           replaceBlobs_ = false;
-    bool           readOnly_     = false;
+    bool           replaceBlobs_  = false;
+    bool           compressBlobs_ = false;
+    bool           readOnly_      = false;
     fs::path       captureDirectory_;          // set by check() when the cache directory holds no file
     std::string    lastProbeError_;
     bool           lastProbeRefused_ = false;  // the last probe failed for want of permission

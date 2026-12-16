@@ -73,6 +73,7 @@ void usage() {
     std::println("  CPPMCACHE_REMOTE_READ_ONLY      fetch from the remote cache, never publish (same values)");
     std::println("  CPPMCACHE_REMOTE_TIMEOUT_MS     time allowed for one remote operation");
     std::println("  CPPMCACHE_REMOTE_COMPRESSION    'zstd': upload blobs compressed");
+    std::println("  CPPMCACHE_COMPRESSION           how the local cache stores blobs: 'zstd' (default) or 'none'");
     std::println("  CPPMCACHE_REMOTE_CA_CERT        PEM file of the only roots trusted over https");
     std::println("  CPPMCACHE_REMOTE_TOKEN          bearer token (or CPPMCACHE_REMOTE_TOKEN_FILE, a file that holds it)");
     std::println("  CPPMCACHE_REMOTE_USER           user name of Basic authentication");

@@ -202,6 +202,7 @@ Everything is set through environment variables, and the defaults suit a single 
 | `CPPMCACHE_REMOTE_TOKEN`      | bearer token sent to the remote cache (or `CPPMCACHE_REMOTE_TOKEN_FILE`, a file that holds it) |
 | `CPPMCACHE_REMOTE_USER`, `CPPMCACHE_REMOTE_PASSWORD` | Basic authentication with the remote cache (or `CPPMCACHE_REMOTE_PASSWORD_FILE`) |
 | `CPPMCACHE_REMOTE_CA_CERT`    | PEM file of the only roots trusted over `https://` (default: the system's) |
+| `CPPMCACHE_COMPRESSION`        | how the local cache stores blobs: `zstd` (default) or `none` |
 | `CPPMCACHE_REMOTE_COMPRESSION` | `zstd`: upload blobs compressed, for bazel-remote (downloads are always asked for compressed) |
 | `CPPMCACHE_REMOTE_READ_ONLY`  | fetch from the remote cache but never publish to it             |
 | `CPPMCACHE_REMOTE_TIMEOUT_MS` | time allowed for one remote operation (default: 10000)          |
