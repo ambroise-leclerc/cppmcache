@@ -131,6 +131,31 @@ if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
         compile(main.cpp debug/main.${OBJ} miss BMI_DIR debug)
         file(WRITE "${WORK_DIR}/api.cppm" "${original_api}")
     endblock()
+
+    # What a BMI records is read where it says, without any search, and its __has_include tests were
+    # answered when it was built: a header appearing beside the importer changes neither.
+    message(STATUS "5d. with -g, what only a BMI read is not watched by its importer")
+    block()
+        file(WRITE "${WORK_DIR}/probing.cppm"
+            "module;\n#if __has_include(\"optional.h\")\n#include \"optional.h\"\n#endif\nexport module probing;\nexport int probed() { return 1; }\n")
+        file(WRITE "${WORK_DIR}/prober.cpp" "import probing;\nint use() { return probed(); }\n")
+        set(importer ${BASE_FLAGS} -g -fmodule-file=probing=probing.pcm -c prober.cpp -o prober.${OBJ})
+        execute_process(COMMAND "${COMPILER}" ${BASE_FLAGS} -g -x c++-module --precompile probing.cppm -o probing.pcm
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status)
+        foreach(expected miss hit)
+            read_counter(hit hits_before)
+            execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${importer}
+                WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE compiled)
+            read_counter(hit hits_after)
+            math(EXPR hits "${hits_after} - ${hits_before}")
+            if(NOT status EQUAL 0 OR NOT compiled EQUAL 0 OR (expected STREQUAL "hit" AND NOT hits EQUAL 1)
+                    OR (expected STREQUAL "miss" AND NOT hits EQUAL 0))
+                message(FATAL_ERROR "prober.cpp: ${expected} expected, got ${hits} hit(s)")
+            endif()
+            file(WRITE "${WORK_DIR}/optional.h" "// appears after the BMI was built\n")
+        endforeach()
+        file(REMOVE "${WORK_DIR}/optional.h")
+    endblock()
 endif()
 
 message(STATUS "6. another output directory: the key does not depend on the output paths")

@@ -338,6 +338,25 @@ real link replaces none of the rows of the model: it sits beside them.
   and, with Clang and MSVC, the units downstream of an interface whose source changed in any way,
   because their BMI changes with it. With GCC, shifting the lines of an interface changes its BMI.
 
+## Hits of units that import `std` with debug information
+
+With Clang and `-g`, the object of a unit records a digest of the sources of the modules it imports,
+so cppmcache checks them on a hit: about a thousand files for `import std`. Until it marked them as
+read only through the BMI, it also searched for files that could shadow each of them, which cost more
+than the compilation.
+
+A `main.cpp` of one `std::println`, `-g`, libc++'s `std` module precompiled beforehand, Homebrew
+Clang 23.1.6 on macOS arm64 (Apple M2), times taken from the log of cppmcache:
+
+| one call                     | before  | after   |
+| ---------------------------- | ------: | ------: |
+| compilation alone, on a miss |  0.31 s |  0.44 s |
+| miss, everything included    |  2.97 s |  0.89 s |
+| hit                          |  2.0 s  |  0.03 s |
+
+The compilation itself did not change between the two builds: its two times show the variation of a
+single run. The three hits measured after the first miss agree within 10%.
+
 ## How ccache used to break the MSVC build
 
 ccache 4.14.4 fixed this ([ccache#1837](https://github.com/ccache/ccache/pull/1837)); what follows
