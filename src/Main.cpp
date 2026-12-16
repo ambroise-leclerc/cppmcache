@@ -121,6 +121,7 @@ void showStats(const cppmcache::Store& store, std::uintmax_t maxSize) {
     // Why compilations were not cached, the most frequent reasons first.
     constexpr std::size_t shown = 10;
     for (const auto& [outcome, heading] : {
+             std::pair{       "miss",         "Misses, by reason"},
              std::pair{"passthrough", "Passed through, by reason"},
              std::pair{"uncacheable",    "Uncacheable, by reason"}
     }) {
@@ -230,7 +231,7 @@ int run(int argc, char** argv) {
         std::println("evicted_bytes\t{}", evicted.bytes);
         std::println("evicted_current_build\t{}", evicted.current);
         std::println("stats_zeroed\t{}", store.countersZeroed().value_or(0));
-        for (const char* outcome : {"passthrough", "uncacheable"}) {
+        for (const char* outcome : {"miss", "passthrough", "uncacheable"}) {
             for (const auto& [reason, count] : store.reasons(outcome)) {
                 std::println("{}:{}\t{}", outcome, reason, count);
             }

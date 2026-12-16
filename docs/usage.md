@@ -761,10 +761,13 @@ created if it never did; `-s` shows that date. They live in the cache directory,
 it. The setup action resets them once it has restored the cache, so that in a workflow they cover the
 compilations of the job (`zero-stats: false` keeps the totals).
 
-`cppmcache -s` counts them, then lists why compilations were passed through or not stored, the most
-frequent reasons first:
+`cppmcache -s` counts them, then lists why compilations missed, were passed through or were not
+stored, the most frequent reasons first:
 
 ```text
+Misses, by reason:
+  option -DBUILD_SHA: value changed                           279
+  the BMI of an imported module changed                         6
 Passed through, by reason:
   unsupported option /Zi                                        6
   not a compilation (-c missing)                                2
@@ -793,7 +796,19 @@ added. A program should ignore the names it does not know.
 | `evicted_current_build` | of the results evicted, those the build in progress had stored or used |
 | `stats_zeroed`     | when the counters were last reset, in seconds since 1970; 0 if never (not a counter) |
 
-Then come the reasons, one line each: `passthrough:<reason>` or `uncacheable:<reason>`, followed by
+### Why a compilation missed
+
+A miss is compared with the last entry stored for the same object file, and the first thing that
+differs is its reason: no earlier entry for the object; the compiler; an option added, removed or
+changed, by its name (`-DNAME` for a macro, whose value is never shown); the order of the options;
+an environment variable or the working directory; the source; a header, then the BMI of an imported
+module, by its name; the set of headers or modules read; a header that could shadow another; or the
+entry was evicted. The log gives the name of the file or module concerned at the end of the `miss`
+line. A chain of misses has one root: hundreds of "the BMI of an imported module changed" lead to
+the one unit whose option changed. A cache that was just restored from another branch explains its
+misses against what that branch last stored.
+
+Then come the reasons, one line each: `miss:<reason>`, `passthrough:<reason>` or `uncacheable:<reason>`, followed by
 the count. A reason is a short phrase without file names, such as `unsupported option -fprofile-*`;
 the file concerned, if any, is in the log. Before version 0.3, `passthrough` was named `bypass`;
 what a cache counted under that name is still counted.
@@ -863,7 +878,7 @@ is used, by a warning on the standard error.
   newer cppmcache wrote is a cache that misses, not one that lies.
 - Text meant for people: `-s`, `--show-config`, `--help`, the messages on the standard error, the
   wording of the reasons of a passthrough or an uncacheable compilation (the names of the outcomes
-  are stable, the reasons that follow `passthrough:` and `uncacheable:` in `--print-stats` are not).
+  are stable, the reasons that follow `miss:`, `passthrough:` and `uncacheable:` in `--print-stats` are not).
 - The C++ modules of `src/`: cppmcache is a program, and is not meant to be linked.
 - The way a key is made: what is hashed, in which order, so which compilations share an entry. An
   improvement of the key can make entries that used to be shared distinct.

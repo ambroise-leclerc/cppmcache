@@ -9,6 +9,7 @@ export module cppmcache.cache;
 import std;
 import cppmcache.args;
 import cppmcache.driver;
+import cppmcache.explain;
 import cppmcache.files;
 import cppmcache.hash;
 import cppmcache.process;
@@ -306,14 +307,23 @@ struct Context {
 
     // One line per call: the time the call started, in UTC, the outcome, the object, the detail,
     // then the total time and the time of each phase, in milliseconds.
-    void log(std::string_view outcome, std::string_view detail = {}) const {
+    void log(std::string_view outcome, std::string_view detail = {}, std::string_view last = {}) const {
         if (config.log.empty()) {
             return;
         }
         const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
         const auto   start = std::chrono::floor<std::chrono::milliseconds>(startedAt);
         // In one write, so that the lines of concurrent compilations do not overwrite each other.
-        appendText(config.log, std::format("{:%FT%TZ}\t{}\t{}\t{}\ttotal={:.1f}{}\n", start, outcome, invocation.object, detail, total, timings));
+        appendText(config.log,
+                   std::format("{:%FT%TZ}\t{}\t{}\t{}\ttotal={:.1f}{}{}{}\n",
+                               start,
+                               outcome,
+                               invocation.object,
+                               detail,
+                               total,
+                               timings,
+                               last.empty() ? "" : "\t",
+                               last));
     }
 
     // Name of an input file in the tree of an Action. A file under the relocation base is named by
@@ -1413,6 +1423,143 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
     }
 }
 
+// The key of the current command, as recorded for its object.
+KeyRecord keyRecord(const Context& context, const ManifestEntry& entry) {
+    KeyRecord record;
+    for (const auto& [name, value] : context.platform) {
+        if (name == "cppmcache.compiler") {
+            record.compiler = value;
+        } else if (name == "cppmcache.format") {
+            record.format = value;
+        } else {
+            record.platform.emplace_back(name, shortDigest(value));
+        }
+    }
+    for (const auto& [name, value] : context.command.environment) {
+        record.platform.emplace_back("env." + name, shortDigest(value));
+    }
+    record.options     = namedOptions(context.invocation.keyArguments, msvcSyntax(context.kind));
+    record.source      = context.sourceDigest.hash;
+    record.manifestKey = context.manifestKey;
+    record.entry       = digestOf(encodeManifest({entry})).hash;
+    return record;
+}
+
+// The object a record is filed under: relative where the path is relocatable, so that checkouts
+// share it as they share their entries.
+std::string recordName(const Context& context) {
+    const Invocation& invocation = context.invocation;
+    const std::string output = !invocation.object.empty() ? invocation.object : !invocation.moduleOutput.empty() ? invocation.moduleOutput : invocation.source;
+    return digestOf(context.storedPath(absoluteNormal(context.cwd, output).generic_string())).hash;
+}
+
+// What differs between the entry last stored for an object, `before`, and the one of this
+// compilation. With nothing that does, it would have matched: it was evicted.
+Reason entryDifference(const ManifestEntry& before, const ManifestEntry& after) {
+    const auto isBmi = [](const std::string& path) {
+        const std::string extension = fs::path{path}.extension().string();
+        return extension == ".gcm" || extension == ".bmi" || extension == ".pcm" || extension == ".ifc";
+    };
+    constexpr std::string_view    bmiChanged = "the BMI of an imported module changed";
+    std::map<std::string, Digest> dependencies;
+    for (const auto& dependency : before.dependencies) {
+        dependencies.emplace(dependency.path, dependency.digest);
+    }
+    std::optional<std::string> added;
+    for (const auto& dependency : after.dependencies) {
+        const auto found = dependencies.find(dependency.path);
+        if (found == dependencies.end()) {
+            added = added.value_or(dependency.path);
+            continue;
+        }
+        if (found->second != dependency.digest) {
+            return {std::string{isBmi(dependency.path) ? bmiChanged : "a header changed"}, dependency.path};
+        }
+        dependencies.erase(found);
+    }
+    std::map<std::string, Digest> imports;
+    for (const auto& import : before.imports) {
+        imports.emplace(import.name, import.digest);
+    }
+    std::optional<std::string> imported;
+    for (const auto& import : after.imports) {
+        const auto found = imports.find(import.name);
+        if (found == imports.end()) {
+            imported = imported.value_or(import.name);
+            continue;
+        }
+        if (found->second != import.digest) {
+            return {std::string{bmiChanged}, import.name};
+        }
+        imports.erase(found);
+    }
+    if (imported || !imports.empty()) {
+        return {"the imported modules changed", imported ? *imported : imports.begin()->first};
+    }
+    if (added || !dependencies.empty()) {
+        return {"the headers read changed", added ? *added : dependencies.begin()->first};
+    }
+    std::vector<std::string> left = before.knownShadows;
+    std::vector<std::string> now  = after.knownShadows;
+    std::ranges::sort(left);
+    std::ranges::sort(now);
+    std::vector<std::string> moved;
+    std::ranges::set_symmetric_difference(left, now, std::back_inserter(moved));
+    if (!moved.empty()) {
+        return {"a header that could shadow another appeared or left", moved.front()};
+    }
+    return {"the entry was evicted"};
+}
+
+// Why this compilation was not served: the first of the things that differ from what was last
+// stored for the same object.
+Reason missReason(Context& context, const KeyRecord& current, const ManifestEntry& entry) {
+    if (context.config.recache) {
+        return {"compiled again on request (CPPMCACHE_RECACHE)"};
+    }
+    const auto before = decodeRecord(context.store.lastGet(recordName(context)).value_or(""));
+    if (!before) {
+        return {"no earlier entry for this object"};
+    }
+    if (before->compiler != current.compiler) {
+        return {"the compiler changed"};
+    }
+    if (before->format != current.format) {
+        return {"cppmcache changed the format of its keys"};
+    }
+    if (const auto option = firstDifference(before->options, current.options)) {
+        return {std::format("option {}: {}", option->first, option->second)};
+    }
+    if (const auto value = firstDifference(before->platform, current.platform)) {
+        const std::string& name = value->first;
+        if (name == "cppmcache.cwd") {
+            return {"the working directory changed"};
+        }
+        if (name == "cppmcache.processor") {
+            return {"the processor changed"};
+        }
+        if (name.starts_with("env.")) {
+            return {std::format("environment variable {}: {}", name.substr(4), value->second)};
+        }
+        if (name.starts_with("cppmcache.extra.")) {
+            return {"a file of extra_files_to_hash changed", name.substr(std::string_view{"cppmcache.extra."}.size())};
+        }
+        return {"the key changed", name};
+    }
+    if (before->options != current.options) {
+        return {"the order of the options changed"};
+    }
+    if (before->source != current.source) {
+        return {"the source changed"};
+    }
+    for (const auto& previous : decodeManifest(context.store.manifestGet(before->manifestKey).value_or(""))) {
+        if (digestOf(encodeManifest({previous})).hash == before->entry) {
+            return entryDifference(previous, entry);
+        }
+    }
+    return {"the entry was evicted"};
+}
+
 // Actually compiles, then records the result if all the inputs could be identified.
 int compileAndStore(Context& context) {
     Store&            store      = context.store;
@@ -2016,6 +2163,10 @@ int compileAndStore(Context& context) {
         }
     }
 
+    // Before the manifest changes: the entry last stored for this object is read from it.
+    const KeyRecord record = keyRecord(context, entry);
+    const Reason    missed = missReason(context, record, entry);
+
     const auto [action, actionDigest] = context.action(entry);
     store.casPut(context.fullCommand(entry).encode());
     store.casPut(action.encode());
@@ -2038,6 +2189,7 @@ int compileAndStore(Context& context) {
         entries.erase(entries.begin(), entries.end() - static_cast<std::ptrdiff_t>(maxManifestEntries));
     }
     store.manifestPut(context.manifestKey, encodeManifest(entries));
+    store.lastPut(recordName(context), encodeRecord(record));
     context.phase("store");
     if (context.remote != nullptr && !context.config.remoteReadOnly) {
         upload(context, entries, actionDigest, result);
@@ -2045,7 +2197,8 @@ int compileAndStore(Context& context) {
     }
 
     store.count("miss");
-    context.log("miss", actionDigest.hash);
+    store.countReason("miss", missed);
+    context.log("miss", actionDigest.hash, missed.text());
     return exitCode;
 }
 

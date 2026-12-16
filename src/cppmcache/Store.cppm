@@ -9,6 +9,7 @@
  * - `ac/ab/<sha256>`: ActionResult, indexed by the digest of the Action;
  * - `manifest/ab/<sha256>`: manifests, indexed by the manifest key;
  * - `stat/ab/<sha256>`: digests memoised by (path, size, modification time);
+ * - `last/ab/<sha256>`: what the key of the last entry stored for an object held, by object path;
  * - `stats/<counter>`: one byte appended per event;
  * - `stats/zeroed`: when the counters were last reset, in seconds since 1970;
  * - `search/ab/<sha256>`: include search paths memoised per compiler and options;
@@ -1018,6 +1019,14 @@ public:
         writeAtomic(shard("manifest", key), manifest);
     }
 
+    // What the key of the last entry stored for an object held, to explain a later miss of it.
+    std::optional<std::string> lastGet(std::string_view object) const {
+        return readFile(shard("last", object));
+    }
+    void lastPut(std::string_view object, std::string_view record) {
+        writeAtomic(shard("last", object), record);
+    }
+
     // --- File digests ------------------------------------------------------------------------
 
     // What identifies a version of a file for its memo, and where that memo is.
@@ -1152,7 +1161,7 @@ public:
 
     void clear() {
         std::error_code error;
-        for (const char* directory : {"cas", "ac", "manifest", "stat", "search", "tmp"}) {
+        for (const char* directory : {"cas", "ac", "manifest", "stat", "search", "last", "tmp"}) {
             fs::remove_all(root_ / directory, error);
         }
         // The lock file stays: removing a file that a process has locked would let another one
@@ -1165,7 +1174,7 @@ public:
     std::pair<std::uintmax_t, std::uintmax_t> usage() const {
         std::uintmax_t bytes = 0;
         std::uintmax_t files = 0;
-        for (const char* kind : {"cas", "ac", "manifest", "stat", "search"}) {
+        for (const char* kind : {"cas", "ac", "manifest", "stat", "search", "last"}) {
             std::error_code error;
             for (fs::recursive_directory_iterator it{root_ / kind, error}, end; !error && it != end; it.increment(error)) {
                 std::error_code itemError;
@@ -1613,7 +1622,7 @@ private:
         walk("cas", [&](Item item) {
             blobs.emplace(item.path.filename().string(), std::move(item));
         });
-        for (const char* kind : {"ac", "manifest", "stat", "search"}) {
+        for (const char* kind : {"ac", "manifest", "stat", "search", "last"}) {
             walk(kind, [&](Item item) {
                 item.action = std::string_view{kind} == "ac";
                 roots.push_back(std::move(item));
