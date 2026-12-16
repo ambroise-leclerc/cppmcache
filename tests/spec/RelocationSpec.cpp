@@ -44,6 +44,16 @@ const speclab::Register relocatablePaths{
                       checks.expect(!relocatablePath(root + "-other/a.cpp", cwd, base), "a sibling whose name starts like the base is outside it");
                       checks.expect(!relocatablePath("src/a.cpp", cwd, base), "a relative path is already relocatable");
                       checks.expect(!relocatablePath(root + "/src/a.cpp", cwd, {}), "no base directory: relocation is off");
+                      checks.expect(relocatablePath(root + "/Src/CamelCase.cpp", cwd, base) == "../Src/CamelCase.cpp", "the spelling is kept");
+#ifdef _WIN32
+                      std::string shouting = root;
+                      std::ranges::transform(shouting, shouting.begin(), [](char c) {
+                          return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+                      });
+                      checks.expect(relocatablePath(shouting + "/Src/CamelCase.cpp", cwd, base) == "../Src/CamelCase.cpp",
+                                    "a base written in another case still holds the path, whose spelling is kept");
+                      checks.expect(relocatablePath(root + "/BUILD/Gen/X.h", cwd, base) == "Gen/X.h", "so does a working directory written in another case");
+#endif
                       checks.raise();
                   })
             .Execute();

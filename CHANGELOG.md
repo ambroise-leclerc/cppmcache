@@ -13,6 +13,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   `-fauto-profile`, `-ivfsoverlay` and the other options listed in
   [docs/usage.md](docs/usage.md#clang-configuration-files): a change of the file they name was not
   seen. The configuration files Clang reads without being told are now part of the key.
+- On Windows, relocation passes paths to the compiler as they are written, no longer in lower case:
+  `__FILE__` and `std::source_location` give the same spelling as without cppmcache.
 - Entries stored by earlier versions are not served: the first build compiles everything again.
 
 ## 0.7.0
