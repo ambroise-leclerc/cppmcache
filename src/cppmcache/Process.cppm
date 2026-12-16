@@ -163,22 +163,21 @@ bool holdsCppmcacheMarker(const fs::path& program) {
     return false;
 }
 
-// Counts the launches of the compiler `name` through a link that one build nests, in an environment
-// variable the compiler inherits: false past a few, as when the compiler found is a script that
-// runs `name` again and finds the link.
-bool enterLink(const std::string& name) {
-    constexpr int    limit = 8;
-    const char*      set   = std::getenv("CPPMCACHE_LINK");
-    std::string_view value = set != nullptr ? set : "";
-    int              depth = 0;
-    if (value.starts_with(name + ":")) {
-        value.remove_prefix(name.size() + 1);
+// Counts the launches through a link that one build nests, under whatever names, in an environment
+// variable the compilers inherit: false past a few, as when the compiler found is a script that runs
+// a link again, under its own name or another.
+bool enterLink() {
+    constexpr int limit = 8;
+    const char*   set   = std::getenv("CPPMCACHE_LINK");
+    int           depth = 0;
+    if (set != nullptr) {
+        const std::string_view value{set};
         std::from_chars(value.data(), value.data() + value.size(), depth);
     }
     if (depth >= limit) {
         return false;
     }
-    const std::string next = std::format("{}:{}", name, depth + 1);
+    const std::string next = std::to_string(depth + 1);
 #ifdef _WIN32
     ::_putenv_s("CPPMCACHE_LINK", next.c_str());
 #else

@@ -143,7 +143,7 @@ void showStats(const cppmcache::Store& store, std::uintmax_t maxSize) {
 // argument is the compiler's, `-c` and `-C` included, and the compiler is the next one of that name.
 int runAsCompiler(const std::filesystem::path& invoked, std::vector<std::string> arguments) {
     const std::string name = invoked.filename().string();
-    if (!cppmcache::enterLink(name)) {
+    if (!cppmcache::enterLink()) {
         std::println(std::cerr, "cppmcache: {} keeps starting itself: the {} found in the PATH runs the link again", name, name);
         return 1;
     }
