@@ -779,6 +779,39 @@ jobs:
           [[ "$KEY" =~ ^cppmcache-${RUNNER_OS}-${RUNNER_ARCH}-(c|clang)\+\+-[0-9a-f]{12}--$ ]]
           test "$CPPMCACHE_MAXSIZE" = "200M"
 
+      # The counters are in the cache directory, as those of a restored cache are: the action resets
+      # them, unless it is told not to.
+      - name: Count something
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cppmcache cmake --version > /dev/null
+          cppmcache --print-stats | grep -qx "passthrough$(printf '\t')1"
+
+      - name: Install cppmcache and keep the totals
+        if: steps.release.outputs.exists == 'true'
+        uses: ./
+        with:
+          save: never
+          zero-stats: "false"
+
+      - name: Check that the totals were kept
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: cppmcache --print-stats | grep -qx "passthrough$(printf '\t')1"
+
+      - name: Install cppmcache again
+        if: steps.release.outputs.exists == 'true'
+        uses: ./
+        with:
+          save: never
+
+      - name: Check that the statistics were reset
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: cppmcache --print-stats | grep -qx "passthrough$(printf '\t')0"
+
       # With digests supplied by the caller, as a project that pins the binary uses the action.
       - name: Install cppmcache with pinned digests
         if: steps.release.outputs.exists == 'true'

@@ -20,6 +20,10 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   `-c` was read as `--cleanup`, and nothing was compiled. A copy renamed so that it no longer begins
   with `cppmcache` has to be renamed back.
 - Entries stored by earlier versions are not served: the first build compiles everything again.
+- The setup action resets the statistics once it has restored the cache, so that `cppmcache -s` at
+  the end of a job counts that job only, and no longer all the runs since the cache was created. The
+  new input `zero-stats: false` keeps the totals.
+- `-s` shows since when it counts, and `--print-stats` has a new name, `stats_zeroed`.
 
 ## 0.7.0
 

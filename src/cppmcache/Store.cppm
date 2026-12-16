@@ -10,8 +10,8 @@
  * - `manifest/ab/<sha256>`: manifests, indexed by the manifest key;
  * - `stat/ab/<sha256>`: digests memoised by (path, size, modification time);
  * - `stats/<counter>`: one byte appended per event;
+ * - `stats/zeroed`: when the counters were last reset, in seconds since 1970;
  * - `search/ab/<sha256>`: include search paths memoised per compiler and options;
- * - `stats/<counter>`: one byte appended per event;
  * - `stats/<outcome>.reasons/<reason>`: the same, per reason a compilation was not cached;
  * - `size/measured`: the size of the cache when it was last measured, in bytes;
  * - `size/added`: one byte appended per KiB stored since then;
@@ -1119,9 +1119,24 @@ public:
         return size(name) + (name == "passthrough" ? size("bypass") : 0);
     }
 
+    // Resets the counters, and records when: the statistics say since when they count.
     void zeroCounters() {
         std::error_code error;
         fs::remove_all(root_ / "stats", error);
+        fs::create_directories(root_ / "stats", error);
+        const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+        writeFileAtomic(root_ / "stats" / "zeroed", std::to_string(now.time_since_epoch().count()));
+    }
+
+    // When the counters were last reset, in seconds since 1970. Nothing if they never were, as in a
+    // cache that an older version filled.
+    std::optional<std::int64_t> countersZeroed() const {
+        const auto   text    = readFile(root_ / "stats" / "zeroed");
+        std::int64_t seconds = 0;
+        if (!text || std::from_chars(text->data(), text->data() + text->size(), seconds).ec != std::errc{} || seconds <= 0) {
+            return std::nullopt;
+        }
+        return seconds;
     }
 
     void clear() {
