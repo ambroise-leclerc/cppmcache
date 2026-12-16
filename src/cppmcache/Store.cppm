@@ -1056,15 +1056,11 @@ public:
                 }
             }
         }
-        if (compresses()) {
-            if (const auto compressed = pack(content)) {
-                writeAtomic(compressedPath(digest), *compressed);
-                fs::remove(casPath(digest), error);
-                return;
-            }
+        const auto compressed = compresses() ? pack(content) : std::nullopt;
+        const bool written    = compressed ? writeAtomic(compressedPath(digest), *compressed) : writeAtomic(casPath(digest), content);
+        if (written) {
+            refreshOtherForm(content, digest, compressed.has_value());
         }
-        writeAtomic(casPath(digest), content);
-        fs::remove(compressedPath(digest), error);
     }
 
     // Copies a blob from the CAS to `destination`, replacing the file atomically. Where the file
@@ -1645,12 +1641,41 @@ private:
     // Writes a file of the store, and counts what it adds to the size of the cache. The count is
     // kept in the process until it reaches 64 KiB: a process killed before enforceLimit() leaves
     // less than that uncounted.
-    void writeAtomic(const fs::path& destination, std::string_view content) {
-        if (writeFileAtomic(destination, content)) {
-            written_ += content.size();
-            if (written_ >= std::uintmax_t{64} * 1024) {
-                flushWritten();
+    bool writeAtomic(const fs::path& destination, std::string_view content) {
+        if (!writeFileAtomic(destination, content)) {
+            return false;
+        }
+        written_ += content.size();
+        if (written_ >= std::uintmax_t{64} * 1024) {
+            flushWritten();
+        }
+        return true;
+    }
+
+    // Once a blob is written, a copy of it in the other form stays, unless it is damaged or is to
+    // be replaced: it is then written again. Removing it would let two processes whose settings
+    // differ remove each other's copy, and leave none.
+    void refreshOtherForm(std::string_view content, const Digest& digest, bool wroteCompressed) {
+        const fs::path  other = wroteCompressed ? casPath(digest) : compressedPath(digest);
+        std::error_code error;
+        if (!fs::is_regular_file(other, error)) {
+            return;
+        }
+        if (wroteCompressed) {
+            if (replaceBlobs_ || fs::file_size(other, error) != content.size()) {
+                writeAtomic(other, content);
             }
+            return;
+        }
+        const auto present = readFile(other);
+        if (!replaceBlobs_ && present && std::cmp_equal(compression::frameContentSize(present->data(), present->size()), content.size())) {
+            return;
+        }
+        if (const auto packed = pack(content)) {
+            writeAtomic(other, *packed);
+        } else {
+            // Content that does not shrink is never written compressed.
+            fs::remove(other, error);
         }
     }
 

@@ -541,6 +541,22 @@ const speclab::Register compressedBlobs{
                       store.casPut(text);
                       checks.expect(fs::exists(store.casPath(packed)), "without compression, stored as it is");
 
+                      // A replacement rewrites both forms, and one that fails keeps what is there.
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
+                      write(store.compressedPath(packed), "damaged");
+                      store.replaceBlobs(true);
+                      store.compressBlobs(cppmcache::BlobCompression::none);
+                      store.casPut(text);
+                      checks.expect(fs::exists(store.compressedPath(packed)) && read(store.compressedPath(packed)) != "damaged",
+                                    "the other form is replaced too");
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
+                      fs::remove(store.compressedPath(packed));
+                      fs::create_directories(store.compressedPath(packed) / "in-the-way");
+                      store.casPut(text);
+                      checks.expect(read(store.casPath(packed)) == text, "a write that fails keeps the other form");
+                      fs::remove_all(store.compressedPath(packed));
+                      store.replaceBlobs(false);
+
                       store.compressBlobs(cppmcache::BlobCompression::automatic);
                       const Digest other = store.casPut(text + "other");
                       checks.expect(fs::exists(store.casPath(other)) != fs::exists(store.compressedPath(other)), "left to the file system, one form");
