@@ -576,6 +576,48 @@ jobs:
           cmake -DCPPMCACHE="${PWD}/bin/cppmcache.exe" -DCOMPILER=cl -DFAMILY=msvc \
             -DWORK_DIR="${RUNNER_TEMP}/compilers-relocation" -P tests/integration/Relocate.cmake
 
+  # What the policy of docs/usage.md says about two versions on one cache: the latest release and
+  # the build under test, on one directory and one server, each writing first in turn.
+  versions:
+    name: Previous release and this build on one cache
+    needs: linux-gcc
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cppmcache-linux
+          path: bin
+
+      - name: Install pinned CMake
+        run: |
+          set -eu
+          archive="${RUNNER_TEMP}/cmake.tar.gz"
+          wget -q -O "$archive" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  ${archive}" | sha256sum -c -
+          sudo tar -xzf "$archive" -C /opt
+          echo "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Install the latest release
+        id: release
+        uses: ./
+        with:
+          cache: "false"
+
+      # Only this image has, preinstalled, a compiler that knows the module options the test uses.
+      - name: Share a cache between the two
+        env:
+          PREVIOUS: ${{ steps.release.outputs.path }}
+        run: |
+          chmod +x bin/cppmcache
+          python3 tests/integration/CacheServer.py -- cmake -DCPPMCACHE="${PWD}/bin/cppmcache" -DPREVIOUS="${PREVIOUS}" \
+            -DCOMPILER="$(command -v clang++-18)" -DFAMILY=clang -DWORK_DIR="${RUNNER_TEMP}/versions" -P tests/integration/Versions.cmake
+
   # The repository is also the action that installs a released cppmcache. It is exercised here
   # against the latest release, once there is one.
   setup-action:

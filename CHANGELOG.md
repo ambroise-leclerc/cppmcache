@@ -1,0 +1,26 @@
+# Changes to what users rely on
+
+The release notes of each version list its pull requests. This file adds, by hand, what a user of
+a [stable interface](docs/usage.md#stable-interfaces) has to know: a changed meaning, a value that no
+longer does what it did, a warning that is new. It starts at 0.6.0.
+
+## Unreleased
+
+- Nothing yet.
+
+## 0.6.0
+
+- `CPPMCACHE_DISABLE=0` no longer disables the cache. `0`, `false`, `no` and `off`, in any case, are
+  false for `CPPMCACHE_DISABLE`, `CPPMCACHE_RECACHE`, `CPPMCACHE_VERIFY` and
+  `CPPMCACHE_REMOTE_READ_ONLY`; any other value is still true. Before, any value set the switch.
+- A setting that cannot be read (`CPPMCACHE_MAXSIZE=5Go`, a relative `CPPMCACHE_BASEDIR`, an unknown
+  `CPPMCACHE_COMPILERCHECK` or `CPPMCACHE_REMOTE_COMPRESSION`, `CPPMCACHE_REMOTE_TIMEOUT_MS=10ms`)
+  is reported, in the log as `config warning` and on the standard error of `-s`, `-c`, `-z` and `-C`,
+  and its default is used. `CPPMCACHE_REMOTE_TIMEOUT_MS` used to read a trailing text such as `10ms`
+  as 10; it is now refused.
+- `cppmcache --show-config` is new.
+- An option that cppmcache does not know (`cppmcache --foo`) answers `unknown option --foo` with exit
+  code 2, where it tried to launch `--foo`.
+- A cache directory that cannot be used makes the build go on without the cache, with one line on
+  the standard error, where it used to fail the compilation.
+- `damaged blob` lines can appear in `CPPMCACHE_LOG`, and `damaged_blob` in `--print-stats`.

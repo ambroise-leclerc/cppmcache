@@ -690,6 +690,65 @@ through is logged after the compiler has run, with its time under `compile`.
 
 The time of cppmcache itself is `total` minus `compile`.
 
+## Stable interfaces
+
+cppmcache is a prototype until 1.0. From 1.0, what follows is what you can rely on; the rest can
+change in any release. Nothing here is promised before 1.0, but the stable part is already kept as
+if it were, and a change to it is written in [CHANGELOG.md](../CHANGELOG.md).
+
+**Stable.** An interface of this list is changed or removed only in a major version, and was
+announced as deprecated in an earlier release, in its notes and, where cppmcache can tell that it
+is used, by a warning on the standard error.
+
+- The environment variables of `cppmcache --help`, the values they accept and what a value means,
+  and what the default means (not the number: the default size of the cache may change, that it is
+  bounded may not).
+- The command line: `-s`/`--show-stats`, `--print-stats`, `--show-config`, `-z`/`--zero-stats`,
+  `-c`/`--cleanup`, `-C`/`--clear`, `--version`, and `[key=value...] <compiler> [arguments...]`.
+- The exit codes: that of the compiler when cppmcache compiles or passes a command through, 2 for an
+  option that does not exist, 1 for a cleanup that another process is doing and for an error of
+  cppmcache's own. A build that the compiler alone would pass is never made to fail by the cache.
+- The inputs and the outputs of the setup action (`action.yml`).
+- The names of `--print-stats`, which are listed [above](#reading-the-statistics): none is renamed
+  or removed, others may be added, so a program ignores the names it does not know.
+- A line of `CPPMCACHE_LOG`: the order of its fields, the words that name an outcome, and the names
+  of the phases of [the log](#reading-the-log). A field may be added at the end, and a phase or an
+  outcome may be added; none changes meaning.
+- `cppmcache_enable()`, and the CMake options of a cppmcache that is imported: `CPPMCACHE_BUILD_TESTS`,
+  `CPPMCACHE_INSTALL`, `CPPMCACHE_REMOTE`, `CPPMCACHE_TLS`.
+
+**Not stable.**
+
+- The layout and the format of the cache, local or remote. The version of the format is part of
+  every key, so that a new one costs misses, and never a wrong object: a cache that an older or a
+  newer cppmcache wrote is a cache that misses, not one that lies.
+- Text meant for people: `-s`, `--show-config`, `--help`, the messages on the standard error, the
+  wording of the reasons of a passthrough or an uncacheable compilation (the names of the outcomes
+  are stable, the reasons that follow `passthrough:` and `uncacheable:` in `--print-stats` are not).
+- The C++ modules of `src/`: cppmcache is a program, and is not meant to be linked.
+- The way a key is made: what is hashed, in which order, so which compilations share an entry. An
+  improvement of the key can make entries that used to be shared distinct.
+
+**Two versions on one cache.** A local directory and a remote cache may be used by two versions of
+cppmcache, one after the other or at the same time. Each uses the entries that it can read and
+leaves the others alone; when the format is the same (the case between 0.6.0 and the current
+sources, as of this writing) one finds what the other stored, and when it is not each writes its own.
+CI checks the first case on every change with the latest release: each version writes a directory
+and a server, the other reads them, then the first reads again, with the same bytes at each step
+(`integration.versions`, from `tests/integration/Versions.cmake`). The test does not require that
+the second version finds the entries of the first, since the format is not stable. A change that
+makes a version unable to use the cache of another without a miss is a change of the format, and
+bumps `formatVersion`.
+
+**Which versions get fixes.** Only the latest release does, before 1.0 and after: from 1.0, the
+latest release of the major version, with security fixes (see [SECURITY.md](../SECURITY.md)) for
+that one as well. Pin an old version and you pin its bugs.
+
+**Notes of a change.** The release notes that GitHub generates list pull requests. A change to a
+stable interface, or to something that a user can see and was relying on (the meaning of a value, the
+words of a log line), is in addition written by hand in `CHANGELOG.md` by the pull request that makes
+it, under "Unreleased", and the release moves it under its version.
+
 ## Building it
 
 cppmcache is itself written with C++23 modules and `import std;`, so it needs a recent toolchain:
