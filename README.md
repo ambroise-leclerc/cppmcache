@@ -226,6 +226,8 @@ The full description is in [docs/design.md](docs/design.md).
   ([details](docs/usage.md#gcc-checkouts-and-the-version-of-cmake)).
 - With GCC, a module that imports other modules and is listed in several targets is compiled once
   per target: its BMI records where the BMIs it imports are ([why](docs/usage.md#a-module-in-several-targets)).
+- A cache directory that is read-only serves its hits and stores nothing, and one that cannot be
+  used at all is ignored with a message ([details](docs/usage.md#when-the-cache-directory-cannot-be-used)).
 - Not cached: profiling builds other than coverage, MSVC's `/Zi` (`/Z7` is), GCC module mappers
   that are programs, streams or sockets ([why](docs/usage.md#gcc-module-mappers)), and linking.
 

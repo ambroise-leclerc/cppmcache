@@ -853,4 +853,39 @@ const speclab::Register damagedBlobRepair{"Storage: a blob of the wrong size is 
                                                   .Execute();
                                           }};
 
+const speclab::Register cacheDirectoryCheck{"Storage: what the cache directory allows", "unit,store,robustness", [] {
+                                                return speclab::Test<Sandbox>("STORE-011")
+                                                    .Then("a directory that can be created is usable and holds the temporary files",
+                                                          [](Sandbox& sandbox) {
+                                                              Checks     checks;
+                                                              const auto state = sandbox.store.check();
+                                                              checks.expect(state.state == CacheState::usable, "usable");
+                                                              checks.expect(sandbox.store.temporaryFile(".out").parent_path() == sandbox.root / "cache" / "tmp",
+                                                                            "temporary files are in the cache directory");
+                                                              checks.expect(!sandbox.store.readOnly(), "not read-only");
+                                                              checks.raise();
+                                                          })
+                                                    .Then("a directory below a file is unusable, and the problem is the system's words",
+                                                          [](Sandbox& sandbox) {
+                                                              fs::create_directories(sandbox.root);
+                                                              std::ofstream{sandbox.root / "file"} << "x";
+                                                              Store      below{sandbox.root / "file" / "cache"};
+                                                              Checks     checks;
+                                                              const auto state = below.check();
+                                                              checks.expect(state.state == CacheState::unusable, "unusable");
+                                                              checks.expect(!state.problem.empty(), "the problem is said");
+                                                              checks.raise();
+                                                          })
+                                                    .Then("a directory that is a file is unusable",
+                                                          [](Sandbox& sandbox) {
+                                                              fs::create_directories(sandbox.root);
+                                                              std::ofstream{sandbox.root / "file"} << "x";
+                                                              Store  file{sandbox.root / "file"};
+                                                              Checks checks;
+                                                              checks.expect(file.check().state == CacheState::unusable, "unusable");
+                                                              checks.raise();
+                                                          })
+                                                    .Execute();
+                                            }};
+
 }  // namespace

@@ -228,30 +228,63 @@ int executeAndWait(const std::vector<std::string>& arguments) {
 #endif
 }
 
-// Runs the command with its outputs redirected to two files; returns its exit code.
-int executeCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError) {
+// Runs the command with its outputs redirected to two files; returns its exit code. Nothing, and
+// the command is not run, if the files cannot be created: `problem` then says why.
+std::optional<int>
+tryExecuteCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError, std::string& problem) {
 #ifdef _WIN32
     const HANDLE output = createInheritableFile(standardOutput);
     const HANDLE error  = createInheritableFile(standardError);
     if (output == INVALID_HANDLE_VALUE || error == INVALID_HANDLE_VALUE) {
-        std::println(std::cerr, "cppmcache: cannot create the capture files: Windows error {}", ::GetLastError());
+        problem = std::format("cannot create the capture files: Windows error {}", ::GetLastError());
         if (output != INVALID_HANDLE_VALUE) {
             ::CloseHandle(output);
         }
         if (error != INVALID_HANDLE_VALUE) {
             ::CloseHandle(error);
         }
-        return 127;
+        return std::nullopt;
     }
     const int exitCode = spawnAndWait(arguments, output, error);
     ::CloseHandle(output);
     ::CloseHandle(error);
     return exitCode;
 #else
+    // The files are created here and not by file actions of posix_spawnp(), whose error would be
+    // reported as that of the launch: the compiler would be accused of what the cache directory did.
+    const int output = ::open(standardOutput.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (output < 0) {
+        problem = std::format("cannot create {}: {}", standardOutput.string(), std::generic_category().message(errno));
+        return std::nullopt;
+    }
+    const int error = ::open(standardError.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (error < 0) {
+        problem = std::format("cannot create {}: {}", standardError.string(), std::generic_category().message(errno));
+        ::close(output);
+        return std::nullopt;
+    }
+    // With standard streams closed, the files may have got 0, 1 or 2: moving the first onto 1 would
+    // then close the descriptor of the second. Both are moved above the standard ones.
+    const auto aboveStandard = [](int descriptor) {
+        if (descriptor > 2) {
+            return descriptor;
+        }
+        const int moved = ::fcntl(descriptor, F_DUPFD_CLOEXEC, 3);
+        ::close(descriptor);
+        return moved;
+    };
+    const int captureOutput = aboveStandard(output);
+    const int captureError  = aboveStandard(error);
+    if (captureOutput < 0 || captureError < 0) {
+        problem = std::format("cannot move the capture files: {}", std::generic_category().message(errno));
+        ::close(captureOutput);
+        ::close(captureError);
+        return std::nullopt;
+    }
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, 1, standardOutput.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    posix_spawn_file_actions_addopen(&actions, 2, standardError.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    posix_spawn_file_actions_adddup2(&actions, captureOutput, 1);
+    posix_spawn_file_actions_adddup2(&actions, captureError, 2);
     auto  argv  = toArgv(arguments);
     pid_t child = 0;
     #ifdef __APPLE__
@@ -262,6 +295,8 @@ int executeCaptured(const std::vector<std::string>& arguments, const fs::path& s
     #endif
     const int spawned = ::posix_spawnp(&child, argv.front(), &actions, nullptr, argv.data(), environment);
     posix_spawn_file_actions_destroy(&actions);
+    ::close(captureOutput);
+    ::close(captureError);
     if (spawned != 0) {
         std::println(std::cerr, "cppmcache: cannot launch {}: {}", arguments.front(), std::generic_category().message(spawned));
         return 127;
@@ -277,6 +312,17 @@ int executeCaptured(const std::vector<std::string>& arguments, const fs::path& s
     }
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 127;
 #endif
+}
+
+// As tryExecuteCaptured(), for what only reads the captured text: the files that could not be
+// created leave it empty, and the command is not run.
+int executeCaptured(const std::vector<std::string>& arguments, const fs::path& standardOutput, const fs::path& standardError) {
+    std::string problem;
+    if (const auto exitCode = tryExecuteCaptured(arguments, standardOutput, standardError, problem)) {
+        return *exitCode;
+    }
+    std::println(std::cerr, "cppmcache: {}", problem);
+    return 127;
 }
 
 }  // namespace cppmcache

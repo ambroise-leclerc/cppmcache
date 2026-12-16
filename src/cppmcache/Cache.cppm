@@ -267,6 +267,10 @@ std::string moduleTreeName(std::string_view prefix, const std::string& name) {
 
 // Everything that is common to lookup and storage for a given call.
 struct Context {
+    // Why the compilation was given up for the compiler alone, when the cache directory could not
+    // hold its output: the capture files could not be created, or the disk filled up and the output
+    // may be incomplete. The compiler is then run without the cache.
+    std::string               abandoned;
     Store&                    store;
     const Config&             config;
     fs::path                  cwd;
@@ -1373,7 +1377,21 @@ int compileAndStore(Context& context) {
 
     const auto started = fs::file_time_type::clock::now();
     context.phase("prepare");
-    const int exitCode = executeCaptured(commandLine, capturedOutput, capturedError);
+    std::string captureProblem;
+    const auto  captured = tryExecuteCaptured(commandLine, capturedOutput, capturedError, captureProblem);
+    if (!captured) {
+        // The probe of the cache directory was right when it was made: this is a disk that has
+        // since filled up, run out of inodes or become unwritable.
+        std::error_code error;
+        for (const auto& [path, aside] : setAside) {
+            fs::rename(aside, path, error);
+        }
+        context.abandoned = captureProblem;
+        return 0;
+    }
+    const int exitCode = *captured;
+    // Asked before the capture files are removed: they may be what keeps the disk full.
+    const bool captureSpaceLow = store.captureSpaceLow();
     context.phase("compile");
     std::set<std::string> sidecarsWritten;
     for (const auto& [wanted, logical] : {
@@ -1406,6 +1424,10 @@ int compileAndStore(Context& context) {
     if (ownDepfile && !noReport) {
         fs::remove(depfile, error);
     }
+    if (captureSpaceLow) {
+        context.abandoned = std::make_error_code(std::errc::no_space_on_device).message();
+        return exitCode;
+    }
     emit(std::cout, standardOutput);
     emit(std::cerr, standardError);
 
@@ -1421,6 +1443,9 @@ int compileAndStore(Context& context) {
         context.log("uncacheable", reason.text());
         return exitCode;
     };
+    if (store.readOnly()) {
+        return uncacheable("the cache directory is read-only");
+    }
     if (sidecarUnknown) {
         return uncacheable(sidecarUnknown->category, sidecarUnknown->detail);
     }
@@ -1932,6 +1957,18 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return exitCode;
     };
 
+    // A cache directory that cannot be used must not cost the build what the compiler alone would
+    // give. The message names the directory and the error, and is said once per call; a directory
+    // that merely holds no new file, such as a cache mounted read-only on purpose, is only logged.
+    const CacheCheck cacheCheck = store.check();
+    if (cacheCheck.state == CacheState::unusable) {
+        std::println(std::cerr,
+                     "cppmcache: the cache directory {} cannot be used ({}): compiling without the cache",
+                     config.directory.string(),
+                     cacheCheck.problem);
+        return bypass("the cache directory cannot be used", cacheCheck.problem);
+    }
+
     const auto                 compiler = findProgram(original.front());
     std::optional<std::string> versionText;  // what a compiler recognised by its output printed
     if (compiler) {
@@ -2196,6 +2233,14 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         }
     }
     const int exitCode = compileAndStore(context);
+    if (!context.abandoned.empty()) {
+        std::println(std::cerr,
+                     "cppmcache: the cache directory {} could not hold the output of the compiler ({}): compiling again without the cache",
+                     config.directory.string(),
+                     context.abandoned);
+        removeOwnResponseFile();
+        return bypass("the cache directory could not hold the output of the compiler", context.abandoned);
+    }
     reportRemote();
     removeOwnResponseFile();
     store.enforceLimit(config.maxSize);
