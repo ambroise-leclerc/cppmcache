@@ -239,7 +239,7 @@ The full description is in [docs/design.md](docs/design.md).
 
 ## Limits to know about
 
-- It is a prototype: the format of the cache may change.
+- It is a prototype: the format of the cache may change. [What is stable from 1.0, and what is not](docs/usage.md#stable-interfaces).
 - Early cutoff needs the compiler to produce an identical BMI. With GCC, moving a declaration of an
   interface changes it; with Clang, so does any edit that changes the length of the file, and with
   MSVC even a comment edited in place

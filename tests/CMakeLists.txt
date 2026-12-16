@@ -114,6 +114,24 @@ add_test(NAME integration.relocation
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Relocate.cmake)
 set_tests_properties(integration.relocation PROPERTIES LABELS "integration;relocation")
 
+# Two versions on one cache: a previous release, whose binary the CPPMCACHE_PREVIOUS_RELEASE variable
+# names, and the build under test, share a directory and a server (docs/usage.md, "Stable
+# interfaces"). CI downloads the latest release for it.
+set(CPPMCACHE_PREVIOUS_RELEASE "" CACHE FILEPATH "A released cppmcache binary, for integration.versions")
+find_package(Python3 COMPONENTS Interpreter)
+if(CPPMCACHE_PREVIOUS_RELEASE AND Python3_Interpreter_FOUND)
+    add_test(NAME integration.versions
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/CacheServer.py --
+            ${CMAKE_COMMAND}
+            -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+            -DPREVIOUS=${CPPMCACHE_PREVIOUS_RELEASE}
+            -DCOMPILER=${CMAKE_CXX_COMPILER}
+            -DFAMILY=${relocation_family}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-versions
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Versions.cmake)
+    set_tests_properties(integration.versions PROPERTIES LABELS "integration;versions" SKIP_RETURN_CODE 77)
+endif()
+
 # A damaged cache: a blob that is cut, emptied or altered is compiled again, not served.
 add_test(NAME integration.damage
     COMMAND ${CMAKE_COMMAND}

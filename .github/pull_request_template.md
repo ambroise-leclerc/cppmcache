@@ -24,6 +24,14 @@ existing caches become stale: say whether `formatVersion` in Cache.cppm was bump
 "None" is a complete answer.
 -->
 
+## Stable interfaces
+
+<!--
+Does this change an environment variable, an option, an exit code, an input or output of the action,
+a name of `--print-stats`, a field of a log line or `cppmcache_enable()` (docs/usage.md, "Stable
+interfaces")? Then add it to `CHANGELOG.md`, under "Unreleased". "None" is a complete answer.
+-->
+
 ## Authorship
 
 - [ ] Every commit is authored by a person who can be contacted, and neither the commits nor this
