@@ -32,7 +32,7 @@ struct Frame {
 // Gives every frame of `input` to `visit`: the size of their content, or -1 if `input` is anything
 // but whole frames that record it, or `visit` refuses one.
 template <class Visit>
-long long forEachFrame(const char* input, unsigned long long size, Visit visit) noexcept {
+long long forEachFrame(const char* input, unsigned long long size, Visit visit) {
     size_t             left  = static_cast<size_t>(size);
     unsigned long long total = 0;
     while (left > 0) {
@@ -125,12 +125,13 @@ long long unpack(const char* input, unsigned long long size, char* output, unsig
         {
             const size_t              threads = std::min<size_t>(frames.size(), std::clamp(std::thread::hardware_concurrency(), 1U, mostThreads));
             std::vector<std::jthread> helpers;
-            try {
-                while (helpers.size() + 1 < threads) {
+            for (bool more = true; more && helpers.size() + 1 < threads;) {
+                try {
                     helpers.emplace_back(work);
+                } catch (...) {
+                    // No thread to be had: this one decompresses what the others do not take.
+                    more = false;
                 }
-            } catch (...) {
-                // No thread to be had: this one decompresses what the others do not take.
             }
             work();
         }
