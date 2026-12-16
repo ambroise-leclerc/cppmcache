@@ -9,9 +9,9 @@
 #
 # What the test requires is what docs/usage.md promises (the stable interfaces): the other version's
 # entries are either used or left alone, never served wrong, and an entry that one version wrote is
-# still a hit for it after the other has used the directory. Whether the second version finds the
-# entries of the first (the format of the cache is the same) is reported, not required: the format
-# is not a stable interface, and a new one only costs misses.
+# still a hit for it after the other has used the directory. How many entries of the first the
+# second finds is reported, not required: the format and the keys are not stable interfaces, and a
+# change of them only costs misses, for all the units or for some.
 #
 # With CPPMCACHE_TEST_REMOTE set (CacheServer.py does it), the same is done through a server that is
 # shared by "machines" of the two versions.
@@ -45,10 +45,11 @@ execute_process(COMMAND "${CPPMCACHE}" --version OUTPUT_VARIABLE current_version
 message(STATUS "previous: ${previous_version}; under test: ${current_version}")
 
 # Compiles the three units with `binary` against the cache directory `directory` (and the server,
-# if there is one), after the outputs were deleted. `expected` is hit, miss or any. The result is
-# the number of units that were hits. The restored outputs are compared with the reference ones, as
-# a hit must give the very bytes that were stored.
-function(build binary directory expected hits_variable)
+# if there is one), after the outputs were deleted. `expected` is hit, miss or any. `group` names
+# the cache that the build belongs to: the outputs of every unit that is compiled are recorded
+# for the group, and a unit that is a hit must give bytes that were recorded, since a hit gives the
+# very bytes that were stored by one version or the other. The result is the number of units that were hits.
+function(build binary directory group expected hits_variable)
     file(REMOVE_RECURSE "${WORK_DIR}/out")
     file(MAKE_DIRECTORY "${WORK_DIR}/out")
     set(remote --unset=CPPMCACHE_REMOTE)
@@ -59,22 +60,34 @@ function(build binary directory expected hits_variable)
         --unset=CPPMCACHE_DISABLE --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_VERIFY --unset=CPPMCACHE_LOG
         --unset=CPPMCACHE_REMOTE_READ_ONLY --unset=CPPMCACHE_BASEDIR --unset=CPPMCACHE_COMPILERCHECK)
     set(CPPMCACHE "${binary}")
-    read_counter(hit before)
-    compile_all(${expected} ${expected} ${expected})
-    read_counter(hit after)
-    math(EXPR hits "${after} - ${before}")
-    expect_output("4 42")
-    foreach(output IN LISTS outputs)
-        file(SHA256 "${WORK_DIR}/out/${output}" produced)
-        get_property(reference GLOBAL PROPERTY reference_${directory}_${output})
-        if(reference AND hits GREATER 0 AND NOT produced STREQUAL reference)
-            message(FATAL_ERROR "${output} restored by ${binary} differs from the one that was stored")
-        endif()
-        if(NOT reference)
-            set_property(GLOBAL PROPERTY reference_${directory}_${output} "${produced}")
-        endif()
+    set(total 0)
+    foreach(unit IN ITEMS "api.cppm|api.${OBJ} ${bmi}" "api_impl.cpp|api_impl.${OBJ}" "main.cpp|main.${OBJ}")
+        string(REPLACE "|" ";" parts "${unit}")
+        list(GET parts 0 source)
+        list(GET parts 1 produced_by_unit)
+        string(REPLACE " " ";" produced_by_unit "${produced_by_unit}")
+        list(GET produced_by_unit 0 object)
+        read_counter(hit before)
+        compile(${source} out/${object} ${expected})
+        read_counter(hit after)
+        math(EXPR was_hit "${after} - ${before}")
+        math(EXPR total "${total} + ${was_hit}")
+        foreach(output IN LISTS produced_by_unit)
+            # The BMI is written into out/ as well as the object.
+            set(path "${WORK_DIR}/out/${output}")
+            file(SHA256 "${path}" produced)
+            get_property(stored GLOBAL PROPERTY stored_${group}_${output})
+            if(was_hit)
+                if(NOT produced IN_LIST stored)
+                    message(FATAL_ERROR "${output} restored by ${binary} is none of the bytes that were stored")
+                endif()
+            else()
+                set_property(GLOBAL APPEND PROPERTY stored_${group}_${output} "${produced}")
+            endif()
+        endforeach()
     endforeach()
-    set(${hits_variable} ${hits} PARENT_SCOPE)
+    expect_output("4 42")
+    set(${hits_variable} ${total} PARENT_SCOPE)
 endfunction()
 
 # `first` writes a directory, then `second` uses it, then `first` again: its own entries must still
@@ -82,17 +95,11 @@ endfunction()
 function(share_directory first second label)
     message(STATUS "${label}: ${first} writes, ${second} reads the same directory")
     set(directory cache-${label})
-    build("${first}" ${directory} miss unused)
-    build("${second}" ${directory} any shared)
-    if(shared EQUAL 3)
-        message(STATUS "  ${second} reuses what ${first} stored: the format of the cache is the same")
-    elseif(shared EQUAL 0)
-        message(STATUS "  ${second} stores its own entries: the format of the cache differs")
-    else()
-        message(FATAL_ERROR "${shared} hit(s) of 3: a cache is either shared or not")
-    endif()
-    build("${second}" ${directory} hit unused)
-    build("${first}" ${directory} hit unused)
+    build("${first}" ${directory} ${label} miss unused)
+    build("${second}" ${directory} ${label} any shared)
+    message(STATUS "  ${shared} unit(s) of 3 were hits for ${second}: the entries of a key that did not change are used, the others rewritten")
+    build("${second}" ${directory} ${label} hit unused)
+    build("${first}" ${directory} ${label} hit unused)
 endfunction()
 
 share_directory("${PREVIOUS}" "${CPPMCACHE}" previous-first)
@@ -103,10 +110,10 @@ if(REMOTE)
     # that is published, and in both cases a build that works.
     function(share_server first second label)
         message(STATUS "${label}: ${first} publishes, ${second} fetches")
-        build("${first}" remote-${label}-a miss unused REMOTE)
-        build("${second}" remote-${label}-b any shared REMOTE)
+        build("${first}" remote-${label}-a remote-${label} miss unused REMOTE)
+        build("${second}" remote-${label}-b remote-${label} any shared REMOTE)
         message(STATUS "  ${shared} unit(s) of 3 were hits")
-        build("${second}" remote-${label}-b hit unused)
+        build("${second}" remote-${label}-b remote-${label} hit unused)
     endfunction()
     share_server("${PREVIOUS}" "${CPPMCACHE}" previous-first)
     # The second pair needs keys of its own: the server is shared and keeps what it is given.
