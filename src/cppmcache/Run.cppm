@@ -361,7 +361,17 @@ export int runDeclared(const Config& config, const RunRequest& request) {
 
     bool       fromRemote = false;
     const auto known      = config.recache ? std::nullopt : call.find(actionDigest, outputs, fromRemote);
-    if (known && !request.check && call.restore(*known)) {
+    // An input that changed since it was read: what was computed from it describes another command.
+    const auto changedInput = [&]() -> std::optional<std::string> {
+        for (std::size_t i = 0; i < read.size(); ++i) {
+            std::error_code unreadable;
+            if (fs::last_write_time(read[i], unreadable) >= started || unreadable) {
+                return inputs[i];
+            }
+        }
+        return std::nullopt;
+    };
+    if (known && !request.check && !changedInput() && call.restore(*known)) {
         std::cout.write(known->stdoutRaw.data(), static_cast<std::streamsize>(known->stdoutRaw.size()));
         std::cout.flush();
         std::cerr.write(known->stderrRaw.data(), static_cast<std::streamsize>(known->stderrRaw.size()));
@@ -409,8 +419,15 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     if (known && request.check) {
         std::vector<std::string> differing;
         for (const auto& file : known->outputFiles) {
-            const auto content = readFile(call.absolute(file.path));
-            if (!content || digestOf(*content) != file.digest) {
+            const auto content           = readFile(call.absolute(file.path));
+            bool       permissionsDiffer = false;
+#ifndef _WIN32
+            if (file.mode) {
+                const auto now    = fs::status(call.absolute(file.path), error).permissions() & fs::perms::all;
+                permissionsDiffer = static_cast<std::uint32_t>(now) != *file.mode;
+            }
+#endif
+            if (!content || digestOf(*content) != file.digest || permissionsDiffer) {
                 differing.push_back(file.path);
             }
         }
@@ -433,10 +450,8 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     if (store.readOnly()) {
         return uncacheable("the cache directory is read-only");
     }
-    for (std::size_t i = 0; i < read.size(); ++i) {
-        if (fs::last_write_time(read[i], error) >= started || error) {
-            return uncacheable("input changed during the command", inputs[i]);
-        }
+    if (const auto changed = changedInput()) {
+        return uncacheable("input changed during the command", *changed);
     }
     ActionResult result;
     result.stdoutRaw = standardOutput;

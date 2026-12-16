@@ -125,6 +125,17 @@ if(UNIX)
             message(FATAL_ERROR "${round}: permissions 744 expected: ${listing}")
         endif()
     endforeach()
+    file(WRITE "${WORK_DIR}/script" "#!/bin/sh\necho x > out/tool && chmod $(cat mode) out/tool\n")
+    file(WRITE "${WORK_DIR}/mode" "755")
+    foreach(expected 0 1)
+        execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" run --check --output out/tool -- "${WORK_DIR}/script"
+            WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE result ERROR_QUIET)
+        if(NOT result EQUAL expected)
+            message(FATAL_ERROR "--check of permissions: status ${expected} expected, got ${result}")
+        endif()
+        # Not declared: the same command now gives other permissions.
+        file(WRITE "${WORK_DIR}/mode" "700")
+    endforeach()
 endif()
 
 message(STATUS "7. a command that cannot be cached is run")

@@ -204,7 +204,8 @@ reads that is not declared gives a stale result, silently. The key holds:
 
 A hit writes the outputs and replays the standard output and error. Only a command that exits with 0
 and writes every declared output is stored: the outputs it had are set aside while it runs, and put
-back if it writes none. `CPPMCACHE_RECACHE` runs the command every time, `CPPMCACHE_DISABLE` leaves the
+back if it writes none. The command therefore starts without its outputs, as in a fresh build
+directory: one that updates a file in place cannot be cached. `CPPMCACHE_RECACHE` runs the command every time, `CPPMCACHE_DISABLE` leaves the
 cache out, and the remote cache is used as for compilations. A command that cannot be cached, a missing
 input for instance, is run and counted as passed through.
 
