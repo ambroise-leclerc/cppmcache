@@ -69,6 +69,7 @@ function(cppmcache_configure_target target)
     # instrumented, and only the fuzz targets link the engine (fuzz/CMakeLists.txt).
     if(CPPMCACHE_FUZZ)
         target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+        target_link_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
     endif()
     # Sanitizers: the `std` module, which CMake builds for each target, is built with them too. An
     # undefined behaviour stops the program, so that a test cannot pass over it.

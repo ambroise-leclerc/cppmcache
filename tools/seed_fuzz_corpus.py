@@ -79,7 +79,7 @@ def http1(output):
         "head": b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n",
     }
     for name, response in responses.items():
-        write(output / "http1", name, bytes([0x07]) + response)
+        write(output / "http1", name, bytes([0x06]) + response)  # an even first byte: not a HEAD
     write(output / "http1", "head-flag", bytes([0x01]) + responses["head"])
     write(output / "http1", "url", bytes([0x00]) + b"https://cache.example.com:8443/instance")
 
