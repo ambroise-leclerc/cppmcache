@@ -696,6 +696,30 @@ bool ensureSearchPath(Context& context) {
     return false;
 }
 
+// What `-march=native`, `-mtune=native` and `-mcpu=native` stand for on this machine, as the
+// compiler says it. The key then holds the processor and not the word: a cache shared between
+// machines of different processors, as the setup action and a remote cache make, never serves code
+// for one to another. It costs a run of `-###` per call, which does not compile anything. The
+// answer is not memoised, because a memo in the cache directory would travel with it, to a machine
+// that has another processor. Nothing if the compiler does not say.
+std::optional<std::string> nativeProcessor(Context& context) {
+    Store&                         store       = context.store;
+    const fs::path                 emptySource = store.temporaryFile(".cpp");
+    const fs::path                 captured    = store.temporaryFile(".out");
+    const fs::path                 report      = store.temporaryFile(".err");
+    std::vector<std::string>       commandLine{context.compileCommand.front()};
+    const std::vector<std::string> probe = nativeProcessorProbe(context.invocation, emptySource.string());
+    writeText(emptySource, "");
+    std::ranges::copy(probe, std::back_inserter(commandLine));
+    executeCaptured(commandLine, captured, report);
+    const std::string text = readFile(report).value_or("");
+    std::error_code   error;
+    for (const auto& file : {emptySource, captured, report}) {
+        fs::remove(file, error);
+    }
+    return nativeProcessorOf(text);
+}
+
 // The operator's names, split so that scanning this file finds nothing.
 constexpr std::string_view hasIncludeName     = "__has_"
                                                 "include";
@@ -2126,6 +2150,17 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         {"cppmcache.compiler",           compilerIdentity},
         {  "cppmcache.format", std::string{formatVersion}},
     };
+    // The processor that a native option stands for is part of the key.
+    if (std::ranges::any_of(invocation.keyArguments, namesNativeProcessor)) {
+        if (msvc) {
+            return bypass("native processor option with clang-cl", "-march=native");
+        }
+        const auto processor = nativeProcessor(context);
+        if (!processor) {
+            return bypass("the compiler does not say what a native processor option stands for");
+        }
+        context.platform.emplace_back("cppmcache.processor", *processor);
+    }
     // Entries made before the sources of imported BMIs were recorded must not match a command that
     // needs them: such a command gets keys of its own.
     if (context.kind == CompilerKind::clang && !invocation.moduleFiles.empty() && requestsDebugInformation(invocation.keyArguments)) {

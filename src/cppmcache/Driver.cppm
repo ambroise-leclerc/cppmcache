@@ -7,6 +7,7 @@
 export module cppmcache.driver;
 
 import std;
+import cppmcache.args;
 import cppmcache.json;
 import cppmcache.store;
 
@@ -1169,6 +1170,67 @@ std::vector<std::string> searchPathProbe(const Invocation& invocation, const std
     }
     probe.insert(probe.end(), {"-E", "-v", "-x", cplusplus ? "c++" : "c", emptySource});
     return probe;
+}
+
+// Whether an option asks for the processor of the machine that compiles. The key holds the text of
+// the options, which says nothing of that processor.
+bool namesNativeProcessor(std::string_view argument) {
+    return argument == "-march=native" || argument == "-mtune=native" || argument == "-mcpu=native";
+}
+
+// Arguments of the command that asks GCC or Clang what the native options of a compilation stand
+// for: its machine options, which `-###` expands without running the compiler proper.
+std::vector<std::string> nativeProcessorProbe(const Invocation& invocation, const std::string& emptySource) {
+    std::vector<std::string> probe;
+    for (const auto& argument : invocation.keyArguments) {
+        // -mllvm takes a value that this command would not pass on.
+        if (argument.starts_with("-m") && argument != "-mllvm") {
+            probe.push_back(argument);
+        }
+    }
+    probe.insert(probe.end(), {"-###", "-x", "c++", "-c", emptySource});
+    return probe;
+}
+
+// What the report of `-###` says about the machine options the compiler passes to its compiler
+// proper: for GCC the `-m` options and `--param`s of the `cc1plus` line, for Clang the target CPU,
+// the tuning and the features of the `-cc1` line. They are sorted, so that the same processor
+// always gives the same text. Nothing if the report holds no processor, which a compiler that is
+// not what it seems to be, or a driver that does not know the option, would give.
+std::optional<std::string> nativeProcessorOf(std::string_view report) {
+    std::set<std::string> found;
+    bool                  processor = false;
+    for (const auto line : std::views::split(report, '\n')) {
+        const auto tokens = splitResponse(std::string_view{line.begin(), line.end()});
+        const bool clang  = std::ranges::contains(tokens, "-cc1");
+        const bool gcc    = std::ranges::any_of(tokens, [](const std::string& token) {
+            const std::string name = fs::path{token}.stem().string();
+            return name == "cc1plus" || name == "cc1";
+        });
+        if (!clang && !gcc) {
+            continue;
+        }
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            const std::string& token = tokens[i];
+            if (clang && (token == "-target-cpu" || token == "-tune-cpu" || token == "-target-feature" || token == "-target-abi") && i + 1 < tokens.size()) {
+                found.insert(token + " " + tokens[++i]);
+                processor = processor || token == "-target-cpu";
+            } else if (gcc && token == "--param" && i + 1 < tokens.size()) {
+                found.insert(token + " " + tokens[++i]);
+            } else if (gcc && token.starts_with("-m")) {
+                found.insert(token);
+                processor = processor || token.starts_with("-march=") || token.starts_with("-mcpu=") || token.starts_with("-mtune=");
+            }
+        }
+    }
+    if (!processor) {
+        return std::nullopt;
+    }
+    std::string text;
+    for (const auto& item : found) {
+        text += item + "\n";
+    }
+    return text;
 }
 
 // Where a file would have to be created to be found in place of one of `dependencies`. For each

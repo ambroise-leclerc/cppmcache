@@ -509,6 +509,25 @@ cppmcache --cleanup        # or -c: evicts now, if the cache exceeds the limit
   removed after a day.
 - `cppmcache -s` shows the size of the cache and its limit; `--print-stats` gives both in bytes.
 
+## `-march=native` and the processor
+
+`-march=native`, `-mtune=native` and `-mcpu=native` mean the processor of the machine that compiles,
+which the text of the option does not say. The setup action makes compiler identities equal
+between machines (`CPPMCACHE_COMPILERCHECK=content`), and a remote cache is shared by machines
+of different generations: with the text alone, one could be served code that uses instructions
+the other lacks, and stops with `SIGILL`.
+
+For these options cppmcache asks the compiler what they stand for, with `-###`, which expands them
+without compiling anything, and puts the answer in the key: the processor, its features and, with
+GCC, the cache sizes. Two processors never share an entry, and two machines with the same one
+do. It costs one run of the compiler's driver per call, a few milliseconds; the answer is not
+kept in the cache directory, because it would travel with it to a machine of another processor.
+
+A compiler that does not say what the option stands for is passed through, with the reason `the
+compiler does not say what a native processor option stands for`. So is clang-cl, whose
+`-march=native` is not asked about (`native processor option with clang-cl`). MSVC has no such
+option: `/arch` and `/favor` name their target.
+
 ## When the cache directory cannot be used
 
 A cache never makes a build fail that the compiler alone would pass. The cache directory is checked
