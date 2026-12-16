@@ -34,6 +34,7 @@ import std;
 import cppmcache.bmi;
 import cppmcache.files;
 import cppmcache.hash;
+import cppmcache.macros;
 import cppmcache.proto;
 import cppmcache.reapi;
 
@@ -72,6 +73,8 @@ struct Config {
     int  remoteTimeoutMillis = 10'000;
     // Size beyond which the least recently used entries are evicted, in bytes. Zero: no limit.
     std::uintmax_t maxSize = std::uintmax_t{5} << 30;
+    // Macros of the command line that are left out of the key of a unit that does not use them.
+    std::vector<std::string> ignoreMacros;
 };
 
 // A size as CPPMCACHE_MAXSIZE takes it: a whole number of bytes, or followed by K, M, G or T, powers
@@ -267,6 +270,29 @@ Config loadConfig() {
              config.remoteCompression ? std::string{} : std::format("'{}' is not known (only 'zstd' is): uploads are not compressed", *compression));
     } else {
         note("CPPMCACHE_REMOTE_COMPRESSION", "none", false);
+    }
+    {
+        std::string list = environment("CPPMCACHE_IGNORE_MACROS").value_or("");
+        std::string refused;
+        std::ranges::replace(list, ';', ',');
+        std::ranges::replace(list, ' ', ',');
+        std::string kept;
+        for (const auto part : std::views::split(std::string_view{list}, ',')) {
+            const std::string_view name{part.begin(), part.end()};
+            if (name.empty()) {
+                continue;
+            }
+            if (!ignorableName(name)) {
+                refused += std::format("{}'{}'", refused.empty() ? "" : ", ", name);
+            } else if (!std::ranges::contains(config.ignoreMacros, name)) {
+                config.ignoreMacros.emplace_back(name);
+                kept += std::format("{}{}", kept.empty() ? "" : ",", name);
+            }
+        }
+        note("CPPMCACHE_IGNORE_MACROS",
+             kept,
+             !list.empty(),
+             refused.empty() ? std::string{} : std::format("{}: not the name of a macro that can be left out, and ignored", refused));
     }
     // Credentials are validated where they are used; here they are only said to be set.
     for (const char* name : {"CPPMCACHE_REMOTE_TOKEN", "CPPMCACHE_REMOTE_PASSWORD"}) {

@@ -19,6 +19,7 @@ add_executable(cppmcache_spec
     spec/SpecMain.cpp
     spec/HashSpec.cpp
     spec/ExplainSpec.cpp
+    spec/MacrosSpec.cpp
     spec/ProtoSpec.cpp
     spec/DriverSpec.cpp
     spec/MsvcSpec.cpp
@@ -218,6 +219,16 @@ add_test(NAME integration.settings
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-settings
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Settings.cmake)
 set_tests_properties(integration.settings PROPERTIES LABELS "integration;robustness")
+
+# CPPMCACHE_IGNORE_MACROS: a unit that does not use a listed macro hits whatever its value.
+add_test(NAME integration.ignore-macros
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-ignore-macros
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/IgnoreMacros.cmake)
+set_tests_properties(integration.ignore-macros PROPERTIES LABELS "integration;robustness")
 
 # A miss says what changed since the last entry of its object.
 add_test(NAME integration.explain

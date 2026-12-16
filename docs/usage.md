@@ -160,6 +160,30 @@ included, and the compiler is the next program of that name in the `PATH` that i
 there is none, the command fails. The settings are those of the environment variables. To manage the
 cache, call cppmcache by its own name.
 
+## Macros that change with every commit
+
+A commit hash or a build number defined on the command line of many targets makes all of them miss at
+every commit, although few files use it. Keeping the definition out of those targets is the best fix;
+where that cannot be done, name the macro:
+
+```sh
+export CPPMCACHE_IGNORE_MACROS=BUILD_SHA,BUILD_NUMBER
+```
+
+A unit that does not use a listed macro then shares its entry whatever the value. A unit that uses it
+is keyed with its value, as always. A macro is taken to be used when a file the compilation read, or
+another definition, writes its name, comments included, or what looks like a part of it to be pasted.
+**A name that a macro builds out of pieces in another way is not seen**: list only names that the code
+writes whole, or not at all.
+
+The list has no effect on a compilation where the macros are held by something that no scan reads: a
+unit that provides a module or writes or uses a precompiled header or a header unit, or an option that
+records macros or the command line in the object (`-g3`, `-fdebug-macro`, `-frecord-command-line`,
+CodeView with MSVC: `/Z7`, `/Zi`). Such units are keyed with every definition. With Clang, the BMI of
+a module unit records its definitions, so its importers can miss when it is compiled again with another
+value: keep the macro off the units that provide modules. Reserved names (`_X…`, `…__…`) and `NDEBUG`
+cannot be listed.
+
 ## Sharing a cache between locations
 
 By default the working directory and every absolute path of a command are part of its key, so two

@@ -64,6 +64,7 @@ void usage() {
     std::println("  CPPMCACHE_VERIFY                check the digest of every blob served (same values)");
     std::println("  CPPMCACHE_BASEDIR               absolute directory under which paths are made relative");
     std::println("  CPPMCACHE_COMPILERCHECK         'content': identify the compiler by its content");
+    std::println("  CPPMCACHE_IGNORE_MACROS         macros left out of the key of a unit that does not use them");
     std::println("  CPPMCACHE_REMOTE                URL of a remote cache");
     std::println("  CPPMCACHE_REMOTE_READ_ONLY      fetch from the remote cache, never publish (same values)");
     std::println("  CPPMCACHE_REMOTE_TIMEOUT_MS     time allowed for one remote operation");

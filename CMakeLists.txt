@@ -98,6 +98,7 @@ target_sources(cppmcache_core PUBLIC FILE_SET CXX_MODULES BASE_DIRS src FILES
     src/cppmcache/Files.cppm
     src/cppmcache/Proto.cppm
     src/cppmcache/Explain.cppm
+    src/cppmcache/Macros.cppm
     src/cppmcache/Json.cppm
     src/cppmcache/Reapi.cppm
     src/cppmcache/Store.cppm

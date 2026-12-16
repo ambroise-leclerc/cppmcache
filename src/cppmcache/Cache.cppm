@@ -12,6 +12,7 @@ import cppmcache.driver;
 import cppmcache.explain;
 import cppmcache.files;
 import cppmcache.hash;
+import cppmcache.macros;
 import cppmcache.process;
 import cppmcache.proto;
 import cppmcache.reapi;
@@ -50,6 +51,9 @@ struct ManifestEntry {
     std::string reportedModule;
     // MSVC: the header of each header unit imported, as its report names it, by module name.
     std::vector<std::pair<std::string, std::string>> headerUnitHeaders;
+    // The macros of CPPMCACHE_IGNORE_MACROS that the command defines and this unit uses, with the
+    // digest of their definitions. One that is not here is used by no file the compilation read.
+    std::vector<std::pair<std::string, Digest>> usedMacros;
 
     friend bool operator==(const ManifestEntry&, const ManifestEntry&) = default;
 };
@@ -85,6 +89,12 @@ std::string encodeManifest(const std::vector<ManifestEntry>& entries) {
             item.bytes(1, name);
             item.bytes(2, header);
             writer.message(6, item.take());
+        }
+        for (const auto& [name, definition] : entry.usedMacros) {
+            ProtoWriter item;
+            item.bytes(1, name);
+            item.message(2, encodeDigest(definition));
+            writer.message(7, item.take());
         }
         manifest.message(1, writer.take());
     }
@@ -149,7 +159,9 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
                 }
             }
             valid = valid && item.ok();
-            if (field->number == 1) {
+            if (field->number == 7) {
+                entry.usedMacros.emplace_back(std::move(text), std::move(digest));
+            } else if (field->number == 1) {
                 entry.dependencies.push_back({std::move(text), std::move(digest)});
             } else if (field->number == 2) {
                 entry.imports.push_back({std::move(text), std::move(digest), flag});
@@ -292,6 +304,9 @@ struct Context {
     Digest                    commandDigest{};
     std::vector<NameValue>    platform{};
     std::string               manifestKey{};
+    // The macros of CPPMCACHE_IGNORE_MACROS that the command defines, where they can be left out of
+    // the key, with the digest of their definitions.
+    std::map<std::string, Digest> ignorable{};
     // Where the time of the call went, phase by phase, for the log.
     std::chrono::system_clock::time_point startedAt  = std::chrono::system_clock::now();
     std::chrono::steady_clock::time_point started    = std::chrono::steady_clock::now();
@@ -378,6 +393,9 @@ struct Context {
                     tree.add(moduleTreeName("bmi-path", import.name), digestOf(found->second));
                 }
             }
+        }
+        for (const auto& [name, definition] : entry.usedMacros) {
+            tree.add("macro/" + name, definition);
         }
         // Whether a tested header exists changes the object without changing any dependency: two
         // entries that differ only there must not share an ActionResult. Only existence matters, so
@@ -1179,6 +1197,12 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
         })) {
         return false;
     }
+    for (const auto& [name, definition] : entry.usedMacros) {
+        const auto found = context.ignorable.find(name);
+        if (found == context.ignorable.end() || found->second != definition) {
+            return false;
+        }
+    }
     // Every recorded file is unchanged. A header created since, earlier in the search order, would
     // still change what the compiler reads, and a tested header created or removed would change the
     // result of the test: the entry is only valid if exactly the recorded files exist there.
@@ -1423,6 +1447,96 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
     }
 }
 
+// Records in the entry those of the macros left out of the key that the unit uses: named in a file it
+// read, or in the definition of another macro, and all of them where that cannot be told.
+bool recordUsedMacros(Context& context, ManifestEntry& entry) {
+    if (context.ignorable.empty()) {
+        return true;
+    }
+    // A unit that provides a module hands its macros to the BMI, which Clang records.
+    bool                  all = !entry.provides.empty();
+    std::vector<fs::path> files{context.sourceAbsolute};
+    for (const auto& dependency : entry.dependencies) {
+        files.push_back(absoluteNormal(context.cwd, dependency.path));
+    }
+    std::vector<std::string> contents;
+    for (const auto& file : files) {
+        const auto info = context.store.fileInfo(file);
+        if (!info) {
+            return false;
+        }
+        const std::string extension = file.extension().string();
+        // A precompiled header holds macros that no scan sees.
+        all = all || extension == ".gch" || extension == ".pch";
+        if (info->binary) {
+            continue;
+        }
+        auto content = readFile(file);
+        if (!content) {
+            return false;
+        }
+        contents.push_back(std::move(*content));
+    }
+    for (const auto& [name, definition] : context.ignorable) {
+        const bool used = all
+                          || std::ranges::any_of(context.invocation.macroDefinitions,
+                                                 [&](const std::string& other) {
+                                                     return definedName(other) != name && mentionsMacro(other, name);
+                                                 })
+                          || std::ranges::any_of(contents, [&](const std::string& content) {
+                                 return mentionsMacro(content, name);
+                             });
+        if (used) {
+            entry.usedMacros.emplace_back(name, definition);
+        }
+    }
+    return true;
+}
+
+// Whether the object or the BMI holds the macros of the command line, or the command line itself.
+bool recordsMacros(const Context& context) {
+    const auto& arguments = context.invocation.keyArguments;
+    if (msvcSyntax(context.kind)) {
+        // CodeView records the command line.
+        return std::ranges::any_of(arguments,
+                                   [](const std::string& argument) {
+                                       return argument == "/Z7" || argument == "-Z7" || argument == "/Zi" || argument == "/ZI";
+                                   })
+               || (context.kind == CompilerKind::clangCl && requestsDebugInformation(arguments));
+    }
+    return std::ranges::any_of(arguments, [](const std::string& argument) {
+        return (argument.starts_with("-g") && argument.ends_with("3")) || argument == "-fdebug-macro" || argument == "-grecord-command-line"
+               || argument == "-frecord-command-line" || argument == "-frecord-gcc-switches" || argument == "-dD" || argument == "-dM";
+    });
+}
+
+// The macros of CPPMCACHE_IGNORE_MACROS that the command defines, if they can be left out of its key:
+// not where the compilation writes or reads something that holds macros.
+std::map<std::string, Digest> ignorableMacros(const Context& context) {
+    const Invocation& invocation = context.invocation;
+    const bool        holds      = !invocation.moduleOutput.empty() || invocation.precompile || invocation.headerUnit || invocation.moduleOnly
+                       || invocation.writesPrecompiledHeader || invocation.createsMsvcPch || invocation.usesMsvcPch || invocation.sourceIsBmi
+                       || !invocation.unnamedModuleFiles.empty() || !invocation.includedPrecompiledHeaders.empty()
+                       || std::ranges::any_of(context.modules.files, [](const auto& module) {
+                              return isHeaderUnitName(module.first);
+                          });
+    std::map<std::string, std::string> definitions;
+    for (const auto& definition : invocation.macroDefinitions) {
+        const std::string_view name = definedName(definition);
+        if (std::ranges::contains(context.config.ignoreMacros, name)) {
+            definitions[std::string{name}] += definition + '\n';
+        }
+    }
+    std::map<std::string, Digest> result;
+    if (holds || recordsMacros(context)) {
+        return result;
+    }
+    for (const auto& [name, definition] : definitions) {
+        result.emplace(name, digestOf(definition));
+    }
+    return result;
+}
+
 // The key of the current command, as recorded for its object.
 KeyRecord keyRecord(const Context& context, const ManifestEntry& entry) {
     KeyRecord record;
@@ -1438,7 +1552,11 @@ KeyRecord keyRecord(const Context& context, const ManifestEntry& entry) {
     for (const auto& [name, value] : context.command.environment) {
         record.platform.emplace_back("env." + name, shortDigest(value));
     }
-    record.options     = namedOptions(context.invocation.keyArguments, msvcSyntax(context.kind));
+    std::vector<std::string> ignored;
+    for (const auto& [name, definition] : context.ignorable) {
+        ignored.push_back(name);
+    }
+    record.options     = namedOptions(withoutDefinitions(context.invocation.keyArguments, ignored, msvcSyntax(context.kind)), msvcSyntax(context.kind));
     record.source      = context.sourceDigest.hash;
     record.manifestKey = context.manifestKey;
     record.entry       = digestOf(encodeManifest({entry})).hash;
@@ -1499,6 +1617,12 @@ Reason entryDifference(const ManifestEntry& before, const ManifestEntry& after) 
     if (added || !dependencies.empty()) {
         return {"the headers read changed", added ? *added : dependencies.begin()->first};
     }
+    std::map<std::string, Digest> macros{before.usedMacros.begin(), before.usedMacros.end()};
+    for (const auto& [name, definition] : after.usedMacros) {
+        if (const auto found = macros.find(name); found != macros.end() && found->second != definition) {
+            return {std::format("option -D{}: value changed", name)};
+        }
+    }
     std::vector<std::string> left = before.knownShadows;
     std::vector<std::string> now  = after.knownShadows;
     std::ranges::sort(left);
@@ -1532,6 +1656,9 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
     }
     if (const auto value = firstDifference(before->platform, current.platform)) {
         const std::string& name = value->first;
+        if (name == "cppmcache.ignorable") {
+            return {"the macros of CPPMCACHE_IGNORE_MACROS that the command defines changed"};
+        }
         if (name == "cppmcache.cwd") {
             return {"the working directory changed"};
         }
@@ -2115,6 +2242,9 @@ int compileAndStore(Context& context) {
         }
     }
     entry.knownShadows = *shadows;
+    if (!recordUsedMacros(context, entry)) {
+        return uncacheable("unreadable dependency");
+    }
     context.phase("shadows");
 
     // Outputs: the object and the BMIs provided.
@@ -2589,8 +2719,20 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         context.platform.emplace_back("cppmcache.extra." + context.storedPath(absoluteNormal(context.cwd, file).generic_string()), info->digest.hash);
     }
 
+    // The listed macros leave the command: an entry holds those its unit uses (usedMacros). The names
+    // that left it stay in the key.
+    context.ignorable = ignorableMacros(context);
+    std::vector<std::string> ignored;
+    std::string              ignoredNames;
+    for (const auto& [name, definition] : context.ignorable) {
+        ignored.push_back(name);
+        ignoredNames += name + ',';
+    }
+    if (!ignored.empty()) {
+        context.platform.emplace_back("cppmcache.ignorable", ignoredNames);
+    }
     context.command.arguments.push_back(compilerReal.filename().string());
-    std::ranges::copy(invocation.keyArguments, std::back_inserter(context.command.arguments));
+    std::ranges::copy(withoutDefinitions(invocation.keyArguments, ignored, msvc), std::back_inserter(context.command.arguments));
     // The object records the name of its `.dwo` file, which follows the object's path, and with
     // coverage the absolute path of its `.gcda` file, while the `.gcno` file records the working
     // directory: those paths are part of the key.

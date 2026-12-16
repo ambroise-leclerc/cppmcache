@@ -23,6 +23,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - New: the input `explicit-save` of the setup action and the action
   `ambroise-leclerc/cppmcache/save`, to save the cache right after the build, even when a later step
   fails.
+- New: `CPPMCACHE_IGNORE_MACROS`, the macros of the command line that are left out of the key of a
+  unit that does not use them.
 - A miss says why: `-s` lists "Misses, by reason", `--print-stats` has `miss:<reason>` lines, and a
   `miss` line of the log ends with the reason, in a new last field.
 - **The setup action installs the release it belongs to by default**, and no longer the latest one.

@@ -209,6 +209,7 @@ Everything is set through environment variables, and the defaults suit a single 
 | `CPPMCACHE_DISABLE`           | run the compiler directly                                       |
 | `CPPMCACHE_RECACHE`           | ignore existing entries and replace them                        |
 | `CPPMCACHE_VERIFY`            | check the digest of every blob served, not only its size ([cost](docs/design.md#damaged-blobs)) |
+| `CPPMCACHE_IGNORE_MACROS`     | macros of the command line left out of the key of a unit that does not use them ([details](docs/usage.md#macros-that-change-with-every-commit)) |
 
 The four switches (`CPPMCACHE_DISABLE`, `CPPMCACHE_RECACHE`, `CPPMCACHE_VERIFY`,
 `CPPMCACHE_REMOTE_READ_ONLY`) are off when unset or set to `0`, `false`, `no` or `off`, in any case,
