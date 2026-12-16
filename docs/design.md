@@ -66,7 +66,7 @@ another process is restoring makes that restoration fail, and the compiler runs 
 
 ## Compressed blobs
 
-A blob is stored zstd-compressed (level 1, `cas/ab/<hash>.zst`) unless the file system of the cache
+A blob is stored zstd-compressed (level 1, one frame for every 4 MiB, `cas/ab/<hash>.zst`) unless the file system of the cache
 can clone a file, in which case it is stored as it is (`cas/ab/<hash>`). `CPPMCACHE_COMPRESSION`
 forces one or the other. The digest is that of the content in both forms, so keys, ActionResults and
 the remote protocol are the same, and a directory may hold both. A blob below 512 bytes, or one that
@@ -74,8 +74,8 @@ would not shrink by a tenth, stays as it is.
 
 The default follows the [measurements](measurements.md#compression-of-the-local-cache). Compression
 made the cache of a build of MduX about 3.5 times smaller and did not change the time of a build of
-hits beyond the spread of its runs, on ext4 or on XFS. A hit on a large BMI does cost more: about
-65 ms for GCC's `std`, once per build. Where the file system clones (XFS with
+hits beyond the spread of its runs, on ext4 or on XFS. A hit on a large BMI does cost more: 25 to
+30 ms for GCC's `std`, once per build, and twice that when no processor is free. Where the file system clones (XFS with
 `reflink`, Btrfs, APFS), a file restored from a blob stored as it is shares the blob's blocks: each
 build folder filled from the cache then costs next to no room, whereas from a compressed blob it
 costs its full size again, which is more than compression saved. So cppmcache asks the file system
@@ -84,8 +84,9 @@ another file system than the cache gets a copy either way; the cache is then lar
 be, and `CPPMCACHE_COMPRESSION=zstd` is the better setting. The setup action sets it, because what
 it saves is limited in size and a job restores it into one checkout.
 
-The frame of a compressed blob records the size of its content, which is compared with the digest's
-before a hit, as the size of the file is for a blob stored as it is, and carries a checksum, which
+The frames of a large blob are decompressed side by side, which takes most of the cost of a hit on
+a large BMI away. Each records the size of its content, and their sum is compared with the digest's
+before a hit, as the size of the file is for a blob stored as it is; each carries a checksum, which
 is verified when the blob is restored.
 
 ## Damaged blobs

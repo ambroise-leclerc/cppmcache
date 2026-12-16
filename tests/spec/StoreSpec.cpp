@@ -541,6 +541,28 @@ const speclab::Register compressedBlobs{
                       store.casPut(text);
                       checks.expect(fs::exists(store.casPath(packed)), "without compression, stored as it is");
 
+                      // A large blob is several frames, decompressed side by side.
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
+                      std::string large;
+                      for (int line = 0; large.size() < std::size_t{10} << 20; ++line) {
+                          large += std::format("line {} of a large blob\n", line);
+                      }
+                      const Digest big = store.casPut(large);
+                      checks.expect(fs::exists(store.compressedPath(big)) && store.casUsable(big, true) && store.casRead(big) == large,
+                                    "a large blob reads back");
+                      checks.expect(store.casRestore(big, restored, true) && read(restored) == large, "and is restored");
+                      std::string frames = read(store.compressedPath(big));
+                      // The first four bytes of a frame: the last occurrence starts the last one.
+                      const auto lastFrame = frames.rfind("\x28\xb5\x2f\xfd");
+                      write(store.compressedPath(big), std::string_view{frames}.substr(0, lastFrame));
+                      bool cut = false;
+                      checks.expect(lastFrame > 0 && !store.casUsable(big, false, &cut) && cut, "one cut between two frames is refused");
+                      store.casPut(large);
+                      frames                    = read(store.compressedPath(big));
+                      frames[frames.size() / 2] = static_cast<char>(frames[frames.size() / 2] ^ 1);
+                      write(store.compressedPath(big), frames);
+                      checks.expect(!store.casRestore(big, restored) && !store.casHas(big), "and so is one altered in a later frame");
+
                       // A replacement rewrites both forms, and one that fails keeps what is there.
                       store.compressBlobs(cppmcache::BlobCompression::zstd);
                       write(store.compressedPath(packed), "damaged");

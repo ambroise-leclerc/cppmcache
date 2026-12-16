@@ -1719,7 +1719,7 @@ private:
         if (content.size() < smallestCompressed) {
             return std::nullopt;
         }
-        std::string compressed(static_cast<std::size_t>(compression::bound(content.size())), '\0');
+        std::string compressed(static_cast<std::size_t>(compression::packBound(content.size())), '\0');
         const auto  size = compression::pack(content.data(), content.size(), compressed.data(), compressed.size(), 1);
         if (size < 0 || static_cast<std::size_t>(size) >= content.size() / 10 * 9) {
             return std::nullopt;

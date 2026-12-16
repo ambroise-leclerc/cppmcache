@@ -6,9 +6,53 @@
  */
 #include "Compression.hpp"
 
+#include <algorithm>
+#include <atomic>
+#include <thread>
+#include <vector>
+
 #include <zstd.h>
 
 namespace cppmcache::compression {
+namespace {
+
+// The content of one frame of a local blob.
+constexpr unsigned long long blockSize = 4ULL << 20;
+
+// More threads than this gain nothing on the largest BMIs, and a build keeps the processors busy.
+constexpr unsigned mostThreads = 8;
+
+struct Frame {
+    const char* input;
+    size_t      size;
+    size_t      at;  // where its content goes
+    size_t      content;
+};
+
+// Gives every frame of `input` to `visit`: the size of their content, or -1 if `input` is anything
+// but whole frames that record it, or `visit` refuses one.
+template <class Visit>
+long long forEachFrame(const char* input, unsigned long long size, Visit visit) noexcept {
+    size_t             left  = static_cast<size_t>(size);
+    unsigned long long total = 0;
+    while (left > 0) {
+        const size_t frame = ZSTD_findFrameCompressedSize(input, left);
+        if (ZSTD_isError(frame) != 0U) {
+            return -1;
+        }
+        const unsigned long long content = ZSTD_getFrameContentSize(input, left);
+        if (content == ZSTD_CONTENTSIZE_UNKNOWN || content == ZSTD_CONTENTSIZE_ERROR || content > (1ULL << 62) - total
+            || !visit(Frame{input, frame, static_cast<size_t>(total), static_cast<size_t>(content)})) {
+            return -1;
+        }
+        total += content;
+        input += frame;
+        left  -= frame;
+    }
+    return size == 0 ? -1 : static_cast<long long>(total);
+}
+
+}  // namespace
 
 bool available() noexcept {
     return true;
@@ -23,6 +67,11 @@ long long compress(const char* input, unsigned long long size, char* output, uns
     return ZSTD_isError(written) != 0U ? -1 : static_cast<long long>(written);
 }
 
+unsigned long long packBound(unsigned long long size) noexcept {
+    const unsigned long long rest = size % blockSize;
+    return size / blockSize * ZSTD_compressBound(blockSize) + (rest != 0 || size == 0 ? ZSTD_compressBound(static_cast<size_t>(rest)) : 0);
+}
+
 long long pack(const char* input, unsigned long long size, char* output, unsigned long long capacity, int level) noexcept {
     ZSTD_CCtx* context = ZSTD_createCCtx();
     if (context == nullptr) {
@@ -30,26 +79,65 @@ long long pack(const char* input, unsigned long long size, char* output, unsigne
     }
     ZSTD_CCtx_setParameter(context, ZSTD_c_compressionLevel, level);
     ZSTD_CCtx_setParameter(context, ZSTD_c_checksumFlag, 1);
-    const size_t written = ZSTD_compress2(context, output, static_cast<size_t>(capacity), input, static_cast<size_t>(size));
+    unsigned long long read    = 0;
+    unsigned long long written = 0;
+    bool               failed  = false;
+    do {
+        const auto   block = static_cast<size_t>(std::min(blockSize, size - read));
+        const size_t frame = ZSTD_compress2(context, output + written, static_cast<size_t>(capacity - written), input + read, block);
+        failed             = ZSTD_isError(frame) != 0U;
+        read              += block;
+        written           += failed ? 0 : frame;
+    } while (!failed && read < size);
     ZSTD_freeCCtx(context);
-    return ZSTD_isError(written) != 0U ? -1 : static_cast<long long>(written);
+    return failed ? -1 : static_cast<long long>(written);
 }
 
 long long frameContentSize(const char* input, unsigned long long size) noexcept {
-    const size_t frame = ZSTD_findFrameCompressedSize(input, static_cast<size_t>(size));
-    if (ZSTD_isError(frame) != 0U || frame != static_cast<size_t>(size)) {
-        return -1;
-    }
-    const unsigned long long content = ZSTD_getFrameContentSize(input, static_cast<size_t>(size));
-    if (content == ZSTD_CONTENTSIZE_UNKNOWN || content == ZSTD_CONTENTSIZE_ERROR) {
-        return -1;
-    }
-    return static_cast<long long>(content);
+    return forEachFrame(input, size, [](const Frame&) {
+        return true;
+    });
 }
 
 long long unpack(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept {
-    const size_t written = ZSTD_decompress(output, static_cast<size_t>(capacity), input, static_cast<size_t>(size));
-    return ZSTD_isError(written) != 0U ? -1 : static_cast<long long>(written);
+    try {
+        std::vector<Frame> frames;
+        const long long    total = forEachFrame(input, size, [&](const Frame& frame) {
+            if (frame.at + frame.content > capacity) {
+                return false;
+            }
+            frames.push_back(frame);
+            return true;
+        });
+        if (total < 0) {
+            return -1;
+        }
+        std::atomic<size_t> next{0};
+        std::atomic<bool>   failed{false};
+        const auto          work = [&]() noexcept {
+            for (size_t i = next++; i < frames.size() && !failed; i = next++) {
+                const Frame& frame = frames[i];
+                if (ZSTD_decompress(output + frame.at, frame.content, frame.input, frame.size) != frame.content) {
+                    failed = true;
+                }
+            }
+        };
+        {
+            const size_t              threads = std::min<size_t>(frames.size(), std::clamp(std::thread::hardware_concurrency(), 1U, mostThreads));
+            std::vector<std::jthread> helpers;
+            try {
+                while (helpers.size() + 1 < threads) {
+                    helpers.emplace_back(work);
+                }
+            } catch (...) {
+                // No thread to be had: this one decompresses what the others do not take.
+            }
+            work();
+        }
+        return failed ? -1 : total;
+    } catch (...) {
+        return -1;
+    }
 }
 
 long long decompress(const char* input, unsigned long long size, unsigned long long limit, Grow grow, void* owner) noexcept {

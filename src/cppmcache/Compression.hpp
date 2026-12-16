@@ -22,16 +22,24 @@ unsigned long long bound(unsigned long long size) noexcept;
 // written, or -1 on failure.
 long long compress(const char* input, unsigned long long size, char* output, unsigned long long capacity, int level) noexcept;
 
-// Like compress(), with a checksum of the content in the frame, which decompress() verifies: for a
-// blob that stays on a disk.
+// What a local blob is stored as: one zstd frame for every 4 MiB of content, each with a checksum,
+// so that the frames of a large BMI can be decompressed side by side. Concatenated frames are a
+// valid zstd stream.
+
+// The largest size that pack() can produce from `size` bytes.
+unsigned long long packBound(unsigned long long size) noexcept;
+
+// Compresses into `output`, which holds `capacity` bytes. Returns the size written, or -1 on
+// failure.
 long long pack(const char* input, unsigned long long size, char* output, unsigned long long capacity, int level) noexcept;
 
-// The size of the content of `input` if it is exactly one whole frame that records it, or -1: a file
-// cut short, or followed by anything, is not. Nothing is decompressed.
+// The size of the content of `input` if it is whole frames that record theirs, and nothing else, or
+// -1: a file cut inside a frame, or followed by anything, is not. One cut between two frames gives
+// a smaller size than the content had. Nothing is decompressed.
 long long frameContentSize(const char* input, unsigned long long size) noexcept;
 
-// Decompresses into `output`, whose `capacity` is the size the frame records, in one pass: the
-// size of the output, or -1 for a damaged frame or one whose checksum does not match.
+// Decompresses into `output`, whose `capacity` is the size the frames record, several frames at a
+// time: the size of the output, or -1 for a damaged frame or one whose checksum does not match.
 long long unpack(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept;
 
 // Asks the caller for a buffer of `size` bytes that keeps what the previous one held; null if

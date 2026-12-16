@@ -428,10 +428,19 @@ The limit of the cache counts the blobs and the entries: the whole cache of MduX
 compilation alone (`-std=c++23 -O2 -g`, a BMI of 32 MB, 9.5 MB of blobs once compressed against
 33 MB), medians of 21 hits:
 
-| File system | none | zstd |
-|---|---:|---:|
-| ext4 | 48 ms | 107 ms |
-| XFS | 38 ms | 103 ms |
+| File system | none | zstd | zstd, on one processor |
+|---|---:|---:|---:|
+| ext4 | 50 ms | 73 ms | 103 ms |
+| XFS | 37 ms | 69 ms | not measured |
 
-Of the difference, about 50 ms are in the restoration: the decompressed file has to be written,
-where it was copied, or cloned on XFS. A build pays it once per such BMI.
+A compressed blob is one zstd frame for every 4 MiB, decompressed by up to 8 threads. Pinned to one
+processor (`taskset -c 0`), which is what a build that keeps every processor busy comes closest to,
+the threads gain nothing and the hit takes what a single frame took, 107 ms. The rest of the
+difference is that the file has to be written, where it was copied, or cloned on XFS. A build pays
+this once per such BMI; blobs of a few hundred KB, which are most of them, decompress in under a
+millisecond.
+
+Before the frames, a decompression of this BMI took 30 ms out of a restoration of 43 ms; in eight
+frames it takes 5 ms out of 17 ms (measured outside cppmcache, against 11.5 ms to write the file
+alone). zstd's assembly decoder, which the build leaves out, and the faster levels `--fast=1` to
+`--fast=7` changed these times by less than 10 ms, and the faster levels compress less.
