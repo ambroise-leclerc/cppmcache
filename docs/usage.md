@@ -180,6 +180,48 @@ same location only. The scans of clang-cl are not cached.
 could shadow them, which for many headers can cost more than the scan
 ([measurements](measurements.md#scans-for-module-dependencies)).
 
+## Commands other than compilations
+
+Code generators, shader compilers and asset converters run again in every fresh build directory. When
+such a command is deterministic, its result can be cached like that of a compilation:
+
+```sh
+cppmcache run --input recipe.toml --input-list inputs.txt --output report.json --env LANG \
+    -- tool recipe.toml -o report.json
+```
+
+**Nothing is guessed, unlike for a compiler: what is not declared is not tracked.** A file the command
+reads that is not declared gives a stale result, silently. The key holds:
+
+- the program, by the digest of its executable, the name it is called by and its path, and its
+  arguments. The interpreter of a script, and the
+  libraries and data that a program loads, are inputs to declare when they can change;
+- the content of each `--input`, of each `--input-list` and of each file it names, one per line;
+- the value of each variable named with `--env`, or that it is not set. The command still sees the whole
+  environment;
+- the names of the outputs, and the working directory: a result is shared between builds at the same
+  location.
+
+A hit writes the outputs and replays the standard output and error. Only a command that exits with 0
+and writes every declared output is stored: the outputs it had are set aside while it runs, and put
+back if it writes none. The command therefore starts without its outputs, as in a fresh build
+directory: one that updates a file in place cannot be cached. `CPPMCACHE_RECACHE` runs the command every time, `CPPMCACHE_DISABLE` leaves the
+cache out, and the remote cache is used as for compilations. A command that cannot be cached, a missing
+input for instance, is run and counted as passed through.
+
+`--check` runs the command even when its result is cached, and fails if an output differs from the
+cached one: it shows a command that is not deterministic, or an input that was forgotten. It can only
+show what differs on the machine and at the time it runs. Do not replay a step whose execution is the
+point, such as a verification that serves as evidence.
+
+With CMake, put it in front of a custom command:
+
+```cmake
+add_custom_command(OUTPUT report.json
+    COMMAND cppmcache run --input "${recipe}" --output report.json -- $<TARGET_FILE:tool> "${recipe}"
+    DEPENDS tool "${recipe}")
+```
+
 ## Macros that change with every commit
 
 A commit hash or a build number defined on the command line of many targets makes all of them miss at

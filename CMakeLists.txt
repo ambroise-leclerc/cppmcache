@@ -109,7 +109,8 @@ target_sources(cppmcache_core PUBLIC FILE_SET CXX_MODULES BASE_DIRS src FILES
     src/cppmcache/Hpack.cppm
     src/cppmcache/Grpc.cppm
     src/cppmcache/Remote.cppm
-    src/cppmcache/Cache.cppm)
+    src/cppmcache/Cache.cppm
+    src/cppmcache/Run.cppm)
 cppmcache_configure_target(cppmcache_core)
 
 # The transport of the remote cache is built on stdnet (https://github.com/ambroise-leclerc/stdnet),

@@ -8,6 +8,7 @@ import std;
 import cppmcache.cache;
 import cppmcache.http;
 import cppmcache.process;
+import cppmcache.run;
 import cppmcache.store;
 
 namespace {
@@ -46,6 +47,9 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 4> remedies{
 void usage() {
     std::println("Usage:");
     std::println("  cppmcache [key=value...] <compiler> [arguments...]   compiles through the cache");
+    std::println("  cppmcache run [options] -- <command> [arguments...]  caches a command whose inputs and");
+    std::println("                                  outputs are declared: --input <file>, --input-list <file>,");
+    std::println("                                  --output <file>, --env <name>, --check");
     std::println("  cppmcache -s | --show-stats     shows the statistics");
     std::println("  cppmcache --print-stats         statistics in 'name<TAB>value' format");
     std::println("  cppmcache --show-config         shows each setting, its value and where it comes from");
@@ -261,6 +265,15 @@ int run(int argc, char** argv) {
     if (first == "-C" || first == "--clear") {
         cppmcache::Store{config.directory}.clear();
         return 0;
+    }
+    if (first == "run") {
+        std::string problem;
+        const auto  request = cppmcache::parseRun(std::span{arguments}.subspan(1), problem);
+        if (!request) {
+            std::println(std::cerr, "cppmcache: run: {}", problem);
+            return 2;
+        }
+        return cppmcache::runDeclared(config, *request);
     }
     return cppmcache::runCompiler(config, arguments);
 }
