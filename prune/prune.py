@@ -21,8 +21,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# The key of the setup action: its prefix, then the run that saved it.
-KEY = re.compile(r"^(cppmcache-.*-)(\d+)-(\d+)$")
+# The key of the setup action: the platform, the compiler with the digest of its version, the
+# cache-key input, then the run that saved it. Anything else of the repository is left alone.
+KEY = re.compile(r"^(cppmcache-(?:Linux|Windows|macOS)-(?:X86|X64|ARM|ARM64)-"
+                 r"(?:any-compiler|[A-Za-z0-9._+-]+-[0-9a-f]{12})-.*-)(\d+)-(\d+)$")
 
 
 def request(method, url, token):

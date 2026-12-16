@@ -39,6 +39,8 @@ CACHES = [
     cache(7, OLD + "80-1", 41, accessed=31),
     # Not the setup action's.
     cache(8, "cppmcache-fuzz-corpus", 50, accessed=50),
+    cache(9, "cppmcache-build-123-1", 50, accessed=50),
+    cache(10, "cppmcache-build-124-1", 1),
     # Enough others for a second page.
     *[cache(1000 + index, f"cppmcache-macOS-ARM64-any-compiler-j{index}-{index + 1}-1", 1) for index in range(100)],
 ]
@@ -97,7 +99,7 @@ def main():
     expect("with unused-days", (status, deleted), (0, [1, 2, 6, 7]), output)
     status, output, deleted = prune(script, url, CPPMCACHE_PRUNE_DRY_RUN="true")
     expect("dry run", (status, deleted), (0, []), output)
-    if "3 of 108 caches to delete" not in output:
+    if "3 of 110 caches to delete" not in output:
         sys.exit(f"the dry run does not say what it would delete:\n{output}")
     status, output, deleted = prune(script, url, GITHUB_TOKEN="wrong")
     expect("refused", (status, deleted), (1, []), output)
