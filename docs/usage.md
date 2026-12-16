@@ -555,7 +555,7 @@ see.
 
 Clang also reads files that the command does not name, such as `clang++.cfg` beside the compiler or
 in the directories its build sets for the system and the user. cppmcache asks each Clang once where
-those are, and puts the name and content of every `.cfg` file there, and of the files they include,
+those are, and puts the path and content of every `.cfg` file there, and of the files they include,
 in the key: changing one compiles again. A file whose options would pass a command through, or add an
 input or an output (a module file, `-include`, `-gsplit-dwarf`…), passes every compilation of that
 compiler through, counted under `option in a Clang configuration file`.

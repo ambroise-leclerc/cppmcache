@@ -724,7 +724,7 @@ std::optional<std::string> nativeProcessor(Context& context) {
 
 // What the configuration files of Clang that a command does not name bring to it.
 struct ClangConfiguration {
-    std::string              digest;            // of the names and contents of the files, empty if there are none
+    std::string              digest;            // of the paths and contents of the files, empty if there are none
     std::vector<std::string> macroDefinitions;  // the macros they define, to be examined like those of the command
 };
 
@@ -783,7 +783,9 @@ std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, c
         if (!text) {
             return refused(file, "unreadable");
         }
-        hasher.field(file.filename().string()).field(*text);
+        // The whole path: <CFGDIR> and relative includes make the same text name other files
+        // elsewhere.
+        hasher.field(file.generic_string()).field(*text);
         const auto include = [&](const std::string& name) {
             fs::path included{name};
             if (included.is_relative()) {
