@@ -150,7 +150,7 @@ int runAsCompiler(const std::filesystem::path& invoked, std::vector<std::string>
     const cppmcache::Config config = cppmcache::loadConfig();
     cppmcache::Store        store{config.directory};
     const auto              compiler = cppmcache::findProgram(name, [&](const std::filesystem::path& program) {
-        return cppmcache::runsCppmcache(config.disable ? nullptr : &store, program);
+        return cppmcache::runsCppmcache(store, program);
     });
     if (!compiler) {
         std::println(std::cerr,

@@ -2069,8 +2069,8 @@ std::string compilerVersionText(Store& store, const fs::path& compiler) {
 
 // Whether running `program` would run cppmcache again: a link to one, or a copy of one under another
 // name, of this version or not. Reading a compiler's executable to find out takes longer than a hit,
-// so the answer is memoised in `store`, if one is given, by the path, size and date of the file.
-bool runsCppmcache(Store* store, const fs::path& program) {
+// so the answer is memoised in `store` by the path, size and date of the file.
+bool runsCppmcache(Store& store, const fs::path& program) {
     std::error_code error;
     const fs::path  target = fs::canonical(program, error);
     if (error) {
@@ -2087,15 +2087,11 @@ bool runsCppmcache(Store* store, const fs::path& program) {
     const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count();
     const auto key =
         KeyHasher{}.field("cppmcache-executable").field(target.generic_string()).field(std::to_string(size)).field(std::to_string(nanoseconds)).finishHex();
-    if (store != nullptr) {
-        if (const auto known = store->searchPathGet(key)) {
-            return *known == "yes";
-        }
+    if (const auto known = store.searchPathGet(key)) {
+        return *known == "yes";
     }
     const bool marked = holdsCppmcacheMarker(target);
-    if (store != nullptr) {
-        store->searchPathPut(key, marked ? "yes" : "no");
-    }
+    store.searchPathPut(key, marked ? "yes" : "no");
     return marked;
 }
 
@@ -2136,10 +2132,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // A link to cppmcache named as the compiler, as `cppmcache /links/g++` finds it: the compiler is
     // the one behind it. Compiled through the link, the key would identify cppmcache.
     Store store{config.directory};
-    // A disabled cache is not written to, not even to remember what an executable is.
-    Store* const memo    = config.disable ? nullptr : &store;
-    const auto   another = [&](const fs::path& program) {
-        return runsCppmcache(memo, program);
+    // Also with the cache disabled: reading a compiler's executable at every call would slow the
+    // build that the switch is meant to leave alone.
+    const auto another = [&](const fs::path& program) {
+        return runsCppmcache(store, program);
     };
     if (const auto named = findProgram(original.front()); named && !namesCppmcache(*named) && another(*named)) {
         const std::string name     = named->filename().string();
