@@ -221,6 +221,11 @@ struct RunCall {
             } else {
                 fs::permissions(destination, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
             }
+            // With other permissions, this is not the output of the command.
+            if (error) {
+                whole = false;
+                break;
+            }
 #endif
         }
         if (!whole) {
