@@ -2511,7 +2511,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
 
     store.replaceBlobs(config.recache);
-    store.compressBlobs(config.compressBlobs);
+    store.compressBlobs(config.blobCompression);
     Context context{.store = store, .config = config, .cwd = fs::current_path()};
     // A setting that cannot be read is ignored, and said in the log: a warning on every compilation
     // would flood a build. `cppmcache -s` and `--show-config` say it too.

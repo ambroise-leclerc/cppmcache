@@ -229,6 +229,9 @@ runs:
           echo "CPPMCACHE_DIR=$(native "$cache_directory")"
           # Runners of the same image have the same compiler, but not always with the same dates.
           echo "CPPMCACHE_COMPILERCHECK=content"
+          # The cache is saved within a limit, and a job restores it into one checkout: the room
+          # compression saves is worth more here than the clones of a file system such as APFS.
+          echo "CPPMCACHE_COMPRESSION=zstd"
           if [ -n "$CPPMCACHE_SETUP_BASE" ]; then echo "CPPMCACHE_BASEDIR=${CPPMCACHE_SETUP_BASE}"; fi
           if [ -n "$CPPMCACHE_SETUP_REMOTE" ]; then echo "CPPMCACHE_REMOTE=${CPPMCACHE_SETUP_REMOTE}"; fi
           if [ -n "$CPPMCACHE_SETUP_MAX_SIZE" ]; then echo "CPPMCACHE_MAXSIZE=${CPPMCACHE_SETUP_MAX_SIZE}"; fi

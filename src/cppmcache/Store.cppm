@@ -53,6 +53,10 @@ struct SettingReport {
     std::string problem;  // not empty: the value cannot be read, and is ignored
 };
 
+// Whether the blobs of the local cache are stored zstd-compressed. `automatic`: unless the file
+// system of the cache can clone.
+enum class BlobCompression { automatic, zstd, none };
+
 struct Config {
     // Every setting that cppmcache reads, in the order `--show-config` shows them.
     std::vector<SettingReport> settings;
@@ -70,8 +74,8 @@ struct Config {
     std::string remoteUrl;
     // A PEM file of the only roots trusted over https, empty for the system's.
     std::string remoteAuthorities;
-    // Blobs of the local cache are stored zstd-compressed (CPPMCACHE_COMPRESSION).
-    bool compressBlobs = true;
+    // How the local cache stores its blobs (CPPMCACHE_COMPRESSION).
+    BlobCompression blobCompression = BlobCompression::automatic;
     // Content blobs are uploaded zstd-compressed (CPPMCACHE_REMOTE_COMPRESSION=zstd).
     bool remoteCompression   = false;
     bool remoteReadOnly      = false;
@@ -266,14 +270,16 @@ Config loadConfig() {
         note("CPPMCACHE_REMOTE_TIMEOUT_MS", std::to_string(config.remoteTimeoutMillis), false);
     }
     if (const auto compression = environment("CPPMCACHE_COMPRESSION")) {
-        config.compressBlobs  = *compression != "none";
-        const bool understood = *compression == "none" || *compression == "zstd";
+        config.blobCompression = *compression == "zstd" ? BlobCompression::zstd : *compression == "none" ? BlobCompression::none : BlobCompression::automatic;
+        const bool understood  = *compression == "none" || *compression == "zstd" || *compression == "auto";
         note("CPPMCACHE_COMPRESSION",
-             config.compressBlobs ? "zstd" : "none",
+             config.blobCompression == BlobCompression::zstd   ? "zstd"
+             : config.blobCompression == BlobCompression::none ? "none"
+                                                               : "auto",
              true,
-             understood ? std::string{} : std::format("'{}' is not known ('zstd' and 'none' are): blobs are compressed", *compression));
+             understood ? std::string{} : std::format("'{}' is not known ('zstd', 'none' and 'auto' are): the file system decides", *compression));
     } else {
-        note("CPPMCACHE_COMPRESSION", "zstd", false);
+        note("CPPMCACHE_COMPRESSION", "auto", false);
     }
     config.remoteAuthorities = environment("CPPMCACHE_REMOTE_CA_CERT").value_or("");
     note("CPPMCACHE_REMOTE_CA_CERT", config.remoteAuthorities, !config.remoteAuthorities.empty());
@@ -952,10 +958,12 @@ public:
         return shard("cas", digest.hash).concat(".zst");
     }
 
-    // Stores every later blob compressed when that gains enough. What is already there is read in
-    // either form.
-    void compressBlobs(bool compress) {
-        compressBlobs_ = compress;
+    // Whether later blobs are stored compressed, when that gains enough. What is already there is
+    // read in either form. `automatic` compresses unless the file system of the cache can clone:
+    // there, a file restored from a blob stored as it is shares its data, which a compressed blob
+    // does not allow.
+    void compressBlobs(BlobCompression compression) {
+        compression_ = compression;
     }
 
     bool casHas(const Digest& digest) const {
@@ -1048,7 +1056,7 @@ public:
                 }
             }
         }
-        if (compressBlobs_) {
+        if (compresses()) {
             if (const auto compressed = pack(content)) {
                 writeAtomic(compressedPath(digest), *compressed);
                 fs::remove(casPath(digest), error);
@@ -1483,6 +1491,25 @@ public:
     }
 
 private:
+    // Asked of the file system once, by cloning a file of the cache, and only when a blob is
+    // about to be written.
+    bool compresses() {
+        if (compression_ != BlobCompression::automatic) {
+            return compression_ == BlobCompression::zstd;
+        }
+        if (!canClone_) {
+            std::error_code error;
+            fs::create_directories(root_ / "cas", error);
+            const fs::path source = siblingTemporary(root_ / "cas" / "probe");
+            const fs::path clone  = siblingTemporary(root_ / "cas" / "probe");
+            writeAtomic(source, "probe of a file system that clones");
+            canClone_ = cloneFile(source, clone);
+            fs::remove(source, error);
+            fs::remove(clone, error);
+        }
+        return !*canClone_;
+    }
+
     // Whether a file can be created in `directory`.
     bool probeDirectory(const fs::path& directory) {
         const fs::path probe = directory / (uniqueName() + ".probe");
@@ -1682,21 +1709,18 @@ private:
         if (size < 0 || compression::frameContentSize(compressed.data(), compressed.size()) != size) {
             return std::nullopt;
         }
+        // The size is known and was checked: one pass into a buffer of that size, which costs a
+        // large BMI a third of what growing one does.
         std::string content;
-        const auto  grow = +[](void* owner, unsigned long long capacity) noexcept -> char* {
-            auto& buffer = *static_cast<std::string*>(owner);
-            try {
-                buffer.resize(static_cast<std::size_t>(capacity));
-            } catch (...) {
-                return nullptr;
-            }
-            return buffer.data();
-        };
-        const auto written = compression::decompress(compressed.data(), compressed.size(), static_cast<unsigned long long>(size), grow, &content);
-        if (written != size) {
+        bool        whole = false;
+        content.resize_and_overwrite(static_cast<std::size_t>(size), [&](char* output, std::size_t capacity) {
+            const auto written = compression::unpack(compressed.data(), compressed.size(), output, capacity);
+            whole              = std::cmp_equal(written, capacity);
+            return whole ? capacity : 0;
+        });
+        if (!whole) {
             return std::nullopt;
         }
-        content.resize(static_cast<std::size_t>(written));
         return content;
     }
 
@@ -1892,14 +1916,15 @@ private:
     // What counts as the current build where none was marked.
     static constexpr std::chrono::seconds unmarkedBuild{3600};
 
-    fs::path       root_;
-    bool           replaceBlobs_  = false;
-    bool           compressBlobs_ = false;
-    bool           readOnly_      = false;
-    fs::path       captureDirectory_;          // set by check() when the cache directory holds no file
-    std::string    lastProbeError_;
-    bool           lastProbeRefused_ = false;  // the last probe failed for want of permission
-    std::uintmax_t written_          = 0;      // bytes this process added to the cache, not counted in `size/added` yet
+    fs::path            root_;
+    bool                replaceBlobs_ = false;
+    BlobCompression     compression_  = BlobCompression::none;
+    std::optional<bool> canClone_;
+    bool                readOnly_ = false;
+    fs::path            captureDirectory_;          // set by check() when the cache directory holds no file
+    std::string         lastProbeError_;
+    bool                lastProbeRefused_ = false;  // the last probe failed for want of permission
+    std::uintmax_t      written_          = 0;      // bytes this process added to the cache, not counted in `size/added` yet
 };
 
 }  // namespace cppmcache

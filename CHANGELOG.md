@@ -23,6 +23,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   that name ([docs/usage.md](docs/usage.md#under-the-name-of-the-compiler)). Before, the compiler's
   `-c` was read as `--cleanup`, and nothing was compiled. A copy renamed so that it no longer begins
   with `cppmcache` has to be renamed back.
+- The blobs of the local cache are stored zstd-compressed, except where the file system of the
+  cache can clone files (`CPPMCACHE_COMPRESSION`, `zstd`, `none` or `auto`). zstd is therefore part
+  of every build of cppmcache, also with `CPPMCACHE_REMOTE=OFF`. The setup action compresses.
 - Entries stored by earlier versions are not served: the first build compiles everything again.
 - New: the input `explicit-save` of the setup action and the action
   `ambroise-leclerc/cppmcache/save`, to save the cache right after the build, even when a later step

@@ -47,6 +47,11 @@ long long frameContentSize(const char* input, unsigned long long size) noexcept 
     return static_cast<long long>(content);
 }
 
+long long unpack(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept {
+    const size_t written = ZSTD_decompress(output, static_cast<size_t>(capacity), input, static_cast<size_t>(size));
+    return ZSTD_isError(written) != 0U ? -1 : static_cast<long long>(written);
+}
+
 long long decompress(const char* input, unsigned long long size, unsigned long long limit, Grow grow, void* owner) noexcept {
     ZSTD_DCtx* context = ZSTD_createDCtx();
     if (context == nullptr) {

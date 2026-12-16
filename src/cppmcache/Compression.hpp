@@ -30,6 +30,10 @@ long long pack(const char* input, unsigned long long size, char* output, unsigne
 // cut short, or followed by anything, is not. Nothing is decompressed.
 long long frameContentSize(const char* input, unsigned long long size) noexcept;
 
+// Decompresses into `output`, whose `capacity` is the size the frame records, in one pass: the
+// size of the output, or -1 for a damaged frame or one whose checksum does not match.
+long long unpack(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept;
+
 // Asks the caller for a buffer of `size` bytes that keeps what the previous one held; null if
 // there is none.
 using Grow = char* (*)(void* owner, unsigned long long size) noexcept;

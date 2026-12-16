@@ -777,6 +777,12 @@ cppmcache --cleanup        # or -c: evicts now, if the cache exceeds the limit
   written, and that entry then misses once. Temporary files that a killed process left behind are
   removed after a day.
 - `cppmcache -s` shows the size of the cache and its limit; `--print-stats` gives both in bytes.
+- Blobs are stored zstd-compressed, and the limit counts what they take, except where the file
+  system of the cache can clone files (XFS with `reflink`, Btrfs, APFS): there they are stored as
+  they are, so that a restored file shares their blocks. `CPPMCACHE_COMPRESSION=zstd` compresses
+  everywhere, which suits a build folder on another file system than the cache; `none` never does.
+  Both forms are read whatever the setting, so changing it loses nothing
+  ([why](design.md#compressed-blobs)).
 
 ## `-march=native` and the processor
 

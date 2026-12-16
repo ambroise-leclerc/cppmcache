@@ -499,7 +499,7 @@ const speclab::Register compressedBlobs{
             .Then("they read back and restore as their content, and a damaged one is refused",
                   [](Sandbox& sandbox) {
                       Store& store = sandbox.store;
-                      store.compressBlobs(true);
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
                       std::string text;
                       for (int line = 0; line < 2000; ++line) {
                           text += std::format("line {} of a compressible blob\n", line);
@@ -537,9 +537,14 @@ const speclab::Register compressedBlobs{
                       bool damaged = false;
                       checks.expect(!store.casUsable(packed, false, &damaged) && damaged, "a cut one is seen before it is used");
 
-                      store.compressBlobs(false);
+                      store.compressBlobs(cppmcache::BlobCompression::none);
                       store.casPut(text);
                       checks.expect(fs::exists(store.casPath(packed)), "without compression, stored as it is");
+
+                      store.compressBlobs(cppmcache::BlobCompression::automatic);
+                      const Digest other = store.casPut(text + "other");
+                      checks.expect(fs::exists(store.casPath(other)) != fs::exists(store.compressedPath(other)), "left to the file system, one form");
+                      checks.expect(store.casRead(other) == text + "other", "which reads back");
                       checks.raise();
                   })
             .Execute();
