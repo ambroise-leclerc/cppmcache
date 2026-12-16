@@ -1,0 +1,1 @@
+auto r = R"x(__has_include(<no>))x";

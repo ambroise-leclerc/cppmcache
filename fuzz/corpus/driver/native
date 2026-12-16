@@ -1,0 +1,2 @@
+"/usr/lib/gcc/cc1plus" "-march=znver2" "-mtune=znver2" "--param" "l1-cache-size=32"
+"-target-cpu" "znver2" "-target-feature" "+avx2"

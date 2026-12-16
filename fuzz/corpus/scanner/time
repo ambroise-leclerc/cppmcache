@@ -1,0 +1,2 @@
+const char* d = __DATE__; // __TIME__
+const char* s = "__TIMESTAMP__";

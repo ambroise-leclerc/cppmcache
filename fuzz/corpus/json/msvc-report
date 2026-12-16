@@ -1,0 +1,1 @@
+{"Version":"1.2","Data":{"Source":"a.cpp","ProvidedModule":"m","Includes":["x.h"],"ImportedModules":[{"Name":"std","BMI":"std.ifc"}]}}

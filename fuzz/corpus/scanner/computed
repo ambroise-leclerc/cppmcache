@@ -1,0 +1,3 @@
+#define HAS(h) __has_include(h)
+#if HAS(<x>)
+#endif

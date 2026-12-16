@@ -1,0 +1,4 @@
+out/main.o: main.cpp out/api.gcm
+out/main.o: | out/api.gcm
+CXX_IMPORTS += api
+.PHONY: out/main.o
