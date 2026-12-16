@@ -55,8 +55,35 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   - run: ctest --test-dir build
   ```
 
-  Saving right after the build also makes the cache available to the runs that start while the tests
+  The save action also saves nothing when the job added nothing to the restored cache: no miss, and
+  no hit served by the remote cache (`skip-unchanged: false` saves all the same). Saving right after
+  the build also makes the cache available to the runs that start while the tests
   run. The save action saves nothing for a run that `save` does not allow.
+- **Superseded caches.** Every run that saves adds an entry, and only the newest one of a key is
+  restored: the older ones count against the repository's limit (10 GB by default) until GitHub
+  evicts them, and that eviction can remove caches still in use. The prune action (from 0.8.0) keeps
+  the newest entry of each key, per branch or pull request, and leaves every other cache alone. Give
+  it a workflow of its own, with the permission to delete caches, which a job that builds a pull
+  request must not have:
+
+  ```yaml
+  name: Prune the compiler caches
+  on:
+    schedule:
+      - cron: "17 3 * * *"
+    workflow_dispatch:
+  permissions:
+    actions: write
+  jobs:
+    prune:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: ambroise-leclerc/cppmcache/prune@v0.8.0
+          with:
+            unused-days: 14     # optional: the last cache of a compiler no longer used goes too
+  ```
+
+  `dry-run: true` lists what it would delete.
 - **The key** names the operating system, the architecture and the compiler: its name and a digest
   of the first line it prints for `--version` (for `cl`, of its banner), so that two compilers on
   one runner do not share a cache, and an upgrade of the compiler starts a new one. Without

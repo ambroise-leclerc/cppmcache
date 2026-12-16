@@ -23,6 +23,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - New: the input `explicit-save` of the setup action and the action
   `ambroise-leclerc/cppmcache/save`, to save the cache right after the build, even when a later step
   fails.
+- New: the action `ambroise-leclerc/cppmcache/prune` deletes the caches that newer ones supersede.
+  The save action saves nothing when the job added nothing to the cache.
 - The setup action resets the statistics once it has restored the cache, so that `cppmcache -s` at
   the end of a job counts that job only, and no longer all the runs since the cache was created. The
   new input `zero-stats: false` keeps the totals.

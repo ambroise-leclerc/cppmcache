@@ -682,6 +682,10 @@ jobs:
   setup-action:
     name: Setup action on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    # To list the caches, which the pruning action does in a dry run.
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -845,6 +849,12 @@ jobs:
         env:
           HIT: ${{ steps.saved.outputs.cache-hit }}
         run: test "$HIT" = "true"
+
+      - name: Delete nothing, but say what pruning would delete
+        if: matrix.os == 'ubuntu-24.04'
+        uses: ./prune
+        with:
+          dry-run: "true"
 
       # With digests supplied by the caller, as a project that pins the binary uses the action.
       - name: Install cppmcache with pinned digests
