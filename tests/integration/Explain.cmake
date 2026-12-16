@@ -21,6 +21,12 @@ file(WRITE "${WORK_DIR}/unit.cpp" "#include \"value.h\"\nint unit() { return val
 set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache" "CPPMCACHE_LOG=${WORK_DIR}/log" --unset=CPPMCACHE_BASEDIR
     --unset=CPPMCACHE_REMOTE --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_DISABLE --unset=CPPMCACHE_MAXSIZE)
 
+# How the reasons name a macro: as the compiler's command line spells the option.
+set(D "-D")
+if(FAMILY STREQUAL "msvc")
+    set(D "/D")
+endif()
+
 # Compiles unit.cpp with the given options, and requires the log to end its line with `reason`.
 function(compile reason)
     if(FAMILY STREQUAL "msvc")
@@ -53,10 +59,10 @@ endfunction()
 
 message(STATUS "1. a first compilation, then an option added, changed and removed")
 compile("no earlier entry for this object\n")
-compile("option -DTOKEN: added\n" -DTOKEN=s3cr3t1)
-compile("option -DTOKEN: value changed\n" -DTOKEN=s3cr3t2)
-compile("option -DOTHER: added\n" -DTOKEN=s3cr3t2 -DOTHER)
-compile("option -DTOKEN: removed\n" -DOTHER)
+compile("option ${D}TOKEN: added\n" -DTOKEN=s3cr3t1)
+compile("option ${D}TOKEN: value changed\n" -DTOKEN=s3cr3t2)
+compile("option ${D}OTHER: added\n" -DTOKEN=s3cr3t2 -DOTHER)
+compile("option ${D}TOKEN: removed\n" -DOTHER)
 # The first command again: its entry is still there. A hit does not change what was last stored.
 compile(hit)
 
@@ -72,7 +78,7 @@ compile("the entry was evicted\n" -DOTHER)
 
 message(STATUS "4. the statistics count the reasons")
 execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" --print-stats OUTPUT_VARIABLE stats)
-foreach(line "miss:no earlier entry for this object\t1" "miss:option -DTOKEN: value changed\t1" "miss:a header changed\t1")
+foreach(line "miss:no earlier entry for this object\t1" "miss:option ${D}TOKEN: value changed\t1" "miss:a header changed\t1")
     string(FIND "${stats}" "${line}\n" found)
     if(found EQUAL -1)
         message(FATAL_ERROR "no '${line}' in:\n${stats}")

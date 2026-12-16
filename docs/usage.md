@@ -800,7 +800,7 @@ added. A program should ignore the names it does not know.
 
 A miss is compared with the last entry stored for the same object file, and the first thing that
 differs is its reason: no earlier entry for the object; the compiler; an option added, removed or
-changed, by its name (`-DNAME` for a macro, whose value is never shown); the order of the options;
+changed, by its name (`-DNAME`, or `/DNAME` with MSVC, for a macro, whose value is never shown); the order of the options;
 an environment variable or the working directory; the source; a header, then the BMI of an imported
 module, by its name; the set of headers or modules read; a header that could shadow another; or the
 entry was evicted. The log gives the name of the file or module concerned at the end of the `miss`
