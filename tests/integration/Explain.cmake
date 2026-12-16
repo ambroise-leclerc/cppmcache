@@ -70,7 +70,12 @@ message(STATUS "2. the source and a header")
 file(APPEND "${WORK_DIR}/unit.cpp" "int other() { return 2; }\n")
 compile("the source changed\n" -DOTHER)
 file(WRITE "${WORK_DIR}/value.h" "inline int value() { return 3; }\n")
-compile("a header changed: value.h\n" -DOTHER)
+# MSVC reports the headers by their full path.
+if(FAMILY STREQUAL "msvc")
+    compile("a header changed: " -DOTHER)
+else()
+    compile("a header changed: value.h\n" -DOTHER)
+endif()
 
 message(STATUS "3. an entry that is gone")
 file(REMOVE_RECURSE "${WORK_DIR}/cache/ac")
