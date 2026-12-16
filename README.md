@@ -132,9 +132,24 @@ and the other cases without a gain are in [docs/measurements.md](docs/measuremen
 | MSVC 19.40+            | Windows        | `/interface`, `/ifcOutput`, `/reference name=path`             |
 | clang-cl               | Windows, Linux | none: cl's module options are passed through                   |
 
-These are the commands CMake writes with the Ninja generator. CI builds and tests cppmcache, and
-runs its integration tests through it, with GCC 16.1, Clang 21 and Clang 23 with libc++ on Linux,
-Clang 21 on macOS, and the MSVC of GitHub's `windows-2025` image. Clang 22 has been tested by hand.
+These are the commands CMake writes with the Ninja generator. What CI tests, per version:
+
+| Version                | What CI does                                                                      |
+|------------------------|-----------------------------------------------------------------------------------|
+| GCC 16.1               | builds cppmcache and runs all its tests                                           |
+| GCC 16.2               | runs the integration tests of the modules project through the binary (below)      |
+| Clang 20, 22           | the same                                                                          |
+| Clang 21, 23           | builds cppmcache with libc++ and runs all its tests (21 also on macOS)            |
+| MSVC 19.40             | the same as Clang 20: integration tests through the binary                        |
+| MSVC of `windows-2025` | builds cppmcache and runs all its tests                                           |
+
+"Through the binary" means the `compilers-*` jobs of CI: they take the binary that the build jobs
+produced and compile the small modules project of `tests/integration/Modules.cmake` through it, in
+its two variants, with a hit, a miss and an early cutoff checked at each step. GCC 16.2 is there and
+not among the builders because it cannot read the BMIs of the test framework
+([details](docs/workarounds.md)). A version that no line above names, such as Clang 19 or GCC 15,
+is not promised: cppmcache does not refuse it, and caches what it can recognise, so a failure shows
+as a miss or as a build error, and a wrong object would be a bug to report.
 
 > [!IMPORTANT]
 > With MSVC, Debug builds are not cached unless they use `/Z7`. CMake's default, `/Zi`, writes to a
