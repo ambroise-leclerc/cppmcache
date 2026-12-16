@@ -129,6 +129,12 @@ if(REMOTE)
         endif()
         message(STATUS "  ${shared} unit(s) of 3 were hits")
         build("${second}" remote-${label}-b remote-${label} hit unused)
+        # A third machine, empty, of the version that published: what it published is still on the
+        # server, whatever the other version did with it.
+        build("${first}" remote-${label}-c remote-${label} hit unused REMOTE)
+        if(NOT remote_hits EQUAL 3 OR NOT remote_errors EQUAL 0)
+            message(FATAL_ERROR "${first}: ${remote_hits} of 3 units come from the server again, with ${remote_errors} remote error(s)")
+        endif()
     endfunction()
     share_server("${PREVIOUS}" "${CPPMCACHE}" previous-first)
     # The second pair needs keys of its own: the server is shared and keeps what it is given.
