@@ -462,6 +462,14 @@ const speclab::Register assemblerDirectives{"Storage: the assembler's .inc"
                                                               checks.expect(reads("  .inc"
                                                                                   "lude PART\n"),
                                                                             "an include of a name that a macro gives");
+                                                              checks.expect(reads("asm(\"\\x2e"
+                                                                                  "incbin \\\"blob\\\"\");\n"),
+                                                                            "a dot written in hexadecimal");
+                                                              checks.expect(reads("asm(\"\\056inc\\u0062in \\\"blob\\\"\");\n"),
+                                                                            "octal and universal character names");
+                                                              checks.expect(reads("asm(\"\\x{2e}inc"
+                                                                                  "lude\\040\\\"other.s\\\"\");\n"),
+                                                                            "braced and numbered escapes");
                                                               checks.expect(reads("#define EMBED(f) asm(STRING(.inc"
                                                                                   "bin f))\n"),
                                                                             "a macro that makes a string of it");

@@ -379,9 +379,59 @@ bool timeMacroPiece(std::string_view identifier) {
     });
 }
 
+// The characters a literal stands for: what is between its quotes, escape sequences decoded, since
+// `"\x2eincbin"` is the directive too. A raw string literal is what it says. Only ASCII matters here:
+// another character becomes `?`.
+std::string literalContent(std::string_view literal) {
+    if (literal.size() < 2 || (literal.front() != '"' && literal.front() != '\'')) {
+        return std::string{literal};
+    }
+    literal = literal.substr(1, literal.size() - (literal.back() == literal.front() ? 2 : 1));
+    std::string content;
+    for (std::size_t i = 0; i < literal.size(); ++i) {
+        if (literal[i] != '\\' || i + 1 == literal.size()) {
+            content.push_back(literal[i]);
+            continue;
+        }
+        const char  escape = literal[++i];
+        std::size_t at     = i + 1;
+        // \x, \u, \U and \o take digits, between braces or not; an octal escape is up to three.
+        int         base   = 0;
+        std::size_t digits = 0;
+        if (escape >= '0' && escape <= '7') {
+            base   = 8;
+            digits = 3;
+            at     = i;
+        } else if (escape == 'x' || escape == 'u' || escape == 'U' || escape == 'o') {
+            base   = escape == 'o' ? 8 : 16;
+            digits = escape == 'u' ? 4 : escape == 'U' ? 8 : literal.size();
+        }
+        if (base == 0) {
+            constexpr std::string_view names  = "ntrfv";
+            constexpr std::string_view spaces = "\n\t\r\f\v";
+            const auto                 named  = names.find(escape);
+            content.push_back(named == std::string_view::npos ? escape : spaces[named]);
+            continue;
+        }
+        const bool braced = at < literal.size() && literal[at] == '{';
+        if (braced) {
+            ++at;
+            digits = literal.size();
+        }
+        std::uint32_t value = 0;
+        const char*   first = literal.data() + at;
+        const auto    end   = std::from_chars(first, first + std::min(digits, literal.size() - at), value, base).ptr;
+        content.push_back(value > 0 && value < 128 ? static_cast<char>(value) : '?');
+        i = static_cast<std::size_t>(end - literal.data()) - 1;
+        if (braced && i + 1 < literal.size() && literal[i + 1] == '}') {
+            ++i;
+        }
+    }
+    return content;
+}
+
 // Whether `text` holds the assembler's directive `name`, written in any case. `.include` counts only
-// when an argument follows, after blank space or an escape sequence, which may stand for one
-// (`\x20`) or for the quote of the file name: `"x.include"` names a file.
+// when an argument follows, after blank space or a quote: `"x.include"` names a file.
 bool holdsDirective(std::string_view text, std::string_view name, bool needsArgument) {
     const auto same = [](char a, char b) {
         return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
@@ -392,7 +442,7 @@ bool holdsDirective(std::string_view text, std::string_view name, bool needsArgu
             return false;
         }
         rest.remove_prefix(static_cast<std::size_t>(found.end() - rest.begin()));
-        if (!needsArgument || rest.starts_with(' ') || rest.starts_with('\t') || rest.starts_with('\\')) {
+        if (!needsArgument || (!rest.empty() && std::string_view{" \t\n\r\f\v\""}.contains(rest.front()))) {
             return true;
         }
     }
@@ -610,11 +660,12 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
     for (std::size_t k = 0; k < tokens.size() && !probes.assemblerReads; ++k) {
         const Token& token = tokens[k];
         if (token.kind == Kind::literal) {
-            probes.assemblerReads = holdsDirective(token.text,
+            const std::string content = literalContent(token.text);
+            probes.assemblerReads     = holdsDirective(content,
                                                    ".inc"
-                                                   "bin",
+                                                       "bin",
                                                    false)
-                                    || holdsDirective(token.text,
+                                    || holdsDirective(content,
                                                       ".inc"
                                                       "lude",
                                                       true);
