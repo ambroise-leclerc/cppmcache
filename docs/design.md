@@ -56,6 +56,28 @@ the size last measured (`size/measured`) passes the limit, the call takes the lo
 cache and evicts; a call that finds the lock taken goes on without evicting. Removing a file that
 another process is restoring makes that restoration fail, and the compiler runs instead.
 
+## Damaged blobs
+
+A blob of the local cache is named by its digest, which records its size. Before a hit restores a
+blob, cppmcache compares the size of the file with that of the digest: it costs one `stat`, and it
+catches a file that was cut or emptied, which is what a full disk, a copy that stopped halfway or a
+power cut that kept a name and lost its content leave. The copy that is put in place is checked
+again, so a file damaged between the check and the copy is refused too. A blob that fails is
+removed and counted (`damaged_blob`, with a line in the log); the entry is then fetched from the
+remote cache if there is one, or compiled and stored again. `casPut()` replaces a blob whose size
+is wrong, and `CPPMCACHE_RECACHE` replaces it in every case.
+
+A blob of the right size and the wrong content, such as a flipped bit, is only found by hashing it.
+`CPPMCACHE_VERIFY` asks for that on every hit, on the copy that is about to be put in place, so that
+a blob changed between the check and the copy is caught as well; the blob is then removed and the
+hit is tried again, from the remote cache if there is one. It is off by default because of what it costs.
+Measured on 2026-12-15 on an AMD Ryzen 9 3900X (SHA instructions, Linux, GCC 16.1, ext4), a hit on
+an object of 31 MB, the size of GCC's `std` BMI, took 28 ms with the size check alone and 52 ms with
+the digest: about 0.8 ms per MB, which makes a build with large BMIs noticeably slower and one of
+small objects not at all. Twenty hits of each, run twice; the figures differ by less than 2 ms
+between runs. A machine without SHA instructions pays more. Blobs that are read anyway, the
+manifests, are always checked, and so is every blob before it is sent to a remote cache.
+
 ## Hashing files
 
 Checking an entry means hashing every header and BMI it names, and a BMI can be large: the one of

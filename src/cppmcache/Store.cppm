@@ -35,6 +35,8 @@ struct Config {
     fs::path log;
     bool     disable = false;
     bool     recache = false;
+    // The digest of a blob is checked every time it is served, not only its size.
+    bool verifyBlobs = false;
     // Relocation: absolute paths under this directory are made relative. Empty: no relocation.
     fs::path baseDirectory;
     // The compiler is identified by the digest of its executable instead of its path, size and date.
@@ -118,8 +120,9 @@ Config loadConfig() {
     if (const auto log = environment("CPPMCACHE_LOG")) {
         config.log = *log;
     }
-    config.disable = environment("CPPMCACHE_DISABLE").has_value();
-    config.recache = environment("CPPMCACHE_RECACHE").has_value();
+    config.disable     = environment("CPPMCACHE_DISABLE").has_value();
+    config.recache     = environment("CPPMCACHE_RECACHE").has_value();
+    config.verifyBlobs = environment("CPPMCACHE_VERIFY").has_value();
     if (const auto base = environment("CPPMCACHE_BASEDIR")) {
         // Only an absolute path can be a base: a relative one would depend on the working directory.
         if (const fs::path path{*base}; path.is_absolute()) {
@@ -163,6 +166,27 @@ std::optional<std::string> readFile(const fs::path& path) {
     }
     content.assign(std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{});
     return content;
+}
+
+// Digest of a file's content, read in blocks so that a large BMI is not held in memory.
+std::optional<Digest> fileDigest(const fs::path& path) {
+    std::ifstream input{path, std::ios::binary};
+    if (!input) {
+        return std::nullopt;
+    }
+    Sha256       hasher;
+    std::string  block(std::size_t{1} << 20, '\0');
+    std::int64_t size = 0;
+    while (input) {
+        input.read(block.data(), static_cast<std::streamsize>(block.size()));
+        const auto count = input.gcount();
+        hasher.update(std::string_view{block.data(), static_cast<std::size_t>(count)});
+        size += count;
+    }
+    if (!input.eof()) {
+        return std::nullopt;
+    }
+    return Digest{hasher.finishHex(), size};
 }
 
 // For a GCC BMI, `digest` is an interface digest: it ignores the informative section that carries
@@ -613,25 +637,59 @@ public:
         return fs::is_regular_file(casPath(digest), error);
     }
 
+    // Whether the blob is there and whole: it has the size its digest records and, if asked, the
+    // content too. A blob that fails the check is removed, so that it is fetched or compiled again
+    // instead of being served: `damaged` tells the caller that it was one.
+    bool casUsable(const Digest& digest, bool checkContent, bool* damaged = nullptr) {
+        std::error_code error;
+        const auto      size = fs::file_size(casPath(digest), error);
+        if (error) {
+            return false;
+        }
+        bool whole = std::cmp_equal(size, digest.size);
+        if (whole && checkContent) {
+            const auto actual = fileDigest(casPath(digest));
+            whole             = actual && *actual == digest;
+        }
+        if (!whole) {
+            fs::remove(casPath(digest), error);
+            if (damaged != nullptr) {
+                *damaged = true;
+            }
+        }
+        return whole;
+    }
+
     Digest casPut(std::string_view content) {
         const Digest digest = digestOf(content);
         casPut(content, digest);
         return digest;
     }
 
+    // Makes every later casPut() write the blob again, even when a file of that name exists
+    // (CPPMCACHE_RECACHE): the file may be the damaged copy that made the caller recache.
+    void replaceBlobs(bool replace) {
+        replaceBlobs_ = replace;
+    }
+
     // Stores a blob whose digest the caller has already computed. A blob already there gets the
-    // current time: an eviction in progress then knows that a new entry may be about to use it.
+    // current time: an eviction in progress then knows that a new entry may be about to use it. One
+    // of the wrong size is replaced.
     void casPut(std::string_view content, const Digest& digest) {
         std::error_code error;
-        fs::last_write_time(casPath(digest), fs::file_time_type::clock::now(), error);
-        if (error) {
-            writeAtomic(casPath(digest), content);
+        if (!replaceBlobs_ && fs::file_size(casPath(digest), error) == content.size() && !error) {
+            fs::last_write_time(casPath(digest), fs::file_time_type::clock::now(), error);
+            if (!error) {
+                return;
+            }
         }
+        writeAtomic(casPath(digest), content);
     }
 
     // Copies a blob from the CAS to `destination`, replacing the file atomically. Where the file
-    // system can, the copy is a clone, which shares the blob's data instead of copying it.
-    bool casRestore(const Digest& digest, const fs::path& destination) const {
+    // system can, the copy is a clone, which shares the blob's data instead of copying it. The copy
+    // is checked before it is put in place: a blob that is not whole is removed and refused.
+    bool casRestore(const Digest& digest, const fs::path& destination, bool checkContent = false) {
         std::error_code error;
         if (destination.has_parent_path()) {
             fs::create_directories(destination.parent_path(), error);
@@ -639,6 +697,17 @@ public:
         const fs::path temporary = siblingTemporary(destination);
         if (!cloneFile(casPath(digest), temporary) && !fs::copy_file(casPath(digest), temporary, fs::copy_options::overwrite_existing, error)) {
             fs::remove(temporary, error);
+            return false;
+        }
+        const auto size  = fs::file_size(temporary, error);
+        bool       whole = !error && std::cmp_equal(size, digest.size);
+        if (whole && checkContent) {
+            const auto actual = fileDigest(temporary);
+            whole             = actual && *actual == digest;
+        }
+        if (!whole) {
+            fs::remove(temporary, error);
+            fs::remove(casPath(digest), error);
             return false;
         }
         // The copy keeps the blob's date: the restored file must look freshly produced.
@@ -1185,7 +1254,8 @@ private:
     static constexpr std::chrono::seconds temporaryLifetime{24 * 3600};
 
     fs::path       root_;
-    std::uintmax_t written_ = 0;  // bytes this process added to the cache, not counted in `size/added` yet
+    bool           replaceBlobs_ = false;
+    std::uintmax_t written_      = 0;  // bytes this process added to the cache, not counted in `size/added` yet
 };
 
 }  // namespace cppmcache

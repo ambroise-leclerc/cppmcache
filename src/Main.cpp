@@ -12,7 +12,7 @@ namespace {
 
 // The names are those of --print-stats, which other programs read: docs/usage.md lists them, and
 // they do not change.
-constexpr std::array<std::pair<const char*, const char*>, 9> counters{
+constexpr std::array<std::pair<const char*, const char*>, 10> counters{
     {
      {"hit", "Hits"},
      {"miss", "Misses (compiled, then stored)"},
@@ -23,6 +23,7 @@ constexpr std::array<std::pair<const char*, const char*>, 9> counters{
      {"remote_miss", "Remote cache misses"},
      {"remote_store", "Results stored remotely"},
      {"remote_error", "Remote cache errors"},
+     {"damaged_blob", "Damaged blobs removed"},
      }
 };
 
@@ -51,7 +52,7 @@ void usage() {
     std::println("  cppmcache -C | --clear          empties the cache");
     std::println("  cppmcache --version             shows the version");
     std::println("");
-    std::println("Environment: CPPMCACHE_DIR, CPPMCACHE_MAXSIZE, CPPMCACHE_DISABLE, CPPMCACHE_RECACHE, CPPMCACHE_LOG,");
+    std::println("Environment: CPPMCACHE_DIR, CPPMCACHE_MAXSIZE, CPPMCACHE_DISABLE, CPPMCACHE_RECACHE, CPPMCACHE_VERIFY, CPPMCACHE_LOG,");
     std::println("             CPPMCACHE_BASEDIR, CPPMCACHE_COMPILERCHECK,");
     std::println("             CPPMCACHE_REMOTE, CPPMCACHE_REMOTE_READ_ONLY, CPPMCACHE_REMOTE_TIMEOUT_MS");
 }
