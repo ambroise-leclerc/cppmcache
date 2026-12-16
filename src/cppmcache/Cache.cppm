@@ -416,10 +416,10 @@ struct Context {
 
     Command fullCommand(const ManifestEntry& entry) const {
         Command full = command;
-        if (!invocation.moduleOnly && invocation.scan != Scan::clang) {
+        if (writesObject()) {
             full.outputPaths.emplace_back("obj");
         }
-        if (invocation.scan == Scan::gcc) {
+        if (invocation.scan == Scan::gcc || invocation.scan == Scan::msvc) {
             full.outputPaths.emplace_back("ddi");
         }
         if (invocation.splitDwarf) {
@@ -440,12 +440,18 @@ struct Context {
         return full;
     }
 
+    // -fmodule-only writes the BMI alone, and of the scans only GCC's writes a file in the place of
+    // the object, its preprocessed text.
+    bool writesObject() const {
+        return !invocation.moduleOnly && invocation.scan != Scan::clang && invocation.scan != Scan::msvc;
+    }
+
     // Output path of a file of the ActionResult in the current command.
     std::optional<fs::path> outputPath(std::string_view logical) const {
         if (logical == "obj") {
             return cwd / invocation.object;
         }
-        if (logical == "ddi" && invocation.scan == Scan::gcc) {
+        if (logical == "ddi" && !invocation.scanOutput.empty()) {
             return cwd / invocation.scanOutput;
         }
         if (logical == "pch" && invocation.createsMsvcPch) {
@@ -1922,6 +1928,11 @@ int compileAndStore(Context& context) {
     // MSVC names the provided module in its report, but the BMI is the /ifcOutput of the command.
     DepInfo     deps = *parsedDeps;
     std::string reportedModule;
+    // A scan reads no BMI and writes none: what its report says of modules is the scan's own result.
+    if (invocation.scan == Scan::msvc) {
+        deps.provides.clear();
+        deps.imports.clear();
+    }
     if (msvc) {
         if (!deps.provides.empty() && invocation.moduleOutput.empty()) {
             return uncacheable("the unit provides a module but the command has no /ifcOutput");
@@ -2296,10 +2307,10 @@ int compileAndStore(Context& context) {
     if (invocation.moduleOnly && entry.provides.empty()) {
         return uncacheable("-fmodule-only and no module provided");
     }
-    if (!invocation.moduleOnly && invocation.scan != Scan::clang && !addOutput("obj")) {
+    if (context.writesObject() && !addOutput("obj")) {
         return uncacheable("object file not found");
     }
-    if (invocation.scan == Scan::gcc && !addOutput("ddi")) {
+    if (!invocation.scanOutput.empty() && !addOutput("ddi")) {
         return uncacheable("report of the dependency scan not found");
     }
     for (const auto& name : entry.provides) {
@@ -2555,7 +2566,9 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     bool relocated         = false;
     // A scan reports the paths it is given, and the preprocessed text holds others: nothing of it is
     // relocated, and its key holds the working directory.
-    if (scanner || std::ranges::contains(arguments, std::string{"-E"})) {
+    if (scanner || std::ranges::any_of(arguments, [](const std::string& argument) {
+            return argument == "-E" || argument == "-scanDependencies" || argument == "/scanDependencies";
+        })) {
         context.baseDirectory.clear();
     }
     if (!context.baseDirectory.empty()) {
@@ -2796,8 +2809,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
     context.command.arguments.push_back(compilerReal.filename().string());
     std::ranges::copy(withoutDefinitions(invocation.keyArguments, ignored, msvc), std::back_inserter(context.command.arguments));
-    // The report of clang-scan-deps names the object it is for.
-    if (scanner) {
+    // The reports of clang-scan-deps and of MSVC name the object they are for.
+    if (scanner || invocation.scan == Scan::msvc) {
         context.command.arguments.push_back("<scanned object>=" + invocation.object);
     }
     // The object records the name of its `.dwo` file, which follows the object's path, and with

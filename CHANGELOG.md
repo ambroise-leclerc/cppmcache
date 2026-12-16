@@ -6,8 +6,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 
 ## Unreleased
 
-- New: `cmake/CppmcacheScan.cmake` caches the scans for module dependencies of CMake with GCC and
-  Clang. Each scan is counted as a call, hit or miss, in the statistics.
+- New: `cmake/CppmcacheScan.cmake` caches the scans for module dependencies of CMake with GCC,
+  Clang and MSVC. Each scan is counted as a call, hit or miss, in the statistics.
 - A unit that holds the assembler's `.incbin` or `.include` directive is no longer stored: a change
   of the file it reads was not seen, and the old object was served. Such units are counted under
   `.incbin or .include in the source`, `in a header` or `in a macro definition`.

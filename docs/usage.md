@@ -163,8 +163,8 @@ cache, call cppmcache by its own name.
 ## Scans for module dependencies
 
 CMake scans each C++ source for the modules it provides and imports, without the compiler launcher.
-Once every compilation is a hit, those scans are much of what a rebuild costs. With GCC and Clang,
-they can go through cppmcache too, by including [CppmcacheScan.cmake](../cmake/CppmcacheScan.cmake)
+Once every compilation is a hit, those scans are much of what a rebuild costs. With GCC, Clang and
+MSVC, they can go through cppmcache too, by including [CppmcacheScan.cmake](../cmake/CppmcacheScan.cmake)
 after `project()`, or without a change to the project:
 
 ```sh
@@ -174,7 +174,7 @@ cmake -DCMAKE_PROJECT_INCLUDE=/path/to/cppmcache/cmake/CppmcacheScan.cmake ...
 The module prefixes CMake's scan rule with the cppmcache found on the `PATH`, or the one that
 `CPPMCACHE_EXECUTABLE` names. A scan is then a call like any other, counted as a hit or a miss.
 Its outputs record paths as given, so nothing of it is relocated: it is shared between builds of the
-same location only. MSVC's scans are not cached.
+same location only. The scans of clang-cl are not cached.
 
 **Measure before enabling it.** A hit checks the headers of the unit and the places where another
 could shadow them, which for many headers can cost more than the scan
