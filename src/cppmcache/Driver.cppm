@@ -828,9 +828,9 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
             continue;
         }
         // A scan writes no PDB: what CMake's Debug builds add changes only what it preprocesses.
-        if (scans && !clangCl && (option == "Zi" || option == "ZI")) {
-            invocation.keyArguments.push_back(std::format("/{}", option));
-        } else if (bypassExact.contains(option)) {
+        // It is then an option like any other, kept in the key.
+        const bool harmless = scans && !clangCl && (option == "Zi" || option == "ZI");
+        if (!harmless && bypassExact.contains(option)) {
             bypass(std::format("unsupported option /{}", option));
         } else if (prefix != bypassPrefix.end()) {
             bypass(std::format("unsupported option /{}*", *prefix), argument);
