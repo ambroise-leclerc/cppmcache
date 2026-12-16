@@ -2067,6 +2067,38 @@ std::string compilerVersionText(Store& store, const fs::path& compiler) {
     return text;
 }
 
+// Whether running `program` would run cppmcache again: a link to one, or a copy of one under another
+// name, of this version or not. Reading a compiler's executable to find out takes longer than a hit,
+// so the answer is memoised in `store`, if one is given, by the path, size and date of the file.
+bool runsCppmcache(Store* store, const fs::path& program) {
+    std::error_code error;
+    const fs::path  target = fs::canonical(program, error);
+    if (error) {
+        return false;
+    }
+    if (namesCppmcache(target)) {
+        return true;
+    }
+    const auto size     = fs::file_size(target, error);
+    const auto modified = error ? fs::file_time_type{} : fs::last_write_time(target, error);
+    if (error) {
+        return false;
+    }
+    const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count();
+    const auto key =
+        KeyHasher{}.field("cppmcache-executable").field(target.generic_string()).field(std::to_string(size)).field(std::to_string(nanoseconds)).finishHex();
+    if (store != nullptr) {
+        if (const auto known = store->searchPathGet(key)) {
+            return *known == "yes";
+        }
+    }
+    const bool marked = holdsCppmcacheMarker(target);
+    if (store != nullptr) {
+        store->searchPathPut(key, marked ? "yes" : "no");
+    }
+    return marked;
+}
+
 // Entry point of the "launcher" mode. `commandLine` = [key=value…] compiler arguments…
 int runCompiler(const Config& config, const std::vector<std::string>& commandLine) {
     std::size_t              first = 0;
@@ -2103,9 +2135,15 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     std::vector<std::string> original{commandLine.begin() + static_cast<std::ptrdiff_t>(first), commandLine.end()};
     // A link to cppmcache named as the compiler, as `cppmcache /links/g++` finds it: the compiler is
     // the one behind it. Compiled through the link, the key would identify cppmcache.
-    if (const auto named = findProgram(original.front()); named && isCppmcache(*named) && !namesCppmcache(*named)) {
+    Store store{config.directory};
+    // A disabled cache is not written to, not even to remember what an executable is.
+    Store* const memo    = config.disable ? nullptr : &store;
+    const auto   another = [&](const fs::path& program) {
+        return runsCppmcache(memo, program);
+    };
+    if (const auto named = findProgram(original.front()); named && !namesCppmcache(*named) && another(*named)) {
         const std::string name     = named->filename().string();
-        const auto        compiler = findProgram(name, true);
+        const auto        compiler = findProgram(name, another);
         if (!compiler) {
             std::println(std::cerr, "cppmcache: {} is a link to cppmcache, and the PATH holds no other {}", original.front(), name);
             return 1;
@@ -2117,7 +2155,6 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return execute(original);
     }
 
-    Store store{config.directory};
     store.replaceBlobs(config.recache);
     Context context{.store = store, .config = config, .cwd = fs::current_path()};
     // A setting that cannot be read is ignored, and said in the log: a warning on every compilation

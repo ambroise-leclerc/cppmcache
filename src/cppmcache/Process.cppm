@@ -22,7 +22,6 @@ module;
     #include <unistd.h>
     #ifdef __APPLE__
         #include <crt_externs.h>
-        #include <mach-o/dyld.h>
     #endif
 #endif
 
@@ -129,23 +128,6 @@ void useBinaryStandardStreams() {
 #endif
 }
 
-// The file this process runs, empty if the system does not say.
-fs::path ownExecutable() {
-    std::error_code error;
-#ifdef _WIN32
-    std::wstring path(32768, L'\0');
-    path.resize(::GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
-    return fs::path{path};
-#elif defined(__APPLE__)
-    std::uint32_t size = 0;
-    ::_NSGetExecutablePath(nullptr, &size);
-    std::string path(size, '\0');
-    return ::_NSGetExecutablePath(path.data(), &size) == 0 ? fs::canonical(fs::path{path.c_str()}, error) : fs::path{};
-#else
-    return fs::canonical("/proc/self/exe", error);
-#endif
-}
-
 // Whether a name, without its directory, is one cppmcache goes by: `cppmcache`, with or without a
 // suffix such as a version.
 bool namesCppmcache(const fs::path& program) {
@@ -156,35 +138,25 @@ bool namesCppmcache(const fs::path& program) {
     return name.starts_with("cppmcache");
 }
 
-// Whether running `program` would run cppmcache again: a link to it or to another one, or a copy of
-// this executable.
-bool isCppmcache(const fs::path& program) {
-    std::error_code error;
-    const fs::path  target = fs::canonical(program, error);
-    if (error) {
+// What tells a cppmcache executable from a compiler, whatever its name and version: this text, which
+// every build holds since it looks for it.
+constexpr std::string_view executableMarker = "cppmcache-executable-7f3c9a1e52d84b06";
+
+// Whether the file at `program` is a cppmcache executable, whatever its name and version. Only a
+// file of a size a cppmcache can have is read.
+bool holdsCppmcacheMarker(const fs::path& program) {
+    std::error_code          error;
+    constexpr std::uintmax_t largest = std::uintmax_t{64} << 20;
+    const auto               size    = fs::file_size(program, error);
+    if (error || size > largest) {
         return false;
     }
-    if (namesCppmcache(target)) {
-        return true;
-    }
-    const fs::path self = ownExecutable();
-    if (self.empty()) {
-        return false;
-    }
-    if (fs::equivalent(target, self, error)) {
-        return true;
-    }
-    const auto size = fs::file_size(target, error);
-    if (error || size != fs::file_size(self, error) || error) {
-        return false;
-    }
-    std::ifstream one{target, std::ios::binary};
-    std::ifstream other{self, std::ios::binary};
-    return one && other
-           && std::equal(std::istreambuf_iterator<char>{one},
-                         std::istreambuf_iterator<char>{},
-                         std::istreambuf_iterator<char>{other},
-                         std::istreambuf_iterator<char>{});
+    std::ifstream input{program, std::ios::binary};
+    std::string   content(static_cast<std::size_t>(size), '\0');
+    input.read(content.data(), static_cast<std::streamsize>(content.size()));
+    return input
+           && std::search(content.begin(), content.end(), std::boyer_moore_horspool_searcher{executableMarker.begin(), executableMarker.end()})
+                  != content.end();
 }
 
 // Counts the launches of the compiler `name` through a link that one build nests, in an environment
@@ -212,8 +184,8 @@ bool enterLink(const std::string& name) {
 }
 
 // Looks for an executable as the shell would: as given if it contains a separator, otherwise in
-// the directories of PATH. With `behind`, what would run cppmcache again is passed over.
-std::optional<fs::path> findProgram(const std::string& name, bool behind = false) {
+// the directories of PATH. What `passOver` answers true for is not taken.
+std::optional<fs::path> findProgram(const std::string& name, const std::function<bool(const fs::path&)>& passOver = {}) {
     std::error_code error;
 #ifdef _WIN32
     const char             pathSeparator = ';';
@@ -240,7 +212,7 @@ std::optional<fs::path> findProgram(const std::string& name, bool behind = false
                     continue;
                 }
 #endif
-                if (behind && isCppmcache(candidate)) {
+                if (passOver && passOver(candidate)) {
                     continue;
                 }
                 return candidate;

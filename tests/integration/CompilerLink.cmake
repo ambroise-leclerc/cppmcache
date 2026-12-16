@@ -83,7 +83,21 @@ foreach(option -c -C -s -z --clear)
 endforeach()
 compile_through(hit "${link}")
 
-message(STATUS "4. without a compiler behind the link, an error")
+# Another build of cppmcache under the compiler's name, neither named cppmcache nor identical: it is
+# passed over too. Windows and macOS would refuse to run an executable with a byte more.
+message(STATUS "4. copies of cppmcache under the compiler's name, further in the PATH, are passed over")
+file(MAKE_DIRECTORY "${WORK_DIR}/other")
+file(COPY_FILE "${CPPMCACHE}" "${WORK_DIR}/other/${name}")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    file(APPEND "${WORK_DIR}/other/${name}" "another version")
+endif()
+set(with_one "${path}")
+set(path "${WORK_DIR}/links${separator}${WORK_DIR}/other${separator}${compiler_directory}${separator}$ENV{PATH}")
+string(REPLACE ";" "\\;" path "${path}")
+compile_through(hit "${link}")
+set(path "${with_one}")
+
+message(STATUS "5. without a compiler behind the link, an error")
 execute_process(COMMAND ${CMAKE_COMMAND} -E env "PATH=${links_only}" "CPPMCACHE_DIR=${WORK_DIR}/cache" ${clean} "${link}" ${flags}
     WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
 if(status EQUAL 0 OR NOT output MATCHES "no compiler of that name")

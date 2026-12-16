@@ -147,7 +147,11 @@ int runAsCompiler(const std::filesystem::path& invoked, std::vector<std::string>
         std::println(std::cerr, "cppmcache: {} keeps starting itself: the {} found in the PATH runs the link again", name, name);
         return 1;
     }
-    const auto compiler = cppmcache::findProgram(name, true);
+    const cppmcache::Config config = cppmcache::loadConfig();
+    cppmcache::Store        store{config.directory};
+    const auto              compiler = cppmcache::findProgram(name, [&](const std::filesystem::path& program) {
+        return cppmcache::runsCppmcache(config.disable ? nullptr : &store, program);
+    });
     if (!compiler) {
         std::println(std::cerr,
                      "cppmcache: started as {}, and the PATH holds no compiler of that name. To run cppmcache itself, give it a name that "
@@ -156,7 +160,7 @@ int runAsCompiler(const std::filesystem::path& invoked, std::vector<std::string>
         return 127;
     }
     arguments.insert(arguments.begin(), compiler->string());
-    return cppmcache::runCompiler(cppmcache::loadConfig(), arguments);
+    return cppmcache::runCompiler(config, arguments);
 }
 
 int run(int argc, char** argv) {
