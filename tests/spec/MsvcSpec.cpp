@@ -350,6 +350,8 @@ const speclab::Register msvcScan{"MSVC driver: a scan for module dependencies", 
                                                    checks.expect(!scan.passthrough, "cached");
                                                    checks.expect(scan.scan == Scan::msvc && scan.scanOutput == "a.ddi" && scan.object == "a.obj", "outputs");
                                                    checks.expect(parseMsvc(command, true).passthrough.has_value(), "clang-cl");
+                                                   const Arguments debug{"/Zi", "-scanDependencies", "a.ddi", "a.cppm"};
+                                                   checks.expect(!parseMsvc(debug).passthrough, "/Zi writes no PDB in a scan");
                                                    checks.raise();
                                                })
                                          .Execute();

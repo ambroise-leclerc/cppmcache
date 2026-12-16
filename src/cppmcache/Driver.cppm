@@ -735,6 +735,9 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
     Invocation               invocation;
     bool                     compileOnly = false;
     std::vector<std::string> sources;
+    const bool               scans = std::ranges::any_of(arguments, [](const std::string& argument) {
+        return argument == "/scanDependencies" || argument == "-scanDependencies";
+    });
 
     const auto bypass = [&](std::string category, std::string detail = {}) {
         if (!invocation.passthrough) {
@@ -824,7 +827,10 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
             bypass("unsupported option /external:env:*", argument);
             continue;
         }
-        if (bypassExact.contains(option)) {
+        // A scan writes no PDB: what CMake's Debug builds add changes only what it preprocesses.
+        if (scans && !clangCl && (option == "Zi" || option == "ZI")) {
+            invocation.keyArguments.push_back(std::format("/{}", option));
+        } else if (bypassExact.contains(option)) {
             bypass(std::format("unsupported option /{}", option));
         } else if (prefix != bypassPrefix.end()) {
             bypass(std::format("unsupported option /{}*", *prefix), argument);
@@ -930,9 +936,7 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
         bypass("not a compilation (/c missing)");
     }
     // clang-cl has no such option: the scan would be taken for a compilation.
-    if (clangCl && std::ranges::any_of(arguments, [](const std::string& argument) {
-            return argument == "/scanDependencies" || argument == "-scanDependencies";
-        })) {
+    if (clangCl && scans) {
         bypass("unsupported option /scanDependencies for clang-cl");
     }
     // Without /ifcOutput, MSVC writes the BMI of a header unit under a name of its own.

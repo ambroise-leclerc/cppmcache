@@ -54,6 +54,8 @@ function(build result)
         endif()
     endforeach()
     list(SORT outcomes)
+    file(READ "${WORK_DIR}/log" log)
+    message(STATUS "${log}")
     set(${result} "${outcomes}" PARENT_SCOPE)
 endfunction()
 
