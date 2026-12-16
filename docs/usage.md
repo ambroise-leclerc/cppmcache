@@ -23,6 +23,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 | `sha256sums`     | empty                      | digests the archive must match, in `SHA256SUMS` format         |
 | `cache`          | `true`                     | restore the cache directory with `actions/cache`, and save it if `save` allows |
 | `save`           | the default branch         | which runs save the cache: `always`, `never`, or the name of a branch |
+| `explicit-save`  | `false`                    | leave the saving to `ambroise-leclerc/cppmcache/save`, see below |
 | `max-size`       | `1G`                       | sets `CPPMCACHE_MAXSIZE`; empty for cppmcache's default, `5G`  |
 | `zero-stats`     | `true`                     | reset the statistics once the cache is restored, so that `cppmcache -s` counts this job only |
 | `compiler`       | `$CXX`                     | the compiler, whose version becomes part of the key of the saved cache |
@@ -39,6 +40,23 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   default only the runs of the default branch save one, so pull requests use what it saved and add
   nothing; `save: always` saves from every run, as versions before 0.4 did. A run that saves stores
   a new copy under a key unique to the run, at the end of the job.
+- **Saving after a failed job.** The cache is saved at the end of a job that succeeded: a test that
+  fails loses what the job compiled, although the objects are good (a compilation that fails stores
+  nothing). To keep it, give the setup action `explicit-save: true` and place the save action after
+  the build (from 0.8.0):
+
+  ```yaml
+  - uses: ambroise-leclerc/cppmcache@v0.8.0
+    with:
+      explicit-save: true               # restores only; "save" still says which runs save
+  - run: cmake --build build
+  - uses: ambroise-leclerc/cppmcache/save@v0.8.0
+    if: ${{ !cancelled() }}
+  - run: ctest --test-dir build
+  ```
+
+  Saving right after the build also makes the cache available to the runs that start while the tests
+  run. The save action saves nothing for a run that `save` does not allow.
 - **The key** names the operating system, the architecture and the compiler: its name and a digest
   of the first line it prints for `--version` (for `cl`, of its banner), so that two compilers on
   one runner do not share a cache, and an upgrade of the compiler starts a new one. Without
