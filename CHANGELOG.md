@@ -23,6 +23,10 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - The setup action resets the statistics once it has restored the cache, so that `cppmcache -s` at
   the end of a job counts that job only, and no longer all the runs since the cache was created. The
   new input `zero-stats: false` keeps the totals.
+- Over `CPPMCACHE_MAXSIZE`, the results of the build in progress are now kept ahead of older ones,
+  and of them the earliest, so that a build slightly larger than the limit keeps most of its hits.
+  `--cleanup` marks the start of a build. `-s` says when the limit is too low; `--print-stats` has the
+  new names `evicted`, `evicted_bytes` and `evicted_current_build`, and the log an `evicted` line.
 - `-s` shows since when it counts, and `--print-stats` has a new name, `stats_zeroed`.
 
 ## 0.7.0

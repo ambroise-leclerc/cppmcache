@@ -15,6 +15,8 @@
  * - `stats/<outcome>.reasons/<reason>`: the same, per reason a compilation was not cached;
  * - `size/measured`: the size of the cache when it was last measured, in bytes;
  * - `size/added`: one byte appended per KiB stored since then;
+ * - `size/mark`: its date is when the build in progress began, as `--cleanup` last marked it;
+ * - `stats/evictions`: one line per eviction, what it removed;
  * - `tmp/`: temporary files.
  */
 module;
@@ -878,6 +880,15 @@ struct Eviction {
     std::uintmax_t before  = 0;
     std::uintmax_t after   = 0;
     std::uintmax_t removed = 0;  // files
+    std::uintmax_t entries = 0;  // of those, results (ActionCache entries)
+    std::uintmax_t current = 0;  // of those results, stored or used by the build in progress
+};
+
+// What evictions removed since the counters were last reset.
+struct EvictionTotals {
+    std::uintmax_t entries = 0;
+    std::uintmax_t bytes   = 0;
+    std::uintmax_t current = 0;  // results of the build that was in progress: the cache is too small for it
 };
 
 class Store {
@@ -1187,11 +1198,11 @@ public:
     //
     // What is stored without a limit is counted all the same, so that a limit set later starts from
     // the right size.
-    void enforceLimit(std::uintmax_t limit) {
+    std::optional<Eviction> enforceLimit(std::uintmax_t limit) {
         std::error_code error;
         flushWritten();
         if (limit == 0) {
-            return;
+            return std::nullopt;
         }
         auto added = fs::file_size(root_ / "size" / "added", error);
         if (error) {
@@ -1200,14 +1211,15 @@ public:
         const auto     measured = readFile(root_ / "size" / "measured");
         std::uintmax_t size     = 0;
         if (measured && std::from_chars(measured->data(), measured->data() + measured->size(), size).ec == std::errc{} && size + added * 1024 <= limit) {
-            return;
+            return std::nullopt;
         }
-        cleanup(limit);
+        return cleanup(limit, buildStart());
     }
 
-    // Evicts the least recently used entries until the cache holds at most nine tenths of `limit`,
-    // if it holds more than `limit`. Nothing if another process is already doing it.
-    std::optional<Eviction> cleanup(std::uintmax_t limit) {
+    // Evicts entries until the cache holds at most nine tenths of `limit`, if it holds more than
+    // `limit`: the least recently used ones, and, of those stored or used since `current`, the most
+    // recent ones first (see evictLocked). Nothing if another process is already doing it.
+    std::optional<Eviction> cleanup(std::uintmax_t limit, std::optional<std::filesystem::file_time_type> current = std::nullopt) {
         // A lock of the system, which it releases when the process ends: one that was killed
         // during an eviction leaves no lock behind.
         std::error_code error;
@@ -1216,7 +1228,57 @@ public:
         if (!lock) {
             return std::nullopt;
         }
-        return evictLocked(limit);
+        const auto result = evictLocked(limit, current);
+        if (result.removed > 0) {
+            fs::create_directories(root_ / "stats", error);
+            appendText(root_ / "stats" / "evictions", std::format("{} {} {}\n", result.entries, result.before - result.after, result.current));
+        }
+        return result;
+    }
+
+    // Marks the start of a build, as `--cleanup` does before one: what is stored or used from now on
+    // is that build's.
+    void markBuild() {
+        std::error_code error;
+        fs::create_directories(root_ / "size", error);
+        writeFileAtomic(root_ / "size" / "mark", "");
+    }
+
+    // Since when entries count as those of the build in progress: the last mark, while a build could
+    // still be running since then, and otherwise the last hour.
+    std::filesystem::file_time_type buildStart() const {
+        const auto      now = fs::file_time_type::clock::now();
+        std::error_code error;
+        const auto      mark = fs::last_write_time(root_ / "size" / "mark", error);
+        if (!error && mark <= now && now - mark < longestBuild) {
+            return mark;
+        }
+        return now - unmarkedBuild;
+    }
+
+    EvictionTotals evictions() const {
+        EvictionTotals totals;
+        const auto     text = readFile(root_ / "stats" / "evictions");
+        if (!text) {
+            return totals;
+        }
+        for (const auto line : std::views::split(std::string_view{*text}, '\n')) {
+            std::array<std::uintmax_t, 3> values{};
+            const char*                   at    = line.data();
+            const char*                   end   = line.data() + line.size();
+            bool                          whole = true;
+            for (auto& value : values) {
+                const auto result = std::from_chars(at, end, value);
+                whole             = whole && result.ec == std::errc{};
+                at                = result.ptr == end ? end : result.ptr + 1;
+            }
+            if (whole) {
+                totals.entries += values[0];
+                totals.bytes   += values[1];
+                totals.current += values[2];
+            }
+        }
+        return totals;
     }
 
     // A free name for a file that lives for one call: where the compiler's output is captured, a
@@ -1497,7 +1559,7 @@ private:
         return blobs;
     }
 
-    Eviction evictLocked(std::uintmax_t limit) {
+    Eviction evictLocked(std::uintmax_t limit, std::optional<fs::file_time_type> current) {
         using Clock     = fs::file_time_type::clock;
         const auto now  = Clock::now();
         const auto aged = [&](fs::file_time_type time, std::chrono::seconds age) {
@@ -1563,13 +1625,24 @@ private:
             return result;
         }
 
-        // The most recently used entries are kept, with the blobs they need, until they fill nine
-        // tenths of the limit: the next eviction is then not due after the next compilation. An
-        // entry that does not fit in the room left is evicted, and older ones that do are still
-        // kept, so that one large entry does not flush the cache. The blobs no entry that is kept
-        // refers to go too.
-        std::ranges::sort(roots, [](const Item& left, const Item& right) {
-            return left.time > right.time;
+        // Entries are kept, with the blobs they need, until they fill nine tenths of the limit: the
+        // next eviction is then not due after the next compilation. An entry that does not fit in
+        // the room left is evicted, and later ones that do are still kept, so that one large entry
+        // does not flush the cache. The blobs no entry that is kept refers to go too.
+        //
+        // The entries of the build in progress come first, those stored or used first ahead of the
+        // later ones: a build asks for its units in about the same order each time, so evicting the
+        // oldest of them would evict each entry just before it is asked for, and a cache a little
+        // too small would give no hit at all. Older entries follow, those used last first.
+        const auto ofCurrentBuild = [&](const Item& item) {
+            return current && item.time >= *current;
+        };
+        std::ranges::sort(roots, [&](const Item& left, const Item& right) {
+            const bool leftCurrent = ofCurrentBuild(left);
+            if (leftCurrent != ofCurrentBuild(right)) {
+                return leftCurrent;
+            }
+            return leftCurrent ? left.time < right.time : left.time > right.time;
         });
         const std::uintmax_t            target = limit / 10 * 9;
         std::unordered_set<std::string> kept;
@@ -1593,6 +1666,10 @@ private:
             if (fs::remove(root.path, removeError)) {
                 result.after -= root.size;
                 ++result.removed;
+                if (root.action) {
+                    ++result.entries;
+                    result.current += ofCurrentBuild(root) ? 1 : 0;
+                }
             }
         }
         // A compilation running meanwhile may be storing a blob, or using one again, for an entry it
@@ -1615,6 +1692,12 @@ private:
 
     // How long a temporary file is kept.
     static constexpr std::chrono::seconds temporaryLifetime{24 * 3600};
+
+    // How long a mark is believed: no job of a CI service lasts longer.
+    static constexpr std::chrono::seconds longestBuild{6 * 3600};
+
+    // What counts as the current build where none was marked.
+    static constexpr std::chrono::seconds unmarkedBuild{3600};
 
     fs::path       root_;
     bool           replaceBlobs_ = false;

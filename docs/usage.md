@@ -668,6 +668,21 @@ A disk that fills up is noticed by the free space left where the compiler's outp
 quota that is reached while the disk still has room is not: the diagnostics of that call may be
 incomplete.
 
+## The size of the cache
+
+`CPPMCACHE_MAXSIZE` (5G by default, 1G with the setup action) should hold what one build needs, with
+a margin: build once from an empty cache with `CPPMCACHE_MAXSIZE=0`, which sets no limit, and read
+"Cache size" in `cppmcache -s`. With debug information and sanitizers, a build of a few hundred units
+can need more than a gigabyte.
+
+When the cache is over its limit, the entries used least recently are evicted until it holds nine
+tenths of it. Those of the build in progress are spared first: that build is what was stored or used
+since `cppmcache --cleanup` last ran, as the setup action does before the job's build, and otherwise
+in the last hour. If they alone do not fit, the most recent ones are evicted, not the oldest: a build
+asks for its units in about the same order each time, so a cache a little too small then still gives
+hits for the part that fits, instead of none. `cppmcache -s` says when that happened ("This build
+needs more than CPPMCACHE_MAXSIZE"), and the log has an `evicted` line.
+
 ## Reading the statistics
 
 Every compilation has one outcome, and the same word names it in the statistics and in the log:
@@ -712,6 +727,9 @@ added. A program should ignore the names it does not know.
 | `damaged_blob`     | blobs of the local cache found damaged and removed         |
 | `cache_size`       | size of the local cache, in bytes (not a counter)          |
 | `max_size`         | the limit of `CPPMCACHE_MAXSIZE`, in bytes; 0 for none     |
+| `evicted`          | results evicted to keep the cache within its limit         |
+| `evicted_bytes`    | bytes those evictions removed                              |
+| `evicted_current_build` | of the results evicted, those the build in progress had stored or used |
 | `stats_zeroed`     | when the counters were last reset, in seconds since 1970; 0 if never (not a counter) |
 
 Then come the reasons, one line each: `passthrough:<reason>` or `uncacheable:<reason>`, followed by

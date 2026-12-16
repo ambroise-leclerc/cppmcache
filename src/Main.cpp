@@ -111,6 +111,13 @@ void showStats(const cppmcache::Store& store, std::uintmax_t maxSize) {
     }
     const auto [bytes, files] = store.usage();
     std::println("{:<32} {:>8} files, {} of {}", "Cache size", files, mebibytes(bytes), maxSize == 0 ? std::string{"no limit"} : mebibytes(maxSize));
+    const auto evicted = store.evictions();
+    if (evicted.entries > 0) {
+        std::println("{:<32} {:>8}, {}", "Results evicted", evicted.entries, mebibytes(evicted.bytes));
+    }
+    if (evicted.current > 0) {
+        std::println("This build needs more than CPPMCACHE_MAXSIZE: {} of its own results were evicted. Raise the limit.", evicted.current);
+    }
     // Why compilations were not cached, the most frequent reasons first.
     constexpr std::size_t shown = 10;
     for (const auto& [outcome, heading] : {
@@ -218,6 +225,10 @@ int run(int argc, char** argv) {
         }
         std::println("cache_size\t{}", store.usage().first);
         std::println("max_size\t{}", config.maxSize);
+        const auto evicted = store.evictions();
+        std::println("evicted\t{}", evicted.entries);
+        std::println("evicted_bytes\t{}", evicted.bytes);
+        std::println("evicted_current_build\t{}", evicted.current);
         std::println("stats_zeroed\t{}", store.countersZeroed().value_or(0));
         for (const char* outcome : {"passthrough", "uncacheable"}) {
             for (const auto& [reason, count] : store.reasons(outcome)) {
@@ -233,6 +244,8 @@ int run(int argc, char** argv) {
     if (first == "-c" || first == "--cleanup") {
         cppmcache::Store store{config.directory};
         if (const auto eviction = store.cleanup(config.maxSize)) {
+            // Run before a build, as the setup action does: what follows is that build's.
+            store.markBuild();
             std::println("Cache size {} before, {} after; {} files removed (limit {})",
                          mebibytes(eviction->before),
                          mebibytes(eviction->after),
