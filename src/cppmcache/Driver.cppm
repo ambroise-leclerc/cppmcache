@@ -61,6 +61,61 @@ CompilerKind detectCompiler(const fs::path& compiler) {
     return CompilerKind::unknown;
 }
 
+// The directories Clang searches for its configuration files, as it lists them when asked for one
+// that does not exist.
+std::vector<std::string> clangConfigDirectories(std::string_view report) {
+    constexpr std::string_view marker = "searched for in the directory: ";
+    std::vector<std::string>   directories;
+    for (const auto part : std::views::split(report, '\n')) {
+        std::string_view line{part.begin(), part.end()};
+        if (line.ends_with('\r')) {
+            line.remove_suffix(1);
+        }
+        if (const auto found = line.find(marker); found != std::string_view::npos) {
+            directories.emplace_back(line.substr(found + marker.size()));
+        }
+    }
+    return directories;
+}
+
+// The options of a Clang configuration file: a line that starts with `#` is a comment, a backslash
+// at the end of a line joins it to the next, and <CFGDIR> is the directory of the file. What starts
+// with `$` is for the linker alone.
+std::vector<std::string> clangConfigOptions(std::string_view text, std::string_view directory) {
+    std::string options;
+    bool        joined = false;
+    for (const auto part : std::views::split(text, '\n')) {
+        std::string_view line{part.begin(), part.end()};
+        if (line.ends_with('\r')) {
+            line.remove_suffix(1);
+        }
+        const auto first = line.find_first_not_of(" \t");
+        if (!joined && first != std::string_view::npos && line[first] == '#') {
+            continue;
+        }
+        joined = line.ends_with('\\');
+        if (joined) {
+            line.remove_suffix(1);
+        }
+        options += line;
+        if (!joined) {
+            options += '\n';
+        }
+    }
+    std::vector<std::string> arguments;
+    for (auto& argument : splitResponse(options)) {
+        if (argument.starts_with('$')) {
+            continue;
+        }
+        constexpr std::string_view placeholder = "<CFGDIR>";
+        for (auto at = argument.find(placeholder); at != std::string::npos; at = argument.find(placeholder, at + directory.size())) {
+            argument.replace(at, placeholder.size(), directory);
+        }
+        arguments.push_back(std::move(argument));
+    }
+    return arguments;
+}
+
 // Recognises the compiler family from what it prints when asked for its version, standard output
 // and error together: for a compiler whose name says nothing, such as a `c++` that is a copy or a
 // script rather than a link. GCC prints its copyright, Clang its version line, and MSVC its banner
@@ -243,8 +298,21 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                              "-working-directory",
                                                              "-fmodule-output",
                                                              "-ftime-trace"};
-    static const std::array<std::string_view, 6>
-        clangBypassPrefix{"-fprebuilt-module-path", "-fmodule-map-file", "-fmodules-cache-path", "-ftime-trace=", "-working-directory=", "-fthinlto-index"};
+    // A configuration file (--config) supplies options the key would not see, and the other options
+    // here name a file whose content would stay out of the key and out of the dependency file.
+    static const std::array<std::string_view, 13> clangBypassPrefix{"-fprebuilt-module-path",
+                                                                    "-fmodule-map-file",
+                                                                    "-fmodules-cache-path",
+                                                                    "-ftime-trace=",
+                                                                    "-working-directory=",
+                                                                    "-fthinlto-index",
+                                                                    "--config",
+                                                                    "-ivfsoverlay",
+                                                                    "-frandomize-layout-seed-file=",
+                                                                    "-fsanitize-coverage-allowlist=",
+                                                                    "-fsanitize-coverage-ignorelist=",
+                                                                    "-fbasic-block-sections=list=",
+                                                                    "-fmemory-profile-use"};
     static const std::set<std::string_view>       bypassExact{"-E",
                                                         "-S",
                                                         "-M",
@@ -260,7 +328,8 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                         "-dumpbase",
                                                         "-dumpbase-ext",
                                                         "-dumpdir"};
-    static const std::array<std::string_view, 13> bypassPrefix{"-fprofile-",
+    static const std::array<std::string_view, 14> bypassPrefix{"-fprofile-",
+                                                               "-fauto-profile",
                                                                "-fdump-",
                                                                "-save-temps",
                                                                "-fplugin",
@@ -702,6 +771,10 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
         // A configuration file of Clang's supplies options the key would not see.
         if (clangCl && (argument.starts_with("--config") || argument.starts_with("/config"))) {
             bypass("unsupported option --config for clang-cl", argument);
+            continue;
+        }
+        if (clangCl && (option.starts_with("vfsoverlay") || option.starts_with("ivfsoverlay"))) {
+            bypass("unsupported option /vfsoverlay for clang-cl", argument);
             continue;
         }
         // /external:env:VAR adds the directories of an environment variable, which the key would not

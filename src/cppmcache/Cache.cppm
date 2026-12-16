@@ -173,7 +173,7 @@ constexpr std::string_view formatVersion      = "9";
 constexpr std::size_t      maxManifestEntries = 32;
 
 // Environment variables that influence the compiler's output.
-constexpr std::array<const char*, 17> hashedEnvironment{"CPATH",
+constexpr std::array<const char*, 18> hashedEnvironment{"CPATH",
                                                         "C_INCLUDE_PATH",
                                                         "CPLUS_INCLUDE_PATH",
                                                         "OBJC_INCLUDE_PATH",
@@ -189,6 +189,7 @@ constexpr std::array<const char*, 17> hashedEnvironment{"CPATH",
                                                         "INCLUDE",
                                                         "VSLANG",
                                                         "SDKROOT",
+                                                        "CLANG_NO_DEFAULT_CONFIG",
                                                         "MACOSX_DEPLOYMENT_TARGET"};
 
 fs::path absoluteNormal(const fs::path& cwd, const fs::path& path) {
@@ -719,6 +720,117 @@ std::optional<std::string> nativeProcessor(Context& context) {
         fs::remove(file, error);
     }
     return nativeProcessorOf(text);
+}
+
+// What the configuration files of Clang that a command does not name bring to it.
+struct ClangConfiguration {
+    std::string              digest;            // of the names and contents of the files, empty if there are none
+    std::vector<std::string> macroDefinitions;  // the macros they define, to be examined like those of the command
+};
+
+// Reads every configuration file Clang could pick up by itself: beside the compiler and in the
+// directories for the system's and the user's. Which of them apply depends on the target and on the
+// name of the driver, so all count. The directories are asked from the compiler once, and memoised.
+// An option the key or the analysis of the command would not follow is an error, naming it.
+std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, const fs::path& compilerReal, std::string_view compilerIdentity) {
+    Store&     store = context.store;
+    const auto key   = KeyHasher{}
+                         .field("clang-config-directories")
+                         .field(context.compileCommand.front())
+                         .field(compilerReal.generic_string())
+                         .field(compilerIdentity)
+                         .field(environment("HOME").value_or(""))
+                         .finishHex();
+    auto report = store.searchPathGet(key);
+    if (!report) {
+        const fs::path captured = store.temporaryFile(".out");
+        const fs::path errors   = store.temporaryFile(".err");
+        executeCaptured({context.compileCommand.front(), "--config=cppmcache-probe-of-the-directories.cfg", "-###"}, captured, errors);
+        report = readFile(errors).value_or("");
+        std::error_code error;
+        fs::remove(captured, error);
+        fs::remove(errors, error);
+        store.searchPathPut(key, *report);
+    }
+    const std::vector<std::string> directories = clangConfigDirectories(*report);
+
+    std::vector<fs::path> files;
+    for (const auto& directory : directories) {
+        std::error_code error;
+        for (fs::directory_iterator item{directory, error}; !error && item != fs::directory_iterator{}; item.increment(error)) {
+            if (item->path().extension() == ".cfg" && item->is_regular_file(error)) {
+                files.push_back(item->path());
+            }
+        }
+    }
+    std::ranges::sort(files);
+
+    ClangConfiguration configuration;
+    if (files.empty()) {
+        return configuration;
+    }
+    const auto refused = [](const fs::path& file, std::string_view what) {
+        return std::unexpected{
+            Reason{"option in a Clang configuration file", std::format("{}: {}", file.generic_string(), what)}
+        };
+    };
+    KeyHasher                hasher;
+    std::vector<std::string> options;
+    // The list grows as files include others.
+    for (std::size_t next = 0; next < files.size(); ++next) {
+        const fs::path file = files[next];
+        const auto     text = readFile(file);
+        if (!text) {
+            return refused(file, "unreadable");
+        }
+        hasher.field(file.filename().string()).field(*text);
+        const auto include = [&](const std::string& name) {
+            fs::path included{name};
+            if (included.is_relative()) {
+                included = file.parent_path() / included;
+                // A bare name given to --config is searched for in the directories.
+                for (std::size_t d = 0; d < directories.size() && !fs::exists(included); ++d) {
+                    included = fs::path{directories[d]} / name;
+                }
+            }
+            if (!std::ranges::contains(files, included)) {
+                files.push_back(included);
+            }
+        };
+        const std::vector<std::string> own = clangConfigOptions(*text, file.parent_path().generic_string());
+        for (std::size_t i = 0; i < own.size(); ++i) {
+            if (own[i].starts_with('@')) {
+                include(own[i].substr(1));
+            } else if (own[i].starts_with("--config=")) {
+                include(own[i].substr(std::string_view{"--config="}.size()));
+            } else if (own[i] == "--config" && i + 1 < own.size()) {
+                include(own[++i]);
+            } else {
+                options.push_back(own[i]);
+            }
+        }
+        if (files.size() > 64) {
+            return refused(file, "too many included files");
+        }
+    }
+    configuration.digest = hasher.finishHex();
+
+    // The options are read as those of a command: what would pass the command through, or add an
+    // input or an output to follow, passes it through here too.
+    const bool msvc = context.kind == CompilerKind::clangCl;
+    options.emplace_back(msvc ? "/c" : "-c");
+    options.emplace_back("cppmcache-configuration.cpp");
+    const Invocation read = msvc ? parseMsvc(options, true) : parseCommand(context.kind, options);
+    if (read.passthrough) {
+        return refused(files.front(), std::format("{} {}", read.passthrough->category, read.passthrough->detail));
+    }
+    if (!read.moduleFiles.empty() || !read.moduleOutput.empty() || !read.forcedIncludes.empty() || !read.includedPrecompiledHeaders.empty()
+        || !read.depfile.empty() || read.writesPrecompiledHeader || read.splitDwarf || read.splitDwarfSingle || read.coverageData || read.coverageNotes
+        || read.systemHeadersOmitted || std::ranges::any_of(read.keyArguments, namesNativeProcessor) || requestsDebugInformation(read.keyArguments)) {
+        return refused(files.front(), "an input or an output");
+    }
+    configuration.macroDefinitions = read.macroDefinitions;
+    return configuration;
 }
 
 // The operator's names, split so that scanning this file finds nothing.
@@ -2070,8 +2182,29 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
                       "bin or .inc"
                       "lude in the source");
     }
-    // A macro defined on the command line is read like a `#define` line of a file.
-    for (const auto& definition : invocation.macroDefinitions) {
+    // A macro defined on the command line is read like a `#define` line of a file, and so is one a
+    // configuration file of Clang's defines.
+    std::vector<std::string> macroDefinitions = invocation.macroDefinitions;
+    std::string              configurationDigest;
+    if ((context.kind == CompilerKind::clang || context.kind == CompilerKind::clangCl) && !environment("CLANG_NO_DEFAULT_CONFIG")
+        && !std::ranges::contains(invocation.keyArguments, "--no-default-config")) {
+        std::error_code identityError;
+        const fs::path  real     = fs::canonical(*compiler, identityError);
+        const auto      size     = identityError ? 0 : fs::file_size(real, identityError);
+        const auto      modified = identityError
+                                       ? 0
+                                       : std::chrono::duration_cast<std::chrono::nanoseconds>(fs::last_write_time(real, identityError).time_since_epoch()).count();
+        if (identityError) {
+            return bypass("unreadable compiler");
+        }
+        auto configuration = clangConfiguration(context, real, std::format("{}|{}", size, modified));
+        if (!configuration) {
+            return bypass(configuration.error().category, configuration.error().detail);
+        }
+        configurationDigest = std::move(configuration->digest);
+        std::ranges::copy(configuration->macroDefinitions, std::back_inserter(macroDefinitions));
+    }
+    for (const auto& definition : macroDefinitions) {
         if (const auto equals = definition.find_first_of(msvc ? "=#" : "="); equals != std::string::npos) {
             const auto probes = scanHeaderProbes(std::format("#define X {}\n", definition.substr(equals + 1)));
             if (probes.timeMacros) {
@@ -2176,6 +2309,9 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         {"cppmcache.compiler",           compilerIdentity},
         {  "cppmcache.format", std::string{formatVersion}},
     };
+    if (!configurationDigest.empty()) {
+        context.platform.emplace_back("cppmcache.configuration", configurationDigest);
+    }
     // The processor that a native option stands for is part of the key.
     if (std::ranges::any_of(invocation.keyArguments, namesNativeProcessor)) {
         if (msvc) {
