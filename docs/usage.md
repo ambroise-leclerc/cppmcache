@@ -731,8 +731,8 @@ is used, by a warning on the standard error.
 
 **Two versions on one cache.** A local directory and a remote cache may be used by two versions of
 cppmcache, one after the other or at the same time. Each uses the entries that it can read and
-leaves the others alone; when the format is the same (the case between 0.7.0 and the current
-sources, as of this writing) one finds what the other stored, and when it is not each writes its own.
+leaves the others alone; when the format is the same (the case between 0.6.0 and 0.7.0
+as of this writing) one finds what the other stored, and when it is not each writes its own.
 CI checks the first case on every change with the latest release: each version writes a directory
 and a server, the other reads them, then the first reads again, with the same bytes at each step
 (`integration.versions`, from `tests/integration/Versions.cmake`). The test does not require that
