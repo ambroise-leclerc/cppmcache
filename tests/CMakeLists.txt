@@ -260,6 +260,14 @@ add_test(NAME integration.cpm-consumer
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Consumer.cmake)
 set_tests_properties(integration.cpm-consumer PROPERTIES LABELS "integration;cpm" TIMEOUT 900)
 
+# The action that prunes superseded caches, against a server that answers as GitHub's does.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME integration.prune-action
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/PruneAction.py ${PROJECT_SOURCE_DIR}/prune/prune.py)
+    set_tests_properties(integration.prune-action PROPERTIES LABELS "integration;action")
+endif()
+
 # The remote cache: several local cache directories share one server. CacheServer.py starts a
 # server of Bazel's HTTP caching protocol for the duration of the test, unless
 # CPPMCACHE_TEST_REMOTE already names one (CI does that with a real bazel-remote).

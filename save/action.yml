@@ -8,26 +8,46 @@ branding:
   icon: save
   color: blue
 
+inputs:
+  skip-unchanged:
+    description: >-
+      Save nothing when the job added nothing to the restored cache: it had no miss and no hit served
+      by the remote cache ("true" or "false").
+    default: "true"
+
 runs:
   using: composite
   steps:
     - name: Check what the setup action left to save
       id: check
       shell: bash
+      env:
+        CPPMCACHE_SAVE_SKIP_UNCHANGED: ${{ inputs.skip-unchanged }}
       run: |
         set -euo pipefail
         if [ -z "${CPPMCACHE_SAVE_KEY:-}" ]; then
           echo "::error::No cache to save: run ambroise-leclerc/cppmcache first, with explicit-save: \"true\" and the cache kept."
           exit 1
         fi
-        if [ "${CPPMCACHE_SAVE_ALLOWED:-}" != "true" ]; then
+        save="${CPPMCACHE_SAVE_ALLOWED:-false}"
+        if [ "$save" != "true" ]; then
           echo "This run does not save the cache (input save of the setup action)."
+        elif [ "$CPPMCACHE_SAVE_SKIP_UNCHANGED" = "true" ] && [ -n "${CPPMCACHE_SAVE_RESTORED:-}" ]; then
+          # A run of hits only has nothing new, but the dates of use. The counters are those of the
+          # job, as the setup action resets them; kept totals have misses, and are saved.
+          stats="$(cppmcache --print-stats | tr -d '\r')"
+          count() { printf '%s\n' "$stats" | awk -v name="$1" '$1 == name {print $2}'; }
+          if [ "$(count miss)" = "0" ] && [ "$(count remote_hit)" = "0" ]; then
+            echo "Nothing was added to the cache restored from ${CPPMCACHE_SAVE_RESTORED}: not saved."
+            save=false
+          fi
         fi
+        echo "save=${save}" >> "$GITHUB_OUTPUT"
 
     # The path must be spelled as the setup action spells it: actions/cache makes it part of the
     # version of an entry, and another spelling would save what is never restored.
     - name: Save the cache directory
-      if: env.CPPMCACHE_SAVE_ALLOWED == 'true'
+      if: steps.check.outputs.save == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/cppmcache-cache

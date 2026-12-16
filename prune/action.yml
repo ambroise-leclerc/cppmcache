@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Ambroise Leclerc
+
+name: Prune the cppmcache caches
+description: Delete the caches of the cppmcache setup action that newer ones supersede
+author: Ambroise Leclerc
+branding:
+  icon: trash-2
+  color: blue
+
+inputs:
+  token:
+    description: Token that lists and deletes caches. It needs "actions" permission, to write.
+    default: ${{ github.token }}
+  unused-days:
+    description: >-
+      Also delete the newest cache of a prefix that nothing restored for this many days, such as the
+      last cache of a compiler no longer used. Empty to keep it until GitHub evicts it.
+    default: ""
+  dry-run:
+    description: Say what would be deleted, and delete nothing ("true" or "false").
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Delete the superseded caches
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        CPPMCACHE_PRUNE_UNUSED_DAYS: ${{ inputs.unused-days }}
+        CPPMCACHE_PRUNE_DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        set -euo pipefail
+        python="$(command -v python3 || command -v python || true)"
+        if [ -z "$python" ]; then
+          echo "::error::Pruning needs Python 3, which the hosted runners have: run it on one of them."
+          exit 1
+        fi
+        "$python" -I "${GITHUB_ACTION_PATH}/prune.py"

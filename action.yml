@@ -272,6 +272,7 @@ runs:
 
     # A new entry is saved by each run allowed to, and the most recent one is restored.
     - name: Restore the cache directory, and save it at the end of the job
+      id: restore-and-save
       if: inputs.cache == 'true' && steps.policy.outputs.saves == 'true' && inputs.explicit-save != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -280,6 +281,7 @@ runs:
         restore-keys: ${{ steps.policy.outputs.key }}
 
     - name: Restore the cache directory
+      id: restore
       if: inputs.cache == 'true' && (steps.policy.outputs.saves != 'true' || inputs.explicit-save == 'true')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -295,10 +297,12 @@ runs:
       env:
         CPPMCACHE_SETUP_KEY: ${{ steps.policy.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
         CPPMCACHE_SETUP_SAVES: ${{ steps.policy.outputs.saves }}
+        CPPMCACHE_SETUP_RESTORED: ${{ steps.restore.outputs.cache-matched-key }}
       run: |
         {
           echo "CPPMCACHE_SAVE_KEY=${CPPMCACHE_SETUP_KEY}"
           echo "CPPMCACHE_SAVE_ALLOWED=${CPPMCACHE_SETUP_SAVES}"
+          echo "CPPMCACHE_SAVE_RESTORED=${CPPMCACHE_SETUP_RESTORED}"
         } >> "$GITHUB_ENV"
 
     # The restored cache may have been saved under a larger limit. During the job, each compilation
