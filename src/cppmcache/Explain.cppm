@@ -26,8 +26,6 @@ struct KeyRecord {
     std::string              source;    // digest of the source
     std::string              manifestKey;
     std::string              entry;     // digest of the manifest entry that was stored
-
-    friend bool operator==(const KeyRecord&, const KeyRecord&) = default;
 };
 
 std::string shortDigest(std::string_view value) {

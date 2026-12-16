@@ -64,9 +64,14 @@ const speclab::Register recordRoundTrip{
         return speclab::Test("EXPLAIN-002")
             .Then("round trip, and a key that is not a digest refused",
                   [] {
-                      KeyRecord record{"compiler", "8", {{"env.LANG", "a"}}, {{"-c", "b"}}, "source", digestOf("key").hash, "entry"};
-                      Checks    checks;
-                      checks.expect(decodeRecord(encodeRecord(record)) == record, "round trip");
+                      KeyRecord  record{"compiler", "8", {{"env.LANG", "a"}}, {{"-c", "b"}}, "source", digestOf("key").hash, "entry"};
+                      Checks     checks;
+                      const auto read = decodeRecord(encodeRecord(record));
+                      // Member by member: GCC 16.1 crashes on a defaulted operator== of the record.
+                      checks.expect(read && read->compiler == record.compiler && read->format == record.format && read->platform == record.platform
+                                        && read->options == record.options && read->source == record.source && read->manifestKey == record.manifestKey
+                                        && read->entry == record.entry,
+                                    "round trip");
                       record.manifestKey = "../../x";
                       checks.expect(!decodeRecord(encodeRecord(record)), "a path is refused");
                       checks.expect(!decodeRecord("\x0a\xff"), "cut short");
