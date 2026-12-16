@@ -190,6 +190,13 @@ Everything is set through environment variables, and the defaults suit a single 
 | `CPPMCACHE_RECACHE`           | ignore existing entries and replace them                        |
 | `CPPMCACHE_VERIFY`            | check the digest of every blob served, not only its size ([cost](docs/design.md#damaged-blobs)) |
 
+The four switches (`CPPMCACHE_DISABLE`, `CPPMCACHE_RECACHE`, `CPPMCACHE_VERIFY`,
+`CPPMCACHE_REMOTE_READ_ONLY`) are off when unset or set to `0`, `false`, `no` or `off`, in any case,
+and on for any other value. A value that cannot be read is ignored and said in the log
+(`CPPMCACHE_LOG`) and on the standard error of `cppmcache -s`, `-c`, `-z` and `-C`.
+`cppmcache --show-config` lists each setting, the value in effect and where it comes from
+(environment or default), with credentials masked.
+
 </details>
 
 ## How it works, briefly

@@ -38,11 +38,21 @@ namespace fs = std::filesystem;
 
 export namespace cppmcache {
 
+// One setting as the environment gave it, for `--show-config` and for the warnings.
+struct SettingReport {
+    std::string name;
+    std::string value;    // the value in effect, credentials masked
+    std::string source;   // "environment", "default", or the variable a default derives from
+    std::string problem;  // not empty: the value cannot be read, and is ignored
+};
+
 struct Config {
-    fs::path directory;
-    fs::path log;
-    bool     disable = false;
-    bool     recache = false;
+    // Every setting that cppmcache reads, in the order `--show-config` shows them.
+    std::vector<SettingReport> settings;
+    fs::path                   directory;
+    fs::path                   log;
+    bool                       disable = false;
+    bool                       recache = false;
     // The digest of a blob is checked every time it is served, not only its size.
     bool verifyBlobs = false;
     // Relocation: absolute paths under this directory are made relative. Empty: no relocation.
@@ -108,8 +118,52 @@ std::optional<std::string> environment(const char* name) {
     return std::string{value};
 }
 
+// How a switch such as CPPMCACHE_DISABLE reads: `0`, `false`, `no` and `off` (in any case) are false,
+// and any other value is true, as every value was before they were read.
+bool isSwitchOn(std::string_view text) {
+    std::string lower{text};
+    for (char& c : lower) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return !(lower == "0" || lower == "false" || lower == "no" || lower == "off");
+}
+
+// The URL of a remote cache without what could be a credential in it: `user:password@`.
+std::string maskedUrl(std::string_view url) {
+    // The user information is what precedes the last `@` of the authority, which ends at the first
+    // `/`: looked for first, because a password may hold a `?` or a `#` that a rejected URL would
+    // otherwise split at. Without a scheme the value is no URL that cppmcache accepts, but it may
+    // still hold a password, which a message must not repeat.
+    const auto  scheme    = url.find("://");
+    const auto  authority = scheme == std::string_view::npos ? 0 : scheme + 3;
+    const auto  end       = url.find('/', authority);
+    const auto  at        = url.substr(authority, end == std::string_view::npos ? end : end - authority).rfind('@');
+    std::string masked{url.substr(0, authority)};
+    if (at != std::string_view::npos) {
+        masked += "***";
+    }
+    std::string_view rest = url.substr(at == std::string_view::npos ? authority : authority + at);
+    // A query or a fragment may carry a token: it is not repeated either.
+    if (const auto query = rest.find_first_of("?#"); query != std::string_view::npos) {
+        return masked + std::string{rest.substr(0, query + 1)} + "***";
+    }
+    return masked + std::string{rest};
+}
+
 Config loadConfig() {
     Config config;
+    // Records a setting. `problem` is the reason the environment's value is ignored, and `effect` what
+    // is done instead.
+    const auto note = [&](std::string name, std::string value, bool fromEnvironment, std::string problem = {}) {
+        config.settings.push_back({std::move(name), std::move(value), fromEnvironment ? "environment" : "default", std::move(problem)});
+    };
+    const auto toggle = [&](const char* name) {
+        const auto value = environment(name);
+        const bool on    = value && isSwitchOn(*value);
+        note(name, value ? std::format("{}{}", on ? "on" : "off", on ? "" : std::format(" ({})", *value)) : "off", value.has_value());
+        return on;
+    };
+
     if (const auto directory = environment("CPPMCACHE_DIR")) {
         config.directory = *directory;
     } else if (const auto xdg = environment("XDG_CACHE_HOME")) {
@@ -125,35 +179,99 @@ Config loadConfig() {
     } else {
         config.directory = fs::temp_directory_path() / "cppmcache";
     }
+    note("CPPMCACHE_DIR", config.directory.string(), environment("CPPMCACHE_DIR").has_value());
+    // Where the directory comes from when CPPMCACHE_DIR does not give it: the variable that does.
+    if (!environment("CPPMCACHE_DIR")) {
+        for (const char* name : {"XDG_CACHE_HOME", "LOCALAPPDATA", "HOME"}) {
+            if (environment(name)) {
+                config.settings.back().source = std::format("default, from {}", name);
+                break;
+            }
+        }
+    }
+
+    if (const auto maxSize = environment("CPPMCACHE_MAXSIZE")) {
+        if (const auto value = parseSize(*maxSize)) {
+            config.maxSize = *value;
+            note("CPPMCACHE_MAXSIZE", std::format("{} bytes", *value), true);
+        } else {
+            note("CPPMCACHE_MAXSIZE",
+                 std::format("{} bytes", config.maxSize),
+                 true,
+                 std::format("'{}' is not a size (a number of bytes, or with K, M, G or T): the limit stays {} bytes", *maxSize, config.maxSize));
+        }
+    } else {
+        note("CPPMCACHE_MAXSIZE", std::format("{} bytes", config.maxSize), false);
+    }
+
     if (const auto log = environment("CPPMCACHE_LOG")) {
         config.log = *log;
     }
-    config.disable     = environment("CPPMCACHE_DISABLE").has_value();
-    config.recache     = environment("CPPMCACHE_RECACHE").has_value();
-    config.verifyBlobs = environment("CPPMCACHE_VERIFY").has_value();
+    note("CPPMCACHE_LOG", config.log.string(), !config.log.empty());
+    config.disable     = toggle("CPPMCACHE_DISABLE");
+    config.recache     = toggle("CPPMCACHE_RECACHE");
+    config.verifyBlobs = toggle("CPPMCACHE_VERIFY");
+
     if (const auto base = environment("CPPMCACHE_BASEDIR")) {
         // Only an absolute path can be a base: a relative one would depend on the working directory.
         if (const fs::path path{*base}; path.is_absolute()) {
             config.baseDirectory = path.lexically_normal();
+            note("CPPMCACHE_BASEDIR", config.baseDirectory.string(), true);
+        } else {
+            note("CPPMCACHE_BASEDIR", "", true, std::format("'{}' is not an absolute path: paths are not made relative", *base));
         }
+    } else {
+        note("CPPMCACHE_BASEDIR", "", false);
     }
-    config.compilerCheckContent = environment("CPPMCACHE_COMPILERCHECK").value_or("") == "content";
+    if (const auto check = environment("CPPMCACHE_COMPILERCHECK")) {
+        config.compilerCheckContent = *check == "content";
+        note("CPPMCACHE_COMPILERCHECK",
+             config.compilerCheckContent ? "content" : "mtime",
+             true,
+             config.compilerCheckContent ? std::string{}
+                                         : std::format("'{}' is not known (only 'content' is): the compiler is identified by its path, size and date", *check));
+    } else {
+        note("CPPMCACHE_COMPILERCHECK", "mtime", false);
+    }
+
     if (const auto remote = environment("CPPMCACHE_REMOTE")) {
         config.remoteUrl = *remote;
     }
-    config.remoteAuthorities = environment("CPPMCACHE_REMOTE_CA_CERT").value_or("");
-    config.remoteCompression = environment("CPPMCACHE_REMOTE_COMPRESSION").value_or("") == "zstd";
-    config.remoteReadOnly    = environment("CPPMCACHE_REMOTE_READ_ONLY").has_value();
+    note("CPPMCACHE_REMOTE", maskedUrl(config.remoteUrl), !config.remoteUrl.empty());
+    config.remoteReadOnly = toggle("CPPMCACHE_REMOTE_READ_ONLY");
     if (const auto timeout = environment("CPPMCACHE_REMOTE_TIMEOUT_MS")) {
         int value = 0;
-        if (std::from_chars(timeout->data(), timeout->data() + timeout->size(), value).ec == std::errc{} && value > 0) {
+        if (const auto result = std::from_chars(timeout->data(), timeout->data() + timeout->size(), value);
+            result.ec == std::errc{} && result.ptr == timeout->data() + timeout->size() && value > 0) {
             config.remoteTimeoutMillis = value;
+            note("CPPMCACHE_REMOTE_TIMEOUT_MS", std::to_string(value), true);
+        } else {
+            note("CPPMCACHE_REMOTE_TIMEOUT_MS",
+                 std::to_string(config.remoteTimeoutMillis),
+                 true,
+                 std::format("'{}' is not a positive whole number of milliseconds: {} is used", *timeout, config.remoteTimeoutMillis));
         }
+    } else {
+        note("CPPMCACHE_REMOTE_TIMEOUT_MS", std::to_string(config.remoteTimeoutMillis), false);
     }
-    if (const auto maxSize = environment("CPPMCACHE_MAXSIZE")) {
-        if (const auto value = parseSize(*maxSize)) {
-            config.maxSize = *value;
-        }
+    config.remoteAuthorities = environment("CPPMCACHE_REMOTE_CA_CERT").value_or("");
+    note("CPPMCACHE_REMOTE_CA_CERT", config.remoteAuthorities, !config.remoteAuthorities.empty());
+    if (const auto compression = environment("CPPMCACHE_REMOTE_COMPRESSION")) {
+        config.remoteCompression = *compression == "zstd";
+        note("CPPMCACHE_REMOTE_COMPRESSION",
+             config.remoteCompression ? "zstd" : "none",
+             true,
+             config.remoteCompression ? std::string{} : std::format("'{}' is not known (only 'zstd' is): uploads are not compressed", *compression));
+    } else {
+        note("CPPMCACHE_REMOTE_COMPRESSION", "none", false);
+    }
+    // Credentials are validated where they are used; here they are only said to be set.
+    for (const char* name : {"CPPMCACHE_REMOTE_TOKEN", "CPPMCACHE_REMOTE_PASSWORD"}) {
+        note(name, "", environment(name).has_value());
+        config.settings.back().value = environment(name) ? "********" : "";
+    }
+    for (const char* name : {"CPPMCACHE_REMOTE_TOKEN_FILE", "CPPMCACHE_REMOTE_USER", "CPPMCACHE_REMOTE_PASSWORD_FILE"}) {
+        note(name, environment(name).value_or(""), environment(name).has_value());
     }
     return config;
 }

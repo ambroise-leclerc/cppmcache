@@ -147,6 +147,18 @@ if(NOT relocation_family STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32)
     set_tests_properties(integration.native-processor PROPERTIES LABELS "integration;robustness")
 endif()
 
+# The settings: what cannot be read is said, the switches read 0 as false, --show-config shows what is
+# in effect, and --help and the README list the same variables.
+add_test(NAME integration.settings
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DREADME=${PROJECT_SOURCE_DIR}/README.md
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-settings
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Settings.cmake)
+set_tests_properties(integration.settings PROPERTIES LABELS "integration;robustness")
+
 # Header shadowing: a file created earlier in the search order must force a recompilation.
 add_test(NAME integration.shadow
     COMMAND ${CMAKE_COMMAND}

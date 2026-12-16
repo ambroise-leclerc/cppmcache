@@ -6,6 +6,7 @@
  */
 import std;
 import cppmcache.cache;
+import cppmcache.http;
 import cppmcache.store;
 
 namespace {
@@ -46,15 +47,48 @@ void usage() {
     std::println("  cppmcache [key=value...] <compiler> [arguments...]   compiles through the cache");
     std::println("  cppmcache -s | --show-stats     shows the statistics");
     std::println("  cppmcache --print-stats         statistics in 'name<TAB>value' format");
+    std::println("  cppmcache --show-config         shows each setting, its value and where it comes from");
     std::println("  cppmcache -z | --zero-stats     resets the counters to zero");
     std::println("  cppmcache -c | --cleanup        evicts the least recently used entries if the cache");
     std::println("                                  exceeds CPPMCACHE_MAXSIZE");
     std::println("  cppmcache -C | --clear          empties the cache");
     std::println("  cppmcache --version             shows the version");
     std::println("");
-    std::println("Environment: CPPMCACHE_DIR, CPPMCACHE_MAXSIZE, CPPMCACHE_DISABLE, CPPMCACHE_RECACHE, CPPMCACHE_VERIFY, CPPMCACHE_LOG,");
-    std::println("             CPPMCACHE_BASEDIR, CPPMCACHE_COMPILERCHECK,");
-    std::println("             CPPMCACHE_REMOTE, CPPMCACHE_REMOTE_READ_ONLY, CPPMCACHE_REMOTE_TIMEOUT_MS");
+    std::println("Environment:");
+    std::println("  CPPMCACHE_DIR                   cache directory");
+    std::println("  CPPMCACHE_MAXSIZE               size beyond which the least recently used entries are evicted");
+    std::println("  CPPMCACHE_LOG                   file to which each call appends its outcome");
+    std::println("  CPPMCACHE_DISABLE               run the compiler directly (0, false, no and off: not set)");
+    std::println("  CPPMCACHE_RECACHE               ignore existing entries and replace them (same values)");
+    std::println("  CPPMCACHE_VERIFY                check the digest of every blob served (same values)");
+    std::println("  CPPMCACHE_BASEDIR               absolute directory under which paths are made relative");
+    std::println("  CPPMCACHE_COMPILERCHECK         'content': identify the compiler by its content");
+    std::println("  CPPMCACHE_REMOTE                URL of a remote cache");
+    std::println("  CPPMCACHE_REMOTE_READ_ONLY      fetch from the remote cache, never publish (same values)");
+    std::println("  CPPMCACHE_REMOTE_TIMEOUT_MS     time allowed for one remote operation");
+    std::println("  CPPMCACHE_REMOTE_COMPRESSION    'zstd': upload blobs compressed");
+    std::println("  CPPMCACHE_REMOTE_CA_CERT        PEM file of the only roots trusted over https");
+    std::println("  CPPMCACHE_REMOTE_TOKEN          bearer token (or CPPMCACHE_REMOTE_TOKEN_FILE, a file that holds it)");
+    std::println("  CPPMCACHE_REMOTE_USER           user name of Basic authentication");
+    std::println("  CPPMCACHE_REMOTE_PASSWORD       its password (or CPPMCACHE_REMOTE_PASSWORD_FILE)");
+}
+
+// What a setting that cannot be read said, on the standard error of a management command.
+void warnAboutSettings(const cppmcache::Config& config) {
+    for (const auto& setting : config.settings) {
+        if (!setting.problem.empty()) {
+            std::println(std::cerr, "cppmcache: warning: {}: {}", setting.name, setting.problem);
+        }
+    }
+}
+
+void showConfig(const cppmcache::Config& config) {
+    for (const auto& setting : config.settings) {
+        std::println("{:<32} {:<40} {}", setting.name, setting.value.empty() ? std::string{"(not set)"} : setting.value, setting.source);
+        if (!setting.problem.empty()) {
+            std::println("{:<32} ! {}", "", setting.problem);
+        }
+    }
 }
 
 std::string mebibytes(std::uintmax_t bytes) {
@@ -110,11 +144,37 @@ int run(int argc, char** argv) {
         usage();
         return arguments.empty() ? 1 : 0;
     }
-    const cppmcache::Config config = cppmcache::loadConfig();
-    const std::string&      first  = arguments.front();
+    cppmcache::Config config = cppmcache::loadConfig();
+    // A URL that the remote client would reject is a setting that cannot be read, as far as the
+    // user is concerned: the remote cache is not used, and this says why.
+    if (!config.remoteUrl.empty() && !cppmcache::parseHttpUrl(config.remoteUrl)) {
+        for (auto& setting : config.settings) {
+            if (setting.name == "CPPMCACHE_REMOTE") {
+                setting.problem = cppmcache::describeRejectedUrl(config.remoteUrl) + ": the remote cache is not used";
+                // Whatever such a value holds is not repeated: it may be a credential written in a way
+                // that no rule of masking foresees.
+                setting.value = "(rejected, not shown)";
+            }
+        }
+    }
+    const std::string& first = arguments.front();
     if (first == "--version" || first == "-V") {
         std::println("cppmcache version {}", CPPMCACHE_VERSION);
         return 0;
+    }
+    if (first == "--show-config") {
+        showConfig(config);
+        return 0;
+    }
+    // A compiler is never named like an option: say so, instead of trying to launch it.
+    static constexpr std::array<std::string_view, 11>
+        options{"-s", "--show-stats", "--print-stats", "-z", "--zero-stats", "-c", "--cleanup", "-C", "--clear", "--version", "-V"};
+    if (first.starts_with('-') && !std::ranges::contains(options, first)) {
+        std::println(std::cerr, "cppmcache: unknown option {} (see --help)", first);
+        return 2;
+    }
+    if (std::ranges::contains(options, first) && first != "--print-stats" && first != "--version" && first != "-V") {
+        warnAboutSettings(config);
     }
     if (first == "-s" || first == "--show-stats") {
         showStats(cppmcache::Store{config.directory}, config.maxSize);
