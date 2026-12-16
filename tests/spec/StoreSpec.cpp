@@ -428,6 +428,67 @@ const speclab::Register timeMacroTokens{"Storage: date and time macros are found
                                                 .Execute();
                                         }};
 
+// The directives by which the assembler reads another file, which no dependency report names.
+const speclab::Register assemblerDirectives{"Storage: the assembler's .inc"
+                                            "bin and .inc"
+                                            "lude are found",
+                                            "unit,store",
+                                            [] {
+                                                return speclab::Test("STORE-024")
+                                                    .Then("they are found in a string literal and bare, and nowhere else",
+                                                          [] {
+                                                              const auto reads = [](std::string_view content) {
+                                                                  return scanHeaderProbes(content).assemblerReads;
+                                                              };
+                                                              Checks checks;
+                                                              checks.expect(reads("asm(\".section .rodata\\n.inc"
+                                                                                  "bin \\\"blob\\\"\\n\");\n"),
+                                                                            "inline assembly");
+                                                              checks.expect(reads("asm(R\"(.INC"
+                                                                                  "BIN \"blob\")\");\n"),
+                                                                            "a raw string, in capitals");
+                                                              checks.expect(reads("  .inc"
+                                                                                  "bin \"blob\"\n"),
+                                                                            "an assembly source");
+                                                              checks.expect(reads(".inc"
+                                                                                  "lude \"other.s\"\n"),
+                                                                            "an included assembly source");
+                                                              checks.expect(reads("asm(\".inc"
+                                                                                  "lude \\\"other.s\\\"\");\n"),
+                                                                            "an include in inline assembly");
+                                                              checks.expect(reads("asm(\".inc"
+                                                                                  "lude\\x20\\\"other.s\\\"\");\n"),
+                                                                            "a space written as an escape");
+                                                              checks.expect(reads("  .inc"
+                                                                                  "lude PART\n"),
+                                                                            "an include of a name that a macro gives");
+                                                              checks.expect(reads("asm(\"\\x2e"
+                                                                                  "incbin \\\"blob\\\"\");\n"),
+                                                                            "a dot written in hexadecimal");
+                                                              checks.expect(reads("asm(\"\\056inc\\u0062in \\\"blob\\\"\");\n"),
+                                                                            "octal and universal character names");
+                                                              checks.expect(reads("asm(\"\\x{2e}inc"
+                                                                                  "lude\\040\\\"other.s\\\"\");\n"),
+                                                                            "braced and numbered escapes");
+                                                              checks.expect(reads("#define EMBED(f) asm(STRING(.inc"
+                                                                                  "bin f))\n"),
+                                                                            "a macro that makes a string of it");
+                                                              checks.expect(!reads("// .inc"
+                                                                                   "bin \"blob\"\n/* .inc"
+                                                                                   "lude \"x\" */\n"),
+                                                                            "comments");
+                                                              checks.expect(!reads("#include \"a.h\"\nauto n = \"x.inc"
+                                                                                   "lude\";\n"),
+                                                                            "the preprocessor's include, and a file name");
+                                                              checks.expect(!reads("auto x = list.inc"
+                                                                                   "lude(1);\nauto y = set.inc"
+                                                                                   "ludes;\n"),
+                                                                            "members of a C++ object");
+                                                              checks.raise();
+                                                          })
+                                                    .Execute();
+                                            }};
+
 // Binary content is not tokenised: a BMI is never searched for tests, and the scan of one costs more
 // than a hit saves. What a binary file tests is unknown, since a stray NUL byte does not stop a
 // compiler from preprocessing a header.

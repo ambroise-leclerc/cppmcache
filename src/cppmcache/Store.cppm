@@ -337,6 +337,9 @@ struct FileInfo {
     std::vector<std::string> pastePieces;
     bool                     pasteJoin = false;
     bool                     binary    = false;  // the content holds a NUL byte, as a BMI does and a textual header does not
+    // The content has the assembler read another file (`.incbin`, `.include`), which no compiler
+    // names in its dependency report.
+    bool assemblerReads = false;
 };
 
 // What `scanHeaderProbes` finds in a file.
@@ -346,7 +349,8 @@ struct HeaderProbes {
     bool                     computed = false;
     bool                     joins    = false;
     std::vector<std::string> pieces;
-    bool                     timeMacros = false;  // see FileInfo::timeMacros
+    bool                     timeMacros     = false;  // see FileInfo::timeMacros
+    bool                     assemblerReads = false;  // see FileInfo::assemblerReads
 };
 
 // The macros whose value changes from one compilation to the next: an output that uses one is never
@@ -373,6 +377,76 @@ bool timeMacroPiece(std::string_view identifier) {
     return std::ranges::any_of(timeMacroNames, [&](std::string_view name) {
         return name.contains(identifier);
     });
+}
+
+// The characters a literal stands for: what is between its quotes, escape sequences decoded, since
+// `"\x2eincbin"` is the directive too. A raw string literal is what it says. Only ASCII matters here:
+// another character becomes `?`.
+std::string literalContent(std::string_view literal) {
+    if (literal.size() < 2 || (literal.front() != '"' && literal.front() != '\'')) {
+        return std::string{literal};
+    }
+    literal = literal.substr(1, literal.size() - (literal.back() == literal.front() ? 2 : 1));
+    std::string content;
+    for (std::size_t i = 0; i < literal.size(); ++i) {
+        if (literal[i] != '\\' || i + 1 == literal.size()) {
+            content.push_back(literal[i]);
+            continue;
+        }
+        const char  escape = literal[++i];
+        std::size_t at     = i + 1;
+        // \x, \u, \U and \o take digits, between braces or not; an octal escape is up to three.
+        int         base   = 0;
+        std::size_t digits = 0;
+        if (escape >= '0' && escape <= '7') {
+            base   = 8;
+            digits = 3;
+            at     = i;
+        } else if (escape == 'x' || escape == 'u' || escape == 'U' || escape == 'o') {
+            base   = escape == 'o' ? 8 : 16;
+            digits = escape == 'u' ? 4 : escape == 'U' ? 8 : literal.size();
+        }
+        if (base == 0) {
+            constexpr std::string_view names  = "ntrfv";
+            constexpr std::string_view spaces = "\n\t\r\f\v";
+            const auto                 named  = names.find(escape);
+            content.push_back(named == std::string_view::npos ? escape : spaces[named]);
+            continue;
+        }
+        const bool braced = at < literal.size() && literal[at] == '{';
+        if (braced) {
+            ++at;
+            digits = literal.size();
+        }
+        std::uint32_t value = 0;
+        const char*   first = literal.data() + at;
+        const auto    end   = std::from_chars(first, first + std::min(digits, literal.size() - at), value, base).ptr;
+        content.push_back(value > 0 && value < 128 ? static_cast<char>(value) : '?');
+        i = static_cast<std::size_t>(end - literal.data()) - 1;
+        if (braced && i + 1 < literal.size() && literal[i + 1] == '}') {
+            ++i;
+        }
+    }
+    return content;
+}
+
+// Whether `text` holds the assembler's directive `name`, written in any case. `.include` counts only
+// when an argument follows, after blank space or a quote: `"x.include"` names a file.
+bool holdsDirective(std::string_view text, std::string_view name, bool needsArgument) {
+    const auto same = [](char a, char b) {
+        return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
+    };
+    for (std::string_view rest = text; !rest.empty();) {
+        const auto found = std::ranges::search(rest, name, same);
+        if (found.empty()) {
+            return false;
+        }
+        rest.remove_prefix(static_cast<std::size_t>(found.end() - rest.begin()));
+        if (!needsArgument || (!rest.empty() && std::string_view{" \t\n\r\f\v\""}.contains(rest.front()))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 HeaderProbes scanHeaderProbes(std::string_view raw) {
@@ -496,8 +570,9 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
                 // A splice inside a raw string is not one: where the literal ends, and what follows
                 // it, are then unknown. Such a file is taken to test anything and use the macros.
                 if (const auto splice = std::ranges::upper_bound(splices, i); splice != splices.end() && *splice < last) {
-                    probes.computed   = true;
-                    probes.timeMacros = true;
+                    probes.computed       = true;
+                    probes.timeMacros     = true;
+                    probes.assemblerReads = true;
                     break;
                 }
                 push(Kind::literal, i, last);
@@ -579,6 +654,30 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
             probes.pieces.emplace_back(name);
         }
     };
+
+    // The assembler's directives are written in a string literal, as `asm()` takes it, or bare in an
+    // assembly source and in a macro that makes a string of its argument.
+    for (std::size_t k = 0; k < tokens.size() && !probes.assemblerReads; ++k) {
+        const Token& token = tokens[k];
+        if (token.kind == Kind::literal) {
+            const std::string content = literalContent(token.text);
+            probes.assemblerReads     = holdsDirective(content,
+                                                   ".inc"
+                                                       "bin",
+                                                   false)
+                                    || holdsDirective(content,
+                                                      ".inc"
+                                                      "lude",
+                                                      true);
+        } else if (is(token, ".") && k + 1 < tokens.size() && tokens[k + 1].kind == Kind::identifier) {
+            const std::string_view word = tokens[k + 1].text;
+            // `x.include(…)` calls a member: the directive is followed by the name of a file.
+            // The name may be a macro, in an assembly source that is preprocessed.
+            const bool named      = k + 2 < tokens.size() && tokens[k + 2].kind != Kind::punctuator && tokens[k + 2].kind != Kind::newline;
+            probes.assemblerReads = (word.size() == 6 && holdsDirective(word, "incbin", false))
+                                    || (word.size() == 7 && named && holdsDirective(word, "include", false));
+        }
+    }
 
     // Each logical line, examined once tokenised.
     std::size_t begin = 0;
@@ -718,13 +817,14 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
         info.computedProbe = true;
         return info;
     }
-    auto probes        = scanHeaderProbes(content);
-    info.probedHeaders = std::move(probes.names);
-    info.computedProbe = probes.computed;
-    info.quotedProbes  = std::move(probes.quoted);
-    info.pasteJoin     = probes.joins;
-    info.pastePieces   = std::move(probes.pieces);
-    info.timeMacros    = probes.timeMacros;
+    auto probes         = scanHeaderProbes(content);
+    info.probedHeaders  = std::move(probes.names);
+    info.computedProbe  = probes.computed;
+    info.quotedProbes   = std::move(probes.quoted);
+    info.pasteJoin      = probes.joins;
+    info.pastePieces    = std::move(probes.pieces);
+    info.timeMacros     = probes.timeMacros;
+    info.assemblerReads = probes.assemblerReads;
     return info;
 }
 
@@ -1196,17 +1296,18 @@ private:
     }
 
     // Record: 64 hexadecimal digits, a space, the time-macro flag, a space, the digest's size, a
-    // space, then the computed-probe, paste-join and binary flags; then one line per probed header
+    // space, then the computed-probe, paste-join, binary and assembler flags; then one line per probed header
     // name, prefixed with "n ", one per name tested in quotes, prefixed with "q ", and one per paste
     // piece, prefixed with "p ".
     void writeMemo(const fs::path& memo, const FileInfo& info) {
-        std::string record = std::format("{} {} {} {}{}{}",
+        std::string record = std::format("{} {} {} {}{}{}{}",
                                          info.digest.hash,
                                          info.timeMacros ? '1' : '0',
                                          info.digest.size,
                                          info.computedProbe ? '1' : '0',
                                          info.pasteJoin ? '1' : '0',
-                                         info.binary ? '1' : '0');
+                                         info.binary ? '1' : '0',
+                                         info.assemblerReads ? '1' : '0');
         for (const auto& name : info.probedHeaders) {
             record += "\nn " + name;
         }
@@ -1231,17 +1332,18 @@ private:
         const std::string_view digits     = first.substr(67);
         const auto [sizeEnd, sizeError]   = std::from_chars(digits.data(), digits.data() + digits.size(), digestSize);
         const std::string_view rest       = digits.substr(static_cast<std::size_t>(sizeEnd - digits.data()));
-        if (sizeError != std::errc{} || rest.size() != 4 || rest[0] != ' ' || !std::ranges::all_of(rest.substr(1), [](char flag) {
+        if (sizeError != std::errc{} || rest.size() != 5 || rest[0] != ' ' || !std::ranges::all_of(rest.substr(1), [](char flag) {
                 return flag == '0' || flag == '1';
             })) {
             return std::nullopt;
         }
         FileInfo info;
-        info.digest        = Digest{cached->substr(0, 64), digestSize};
-        info.timeMacros    = record[65] == '1';
-        info.computedProbe = rest[1] == '1';
-        info.pasteJoin     = rest[2] == '1';
-        info.binary        = rest[3] == '1';
+        info.digest         = Digest{cached->substr(0, 64), digestSize};
+        info.timeMacros     = record[65] == '1';
+        info.computedProbe  = rest[1] == '1';
+        info.pasteJoin      = rest[2] == '1';
+        info.binary         = rest[3] == '1';
+        info.assemblerReads = rest[4] == '1';
         if (firstEnd < record.size()) {
             for (const auto line : std::views::split(record.substr(firstEnd + 1), '\n')) {
                 const std::string_view text{line.begin(), line.end()};

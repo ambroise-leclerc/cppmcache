@@ -167,8 +167,9 @@ namespace cppmcache {
 
 // "8": entries made before date and time macros were found by token pasting, in macro definitions
 // of the command line and after a splice in a raw string could serve an object that uses one, and
-// are not read. ("7": entries made before tested headers were recorded among the known shadows.)
-constexpr std::string_view formatVersion      = "8";
+// are not read. ("7": entries made before tested headers were recorded among the known shadows. "8": entries made
+// before .incbin was looked for, whose object may hold an old version of the file.)
+constexpr std::string_view formatVersion      = "9";
 constexpr std::size_t      maxManifestEntries = 32;
 
 // Environment variables that influence the compiler's output.
@@ -1546,6 +1547,12 @@ int compileAndStore(Context& context) {
         if (info->timeMacros) {
             return uncacheable("date or time macro in a header", prerequisite);
         }
+        if (info->assemblerReads) {
+            return uncacheable(".inc"
+                               "bin or .inc"
+                               "lude in a header",
+                               prerequisite);
+        }
         if (fs::last_write_time(absolute, error) >= started) {
             return uncacheable("input changed during the compilation", prerequisite);
         }
@@ -2058,11 +2065,23 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (sourceInfo->timeMacros) {
         return bypass("date or time macro in the source");
     }
+    if (sourceInfo->assemblerReads) {
+        return bypass(".inc"
+                      "bin or .inc"
+                      "lude in the source");
+    }
     // A macro defined on the command line is read like a `#define` line of a file.
     for (const auto& definition : invocation.macroDefinitions) {
         if (const auto equals = definition.find_first_of(msvc ? "=#" : "="); equals != std::string::npos) {
-            if (scanHeaderProbes(std::format("#define X {}\n", definition.substr(equals + 1))).timeMacros) {
+            const auto probes = scanHeaderProbes(std::format("#define X {}\n", definition.substr(equals + 1)));
+            if (probes.timeMacros) {
                 return bypass("date or time macro in a macro definition", definition);
+            }
+            if (probes.assemblerReads) {
+                return bypass(".inc"
+                              "bin or .inc"
+                              "lude in a macro definition",
+                              definition);
             }
         }
     }

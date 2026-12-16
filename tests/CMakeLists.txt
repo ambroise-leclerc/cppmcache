@@ -152,6 +152,19 @@ add_test(NAME integration.unusable-cache
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Unusable.cmake)
 set_tests_properties(integration.unusable-cache PROPERTIES LABELS "integration;robustness")
 
+# The assembler's directives that read a file no dependency report names, with the compilers of GNU's
+# command line.
+if(NOT relocation_family STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32)
+    add_test(NAME integration.assembler-input
+        COMMAND ${CMAKE_COMMAND}
+            -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+            -DCOMPILER=${CMAKE_CXX_COMPILER}
+            -DFAMILY=${relocation_family}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-assembler-input
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/AssemblerInput.cmake)
+    set_tests_properties(integration.assembler-input PROPERTIES LABELS "integration;robustness")
+endif()
+
 # -march=native and its siblings: two processors never share an entry. The test simulates the
 # processor with a shell wrapper around the compiler, so it needs a POSIX shell.
 if(NOT relocation_family STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32)

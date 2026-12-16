@@ -6,7 +6,10 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 
 ## Unreleased
 
-- Nothing yet.
+- A unit that holds the assembler's `.incbin` or `.include` directive is no longer stored: a change
+  of the file it reads was not seen, and the old object was served. Such units are counted under
+  `.incbin or .include in the source`, `in a header` or `in a macro definition`.
+- Entries stored by earlier versions are not served: the first build compiles everything again.
 
 ## 0.7.0
 
