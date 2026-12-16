@@ -300,6 +300,7 @@ struct Context {
     fs::path                  baseDirectory{};      // relocation base, empty when relocation is off
     std::vector<std::string>  mappedDirectories{};  // old directories of the prefix maps relocated in the key
     std::vector<std::string>  compileCommand{};     // the command to run on a miss
+    std::vector<std::string>  launchPrefix{};       // the scanner that the command is handed to, if any
     Invocation                invocation{};
     ModuleMap                 modules{};
     fs::path                  sourceAbsolute{};
@@ -415,8 +416,11 @@ struct Context {
 
     Command fullCommand(const ManifestEntry& entry) const {
         Command full = command;
-        if (!invocation.moduleOnly) {
+        if (!invocation.moduleOnly && invocation.scan != Scan::clang) {
             full.outputPaths.emplace_back("obj");
+        }
+        if (invocation.scan == Scan::gcc) {
+            full.outputPaths.emplace_back("ddi");
         }
         if (invocation.splitDwarf) {
             full.outputPaths.emplace_back("dwo");
@@ -440,6 +444,9 @@ struct Context {
     std::optional<fs::path> outputPath(std::string_view logical) const {
         if (logical == "obj") {
             return cwd / invocation.object;
+        }
+        if (logical == "ddi" && invocation.scan == Scan::gcc) {
+            return cwd / invocation.scanOutput;
         }
         if (logical == "pch" && invocation.createsMsvcPch) {
             return absoluteNormal(cwd, invocation.msvcPch);
@@ -1577,7 +1584,9 @@ KeyRecord keyRecord(const Context& context, const ManifestEntry& entry) {
 std::string recordName(const Context& context) {
     const Invocation& invocation = context.invocation;
     const std::string output = !invocation.object.empty() ? invocation.object : !invocation.moduleOutput.empty() ? invocation.moduleOutput : invocation.source;
-    return digestOf(context.storedPath(absoluteNormal(context.cwd, output).generic_string())).hash;
+    // The scan of a unit and its compilation share the object, and nothing else.
+    const std::string scan = invocation.scan == Scan::none ? "" : "scan:";
+    return digestOf(scan + context.storedPath(absoluteNormal(context.cwd, output).generic_string())).hash;
 }
 
 // What differs between the entry last stored for an object, `before`, and the one of this
@@ -1704,9 +1713,10 @@ int compileAndStore(Context& context) {
     // The inputs are read from a report of the compiler: a make-style dependency file for GCC and
     // Clang, a JSON one for MSVC. It is requested here when the command does not ask for it.
     const bool               msvc        = context.kind == CompilerKind::msvc;
-    std::vector<std::string> commandLine = context.compileCommand;
-    fs::path                 depfile     = context.cwd / invocation.depfile;
-    const bool               ownDepfile  = invocation.depfile.empty();
+    std::vector<std::string> commandLine = context.launchPrefix;
+    std::ranges::copy(context.compileCommand, std::back_inserter(commandLine));
+    fs::path   depfile    = context.cwd / invocation.depfile;
+    const bool ownDepfile = invocation.depfile.empty();
     if (msvc && ownDepfile) {
         depfile = store.temporaryFile(".json");
         commandLine.insert(commandLine.end(), {"/sourceDependencies", depfile.string()});
@@ -1751,7 +1761,7 @@ int compileAndStore(Context& context) {
     std::vector<fs::path> outputDirectories;
     // With GCC, the BMIs of the module map are where a provided one is written, a header unit's
     // or that of -fmodule-only among them.
-    std::vector<std::string> outputs{invocation.object, invocation.depfile, invocation.moduleOutput};
+    std::vector<std::string> outputs{invocation.object, invocation.depfile, invocation.moduleOutput, invocation.scanOutput};
     if (!invocation.moduleMap.empty()) {
         for (const auto& [name, file] : context.modules.files) {
             outputs.push_back(file);
@@ -2286,8 +2296,11 @@ int compileAndStore(Context& context) {
     if (invocation.moduleOnly && entry.provides.empty()) {
         return uncacheable("-fmodule-only and no module provided");
     }
-    if (!invocation.moduleOnly && !addOutput("obj")) {
+    if (!invocation.moduleOnly && invocation.scan != Scan::clang && !addOutput("obj")) {
         return uncacheable("object file not found");
+    }
+    if (invocation.scan == Scan::gcc && !addOutput("ddi")) {
+        return uncacheable("report of the dependency scan not found");
     }
     for (const auto& name : entry.provides) {
         if (!addOutput("bmi/" + name)) {
@@ -2501,7 +2514,19 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return bypass("the cache directory cannot be used", cacheCheck.problem);
     }
 
-    const auto                 compiler = findProgram(original.front());
+    // `clang-scan-deps -format=p1689 -- clang++ …`: the command after `--` is the compilation that
+    // the scan stands before.
+    const bool               scanner         = fs::path{original.front()}.filename().string().starts_with("clang-scan-deps");
+    std::vector<std::string> compilerCommand = original;
+    if (scanner) {
+        if (original.size() < 4 || original[1] != "-format=p1689" || original[2] != "--") {
+            return bypass("unsupported clang-scan-deps command");
+        }
+        context.launchPrefix.assign(original.begin(), original.begin() + 3);
+        compilerCommand.assign(original.begin() + 3, original.end());
+    }
+
+    const auto                 compiler = findProgram(compilerCommand.front());
     std::optional<std::string> versionText;  // what a compiler recognised by its output printed
     if (compiler) {
         // The invocation name first, then the target of the symbolic link (c++ → g++, for example).
@@ -2516,23 +2541,34 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             context.kind = compilerFromVersion(*versionText);
         }
     }
-    if (context.kind == CompilerKind::unknown) {
-        return bypass("unsupported compiler", original.front());
+    if (context.kind == CompilerKind::unknown || (scanner && context.kind != CompilerKind::clang)) {
+        return bypass("unsupported compiler", compilerCommand.front());
     }
     const bool               msvc      = msvcSyntax(context.kind);
-    std::vector<std::string> arguments = expandResponseFiles({original.begin() + 1, original.end()},
+    std::vector<std::string> arguments = expandResponseFiles({compilerCommand.begin() + 1, compilerCommand.end()},
                                                              context.cwd,
                                                              msvc ? ResponseStyle::windows : ResponseStyle::gnu);
     // Relocation: the compiler is then run with the rewritten command, so that its outputs do not
     // record the absolute location of the project either.
     context.baseDirectory  = config.baseDirectory;
-    context.compileCommand = original;
+    context.compileCommand = compilerCommand;
     bool relocated         = false;
+    // A scan reports the paths it is given, and the preprocessed text holds others: nothing of it is
+    // relocated, and its key holds the working directory.
+    if (scanner || std::ranges::contains(arguments, std::string{"-E"})) {
+        context.baseDirectory.clear();
+    }
     if (!context.baseDirectory.empty()) {
         arguments = relocateArguments(context.kind, arguments, context.cwd, context.baseDirectory, relocated);
     }
     context.invocation           = msvc ? parseMsvc(arguments, context.kind == CompilerKind::clangCl) : parseCommand(context.kind, arguments);
     const Invocation& invocation = context.invocation;
+    if (scanner) {
+        context.invocation.scan = Scan::clang;
+        if (!invocation.passthrough && (invocation.depfile.empty() || invocation.precompile || !invocation.moduleOutput.empty())) {
+            return bypass("unsupported clang-scan-deps command");
+        }
+    }
     if (invocation.passthrough) {
         return bypass(invocation.passthrough->category, invocation.passthrough->detail);
     }
@@ -2616,7 +2652,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // is limited to 32 767 characters, so MSVC gets the arguments in a response file of our own.
     fs::path ownResponseFile;
     if (relocated) {
-        context.compileCommand.assign(1, original.front());
+        context.compileCommand.assign(1, compilerCommand.front());
         if (msvc) {
             ownResponseFile = store.temporaryFile(".rsp");
             // cl requires an option and its separate value (/ifcOutput path) on the same line, so a
@@ -2651,7 +2687,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // of them with -MD, and cppmcache writes the dependency file the command asked for.
     if (invocation.systemHeadersOmitted) {
         if (!relocated) {
-            context.compileCommand.assign(1, original.front());
+            context.compileCommand.assign(1, compilerCommand.front());
             std::ranges::copy(arguments, std::back_inserter(context.compileCommand));
         }
         std::ranges::replace(context.compileCommand, std::string{"-MMD"}, std::string{"-MD"});
@@ -2694,6 +2730,19 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     };
     if (!configurationDigest.empty()) {
         context.platform.emplace_back("cppmcache.configuration", configurationDigest);
+    }
+    if (invocation.scan != Scan::none) {
+        context.platform.emplace_back("cppmcache.scan", "1");
+    }
+    if (scanner) {
+        const auto      program = findProgram(original.front());
+        std::error_code unreadable;
+        const auto      info = program ? store.fileInfo(fs::canonical(*program, unreadable)) : std::nullopt;
+        if (!info) {
+            removeOwnResponseFile();
+            return bypass("unreadable compiler", original.front());
+        }
+        context.platform.emplace_back("cppmcache.scanner", info->digest.hash);
     }
     // The processor that a native option stands for is part of the key.
     if (std::ranges::any_of(invocation.keyArguments, namesNativeProcessor)) {
@@ -2747,6 +2796,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
     context.command.arguments.push_back(compilerReal.filename().string());
     std::ranges::copy(withoutDefinitions(invocation.keyArguments, ignored, msvc), std::back_inserter(context.command.arguments));
+    // The report of clang-scan-deps names the object it is for.
+    if (scanner) {
+        context.command.arguments.push_back("<scanned object>=" + invocation.object);
+    }
     // The object records the name of its `.dwo` file, which follows the object's path, and with
     // coverage the absolute path of its `.gcda` file, while the `.gcno` file records the working
     // directory: those paths are part of the key.
