@@ -131,6 +131,7 @@ def scanner(output):
         "splice": "#if __has_\\\ninclude(<a>)\n#endif\n",
         "raw": 'auto r = R"x(__has_include(<no>))x";\n',
         "paste": "#define P(a, b) a##b\nP(__DA, TE__)\n",
+        "paste-chain": "#define MANY(a) " + "a ## " * 64 + "zz\n",
         "unterminated": "#if __has_include(<a",
     }
     for name, sample in samples.items():

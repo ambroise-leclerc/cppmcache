@@ -297,6 +297,15 @@ const speclab::Register probeTokens{
                                     "the pieces handed to it in a condition are recorded");
                       checks.expect(literal.computed, "a paste of written tokens that spells the operator, digraph included, is unknown");
                       checks.expect(!suffix.joins && suffix.pieces == std::vector<std::string>{"s"}, "a paste that cannot end as the operator joins nothing");
+                      // Trying every split of the operator between the parameters would not end here.
+                      std::string chain{"#define MANY(a) "};
+                      for (int operand = 0; operand < 64; ++operand) {
+                          chain += "a ## ";
+                      }
+                      const auto impossible = scanHeaderProbes(chain + "zz\n");
+                      const auto possible   = scanHeaderProbes(chain + "include\n");
+                      checks.expect(!impossible.joins, "a long chain of parameters that cannot end as the operator is answered at once");
+                      checks.expect(possible.joins, "a long chain of parameters that can end as the operator joins");
                       checks.raise();
                   })
             .Execute();
