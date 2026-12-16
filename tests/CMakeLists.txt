@@ -268,6 +268,14 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(integration.prune-action PROPERTIES LABELS "integration;action")
 endif()
 
+# How the setup action decides to check the provenance of what it downloads, with a fake gh.
+if(NOT CMAKE_HOST_WIN32)
+    add_test(NAME integration.provenance
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/Provenance.sh ${PROJECT_SOURCE_DIR}/setup/verify-provenance.sh
+            ${CMAKE_CURRENT_BINARY_DIR}/integration-provenance)
+    set_tests_properties(integration.provenance PROPERTIES LABELS "integration;action")
+endif()
+
 # The remote cache: several local cache directories share one server. CacheServer.py starts a
 # server of Bazel's HTTP caching protocol for the duration of the test, unless
 # CPPMCACHE_TEST_REMOTE already names one (CI does that with a real bazel-remote).

@@ -28,6 +28,19 @@ env:
   OPENSSL_SHA256: 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
 
 jobs:
+  # A release commit names itself: the setup action it carries installs it by default.
+  action-version:
+    name: The setup action names this version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare the version of the action with that of the project
+        run: python3 tools/check_action_version.py
+
   linux:
     name: Package, Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -293,7 +306,7 @@ jobs:
   publish:
     name: Publish the release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, linux-portability, macos, windows]
+    needs: [action-version, linux, linux-portability, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

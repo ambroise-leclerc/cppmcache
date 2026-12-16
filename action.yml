@@ -10,16 +10,25 @@ branding:
 
 inputs:
   version:
-    description: Version to install, such as 0.7.0, or "latest".
-    default: latest
+    description: >-
+      Version to install, such as 0.7.0, or "latest". Empty for the release this action belongs to, so
+      that pinning the action pins the version.
+    default: ""
   sha256sums:
     description: >-
       Digests the archive must match, in the format of a release's SHA256SUMS file: one
       "<sha256>  <archive name>" line per archive, so that one value serves every platform. When
       given, the archive is compared with the line for its own name before anything is extracted or
-      run, the release's own SHA256SUMS is not used, and version must name a release, not "latest".
-      Empty to rely on the release's SHA256SUMS alone.
+      run, the release's own SHA256SUMS is not used, its provenance is not checked, and version must not
+      be "latest". Empty to rely on the release's SHA256SUMS and on the provenance of the archive.
     default: ""
+  verify-provenance:
+    description: >-
+      Without sha256sums, check with "gh attestation verify" that the Release workflow of this
+      repository built the archive from the tag of the release and, where the action is pinned to the
+      commit of a release, from that commit. "auto" checks where gh can, and otherwise warns that it
+      did not; "required" fails there instead; "false" does not check.
+    default: auto
   cache:
     description: Keep the cache directory between workflow runs with actions/cache ("true" or "false").
     default: "true"
@@ -68,7 +77,7 @@ inputs:
     description: URL of a remote cache (CPPMCACHE_REMOTE), such as http://cache.example:8080. Empty for none.
     default: ""
   token:
-    description: Token used to look up the latest release.
+    description: Token used to look up the latest release and to read the attestation of the archive.
     default: ${{ github.token }}
 
 outputs:
@@ -103,6 +112,11 @@ runs:
         CPPMCACHE_SETUP_REMOTE: ${{ inputs.remote }}
         CPPMCACHE_SETUP_MAX_SIZE: ${{ inputs.max-size }}
         CPPMCACHE_SETUP_TOKEN: ${{ inputs.token }}
+        CPPMCACHE_SETUP_VERIFY: ${{ inputs.verify-provenance }}
+        # The release this action belongs to, which each release sets (tools/check_action_version.py).
+        CPPMCACHE_SETUP_RELEASE: "0.7.0"
+        # Given through env: in a composite action, this context is only right there.
+        CPPMCACHE_SETUP_ACTION_REF: ${{ github.action_ref }}
       run: |
         set -euo pipefail
         repository="ambroise-leclerc/cppmcache"
@@ -119,6 +133,7 @@ runs:
         esac
 
         version="${CPPMCACHE_SETUP_VERSION#v}"
+        version="${version:-$CPPMCACHE_SETUP_RELEASE}"
         if [ -n "$CPPMCACHE_SETUP_SHA256SUMS" ] && [ "$version" = "latest" ]; then
           echo "::error::sha256sums pins the digests of one release: give version as well, not \"latest\"."
           exit 1
@@ -146,7 +161,9 @@ runs:
         download="${RUNNER_TEMP}/cppmcache-download"
         rm -rf "$download"
         mkdir -p "$download"
-        # The token served only to look up the latest release. Nothing downloaded may see it.
+        # The token serves to look up the latest release and, through gh, to read the attestation of
+        # the archive. Nothing downloaded may see it.
+        token="$CPPMCACHE_SETUP_TOKEN"
         unset CPPMCACHE_SETUP_TOKEN
 
         curl -fsSL -o "${download}/${name}.${archive}" "${base_url}/${name}.${archive}"
@@ -177,6 +194,15 @@ runs:
           echo "::error::Checksum mismatch for ${name}.${archive}: ${source_of_digest} says '${expected}', the download is '${actual}'. Nothing was extracted."
           exit 1
         fi
+
+        # A digest the caller pinned says more than any attestation.
+        if [ -z "$CPPMCACHE_SETUP_SHA256SUMS" ]; then
+          # A Windows path for gh, which does not read those of Git's bash.
+          file="${download}/${name}.${archive}"
+          if command -v cygpath > /dev/null; then file="$(cygpath -w "$file")"; fi
+          GH_TOKEN="$token" bash "${GITHUB_ACTION_PATH}/setup/verify-provenance.sh" "$file" "$version"
+        fi
+        unset token
 
         install_root="${RUNNER_TOOL_CACHE:-${RUNNER_TEMP}}/cppmcache/${version}"
         rm -rf "$install_root"
