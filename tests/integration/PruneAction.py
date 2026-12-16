@@ -9,6 +9,7 @@
 import datetime
 import http.server
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -78,7 +79,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def prune(script, url, **settings):
     Handler.deleted = []
-    environment = {"GITHUB_API_URL": url, "GITHUB_REPOSITORY": "owner/name", "GITHUB_TOKEN": "test-token", **settings}
+    # On top of this environment: Windows opens no socket without SystemRoot.
+    environment = {**os.environ, "CPPMCACHE_PRUNE_UNUSED_DAYS": "", "CPPMCACHE_PRUNE_DRY_RUN": "false", "GITHUB_API_URL": url, "GITHUB_REPOSITORY": "owner/name", "GITHUB_TOKEN": "test-token", **settings}
     result = subprocess.run([sys.executable, "-I", script], env=environment, capture_output=True, text=True)
     return result.returncode, result.stdout + result.stderr, sorted(Handler.deleted)
 
