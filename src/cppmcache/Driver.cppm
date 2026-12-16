@@ -24,8 +24,9 @@ constexpr bool msvcSyntax(CompilerKind kind) {
 }
 
 // A scan for module dependencies, which preprocesses and writes what a unit provides and imports:
-// GCC's `-E -fdeps-format=`, or clang-scan-deps in front of a Clang command.
-enum class Scan { none, gcc, clang };
+// GCC's `-E -fdeps-format=`, MSVC's `/scanDependencies`, or clang-scan-deps in front of a Clang
+// command.
+enum class Scan { none, gcc, clang, msvc };
 
 // Recognises the compiler family from its name (g++, x86_64-linux-gnu-g++-16, clang++-21, cl.exe,
 // clang-cl…).
@@ -239,7 +240,8 @@ struct Invocation {
     // is named after the object.
     bool coverageData = false;
     // A dependency scan. GCC's writes the preprocessed source as `object` and its report as
-    // `scanOutput`; clang-scan-deps writes its report on its standard output, and no object.
+    // `scanOutput`; MSVC's writes its report there and no object; clang-scan-deps writes its report
+    // on its standard output, and no object.
     Scan        scan = Scan::none;
     std::string scanOutput;
 };
@@ -726,21 +728,8 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
     // Options whose value is the following argument.
     static const std::set<std::string_view> separateValue{"I", "D", "U", "FI", "external:I", "imsvc", "wd", "we", "wo"};
     // Options that add an output, change what is compiled, or look files up implicitly.
-    static const std::set<std::string_view>       bypassExact{"E",
-                                                        "EP",
-                                                        "P",
-                                                        "Zi",
-                                                        "ZI",
-                                                        "Zs",
-                                                        "link",
-                                                        "translateInclude",
-                                                        "scanDependencies",
-                                                        "ifcSearchDir",
-                                                        "showResolvedHeader",
-                                                        "?",
-                                                        "help",
-                                                        "HELP",
-                                                        "ifcOnly"};
+    static const std::set<std::string_view>
+        bypassExact{"E", "EP", "P", "Zi", "ZI", "Zs", "link", "translateInclude", "ifcSearchDir", "showResolvedHeader", "?", "help", "HELP", "ifcOnly"};
     static const std::array<std::string_view, 12> bypassPrefix{"FA", "Fa", "FR", "Fr", "Fe", "Fm", "Fi", "doc", "sourceDependencies:", "analyze", "clr", "Fx"};
 
     Invocation               invocation;
@@ -855,6 +844,14 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
             if (invocation.depfile.ends_with('/') || invocation.depfile.ends_with('\\')) {
                 bypass("/sourceDependencies naming a directory", invocation.depfile);
             }
+        } else if (!clangCl && option == "scanDependencies") {
+            // The scan of a unit, which compiles nothing and names the object it is for.
+            invocation.scan       = Scan::msvc;
+            invocation.scanOutput = next();
+            invocation.keyArguments.emplace_back("/scanDependencies");
+            if (invocation.scanOutput == "-" || invocation.scanOutput.ends_with('/') || invocation.scanOutput.ends_with('\\')) {
+                bypass("/scanDependencies not naming a file", invocation.scanOutput);
+            }
         } else if (option.starts_with("Fo")) {
             invocation.object = joined("Fo");
         } else if (!clangCl && (option.starts_with("Yc") || option.starts_with("Yu"))) {
@@ -929,8 +926,14 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
         }
     }
 
-    if (!compileOnly) {
+    if (!compileOnly && invocation.scan != Scan::msvc) {
         bypass("not a compilation (/c missing)");
+    }
+    // clang-cl has no such option: the scan would be taken for a compilation.
+    if (clangCl && std::ranges::any_of(arguments, [](const std::string& argument) {
+            return argument == "/scanDependencies" || argument == "-scanDependencies";
+        })) {
+        bypass("unsupported option /scanDependencies for clang-cl");
     }
     // Without /ifcOutput, MSVC writes the BMI of a header unit under a name of its own.
     if (invocation.headerUnit && invocation.moduleOutput.empty()) {

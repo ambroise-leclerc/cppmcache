@@ -340,4 +340,19 @@ const speclab::Register utf16Expansion{"Arguments: a UTF-16 response file is exp
                                                .Execute();
                                        }};
 
+const speclab::Register msvcScan{"MSVC driver: a scan for module dependencies", "unit,driver,msvc", [] {
+                                     return speclab::Test("MSVC-SCAN-001")
+                                         .Then("it needs no /c, names its report, and clang-cl has none",
+                                               [] {
+                                                   const Arguments command{"/nologo", "-TP", "a.cppm", "-scanDependencies", "a.ddi", "-Foa.obj"};
+                                                   const auto      scan = parseMsvc(command);
+                                                   Checks          checks;
+                                                   checks.expect(!scan.passthrough, "cached");
+                                                   checks.expect(scan.scan == Scan::msvc && scan.scanOutput == "a.ddi" && scan.object == "a.obj", "outputs");
+                                                   checks.expect(parseMsvc(command, true).passthrough.has_value(), "clang-cl");
+                                                   checks.raise();
+                                               })
+                                         .Execute();
+                                 }};
+
 }  // namespace
