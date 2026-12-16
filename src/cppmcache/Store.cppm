@@ -1693,8 +1693,9 @@ private:
     // How long a temporary file is kept.
     static constexpr std::chrono::seconds temporaryLifetime{24 * 3600};
 
-    // How long a mark is believed: no job of a CI service lasts longer.
-    static constexpr std::chrono::seconds longestBuild{6 * 3600};
+    // How long a mark is believed: a job of a self-hosted runner can last many hours, while a mark
+    // left by a `--cleanup` run by hand must not make everything since it the current build.
+    static constexpr std::chrono::seconds longestBuild{24 * 3600};
 
     // What counts as the current build where none was marked.
     static constexpr std::chrono::seconds unmarkedBuild{3600};

@@ -677,8 +677,8 @@ can need more than a gigabyte.
 
 When the cache is over its limit, the entries used least recently are evicted until it holds nine
 tenths of it. Those of the build in progress are spared first: that build is what was stored or used
-since `cppmcache --cleanup` last ran, as the setup action does before the job's build, and otherwise
-in the last hour. If they alone do not fit, the most recent ones are evicted, not the oldest: a build
+since `cppmcache --cleanup` last ran in the past 24 hours, as the setup action does before the job's
+build, and otherwise in the last hour. If they alone do not fit, the most recent ones are evicted, not the oldest: a build
 asks for its units in about the same order each time, so a cache a little too small then still gives
 hits for the part that fits, instead of none. `cppmcache -s` says when that happened ("This build
 needs more than CPPMCACHE_MAXSIZE"), and the log has an `evicted` line.
