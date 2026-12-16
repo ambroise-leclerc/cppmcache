@@ -830,6 +830,9 @@ jobs:
       - name: Save the cache
         if: ${{ !cancelled() && steps.release.outputs.exists == 'true' }}
         uses: ./save
+        # This job may add nothing to the cache it restored, which would then not be saved again.
+        with:
+          skip-unchanged: "false"
 
       - name: Look for what was saved
         if: steps.release.outputs.exists == 'true'
