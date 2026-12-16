@@ -1,0 +1,4 @@
+Module file: api.pcm
+  Input file: /src/api.cppm
+  Input file: /usr/include/c++/v1/vector [System]
+  Imports: std.pcm

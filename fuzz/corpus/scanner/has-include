@@ -1,0 +1,2 @@
+#if __has_include(<optional>) && __has_include("local.h")
+#endif

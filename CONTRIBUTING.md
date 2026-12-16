@@ -94,6 +94,35 @@ the pull request which ones you ran yourself.
   tables of the README and of `docs/measurements.md` are written by `tools/publish_measurements.py`,
   never by hand ([docs/measurements.md](docs/measurements.md#method)).
 
+### Sanitizers and fuzzing
+
+cppmcache reads data it did not write: from a server (HTTP/1.1, HTTP/2, HPACK, gRPC, protobuf,
+zstd), from the cache directory (manifests, JSON) and from the compiler (BMIs, dependency files,
+module maps). Two things guard those decoders, both with Clang and libc++ on Linux.
+
+- **Sanitizers.** `-DCPPMCACHE_SANITIZE="address;undefined"` builds everything, the `std` module
+  included, with AddressSanitizer and UndefinedBehaviorSanitizer, and an undefined behaviour stops
+  the program. CI runs the whole suite that way (`Linux, Clang 21 with AddressSanitizer and
+  UndefinedBehaviorSanitizer`), and the job has to stay green.
+- **Fuzzing.** `fuzz/` holds one libFuzzer target per decoder, and `fuzz/corpus/<target>` the inputs it
+  starts from, which `tools/seed_fuzz_corpus.py` writes from what the tests feed the decoders:
+
+  ```sh
+  cmake -S . -B build-fuzz -G Ninja --toolchain cmake/toolchains/linux-clang-libcxx.cmake \
+      -DCPPMCACHE_FUZZ=ON "-DCPPMCACHE_SANITIZE=address;undefined" -DCPPMCACHE_BUILD_TESTS=OFF
+  cmake --build build-fuzz
+  mkdir -p /tmp/hpack && build-fuzz/fuzz/fuzz_hpack /tmp/hpack fuzz/corpus/hpack -max_total_time=60
+  ctest --test-dir build-fuzz -L fuzz      # replays each corpus once, without mutation
+  ```
+
+  The Fuzz workflow runs each target for a minute on a pull request that touches a decoder or
+  `fuzz/`, and for an hour each week, keeping the inputs it grows from one week to the next. A
+  target that finds something uploads the input.
+- **An input that failed becomes a scenario.** Fix the decoder, then add the input as a unit scenario
+  in `tests/spec/` that says what the decoder must do with it (refuse it, or read it), and, if it
+  tells something that the seeds do not, put the file in `fuzz/corpus/<target>` as well. A new decoder
+  of such data comes with a target and a few seeds.
+
 ## Coding style
 
 We follow the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines).

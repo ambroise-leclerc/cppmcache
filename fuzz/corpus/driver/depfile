@@ -1,0 +1,3 @@
+out/main.o: main.cpp \
+ /usr/include/stdio.h \
+ dir\ with\ space/x.h

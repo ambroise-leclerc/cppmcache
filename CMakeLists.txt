@@ -45,9 +45,24 @@ option(CPPMCACHE_INSTALL "Generate the install rules of cppmcache" ${PROJECT_IS_
 option(CPPMCACHE_REMOTE "Build the remote cache client (fetches stdnet)" ON)
 set(CPPMCACHE_TLS "AUTO" CACHE STRING "TLS of the remote cache: AUTO, openssl, schannel (Windows) or OFF")
 set_property(CACHE CPPMCACHE_TLS PROPERTY STRINGS AUTO openssl schannel OFF)
+set(CPPMCACHE_SANITIZE "" CACHE STRING "Sanitizers to build and link cppmcache with, a list such as address;undefined (GCC and Clang)")
+option(CPPMCACHE_FUZZ "Build the libFuzzer targets of fuzz/ (Clang)" OFF)
 option(CPPMCACHE_GLIBC_COMPAT "Linux: let a binary linked with a static libstdc++ run with glibc 2.35 (src/GlibcCompat.cpp)" OFF)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake)
+
+# The options of the sanitizers, for every target that is compiled, C included. An undefined
+# behaviour stops the program, so that a test cannot pass over it.
+if(CPPMCACHE_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "CPPMCACHE_SANITIZE is for GCC and Clang")
+    endif()
+    string(REPLACE ";" "," cppmcache_sanitizers "${CPPMCACHE_SANITIZE}")
+    set(cppmcache_sanitize_options "-fsanitize=${cppmcache_sanitizers}" -fno-omit-frame-pointer)
+    if("undefined" IN_LIST CPPMCACHE_SANITIZE)
+        list(APPEND cppmcache_sanitize_options -fno-sanitize-recover=undefined)
+    endif()
+endif()
 
 # Everything the targets need is set on the targets, so that nothing leaks into an importing project.
 # CXX_EXTENSIONS is deliberately left to the tree: it must match the dialect the `std` module was
@@ -62,6 +77,17 @@ function(cppmcache_configure_target target)
         target_compile_options(${target} PRIVATE /W4 /utf-8)
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+    # The coverage that libFuzzer steers by: the decoders are in the library, so every target is
+    # instrumented, and only the fuzz targets link the engine (fuzz/CMakeLists.txt).
+    if(CPPMCACHE_FUZZ)
+        target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+        target_link_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
+    # Sanitizers: the `std` module, which CMake builds for each target, is built with them too.
+    if(CPPMCACHE_SANITIZE)
+        target_compile_options(${target} PRIVATE ${cppmcache_sanitize_options})
+        target_link_options(${target} PRIVATE ${cppmcache_sanitize_options})
     endif()
 endfunction()
 
@@ -163,6 +189,13 @@ if(CPPMCACHE_REMOTE)
     target_compile_definitions(cppmcache_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_MULTITHREAD=0)
     target_include_directories(cppmcache_zstd SYSTEM PUBLIC "${zstd_SOURCE_DIR}/lib")
     set_target_properties(cppmcache_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    # The decoder of what a server sends compressed is fuzzed and run under the sanitizers like the rest.
+    if(CPPMCACHE_SANITIZE)
+        target_compile_options(cppmcache_zstd PRIVATE ${cppmcache_sanitize_options})
+    endif()
+    if(CPPMCACHE_FUZZ)
+        target_compile_options(cppmcache_zstd PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
     set(cppmcache_transport src/cppmcache/RemoteTransport.cpp src/cppmcache/Compression.cpp)
 else()
     set(cppmcache_transport src/cppmcache/RemoteTransportDisabled.cpp)
@@ -207,4 +240,9 @@ endif()
 if(CPPMCACHE_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+if(CPPMCACHE_FUZZ)
+    enable_testing()
+    add_subdirectory(fuzz)
 endif()
