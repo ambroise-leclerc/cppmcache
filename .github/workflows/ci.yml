@@ -428,6 +428,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y "clang-${LLVM_VERSION}"
 
+      # The scripts of the tests need a CMake of the series the project supports.
+      - name: Install pinned CMake
+        run: |
+          set -eu
+          archive="${RUNNER_TEMP}/cmake.tar.gz"
+          wget -q -O "$archive" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  ${archive}" | sha256sum -c -
+          sudo tar -xzf "$archive" -C /opt
+          echo "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin" >> "$GITHUB_PATH"
+
       - name: Show tool versions
         run: |
           chmod +x bin/cppmcache
