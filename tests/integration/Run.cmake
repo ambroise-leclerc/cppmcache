@@ -149,6 +149,22 @@ if(UNIX)
             message(FATAL_ERROR "${round}: a command that writes a link must run")
         endif()
     endforeach()
+    # One output under two names, and a link to nothing written where a file was.
+    file(CREATE_LINK "${WORK_DIR}/out" "${WORK_DIR}/linked" SYMBOLIC)
+    file(REMOVE "${WORK_DIR}/log")
+    execute_process(COMMAND ${ENVIRONMENT} "CPPMCACHE_LOG=${WORK_DIR}/log" "${CPPMCACHE}" run --output out/twice --output linked/twice
+            -- "${CMAKE_COMMAND}" -E touch out/twice WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE result)
+    file(READ "${WORK_DIR}/log" log)
+    if(NOT result EQUAL 0 OR NOT log MATCHES "two outputs are the same file")
+        message(FATAL_ERROR "the two names of one output are not seen: ${log}")
+    endif()
+    file(WRITE "${WORK_DIR}/out/dangling" "former\n")
+    file(WRITE "${WORK_DIR}/script" "#!/bin/sh\nln -s nowhere out/dangling\n")
+    execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" run --output out/dangling -- "${WORK_DIR}/script"
+        WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0 OR NOT IS_SYMLINK "${WORK_DIR}/out/dangling")
+        message(FATAL_ERROR "the link that the command wrote was replaced by the former file")
+    endif()
 endif()
 
 message(STATUS "7. a command that cannot be cached is run")

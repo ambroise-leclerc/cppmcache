@@ -108,7 +108,7 @@ struct SetAside {
     void putBack() {
         for (const auto& [path, aside] : files) {
             std::error_code error;
-            if (fs::exists(path, error)) {
+            if (fs::exists(fs::symlink_status(path, error))) {
                 fs::remove(aside, error);
             } else {
                 fs::rename(aside, path, error);
@@ -332,6 +332,7 @@ export int runDeclared(const Config& config, const RunRequest& request) {
         tree.add("src/" + path.generic_string(), info->digest);
         read.push_back(path);
     }
+    std::vector<fs::path> destinations;
     for (const auto& output : outputs) {
         const fs::path path   = call.absolute(output);
         const auto     status = fs::symlink_status(path, error);
@@ -345,6 +346,16 @@ export int runDeclared(const Config& config, const RunRequest& request) {
             })) {
             return bypass("an output is also an input", output);
         }
+        // Two names of one file, through a linked directory for instance: one would replace the other.
+        std::error_code unresolved;
+        const fs::path  destination = fs::weakly_canonical(path, unresolved);
+        if (std::ranges::any_of(destinations, [&](const fs::path& other) {
+                std::error_code absent;
+                return other == destination || fs::equivalent(other, destination, absent);
+            })) {
+            return bypass("two outputs are the same file", output);
+        }
+        destinations.push_back(unresolved ? path : destination);
     }
 
     Command command;
