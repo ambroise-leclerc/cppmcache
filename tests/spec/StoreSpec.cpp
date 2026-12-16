@@ -489,6 +489,62 @@ const speclab::Register assemblerDirectives{"Storage: the assembler's .inc"
                                                     .Execute();
                                             }};
 
+// A compressed blob is stored under the digest of its content, checked from its frame before it is
+// used, and by the checksum of the frame when it is restored.
+const speclab::Register compressedBlobs{
+    "Storage: compressed blobs",
+    "unit,store",
+    [] {
+        return speclab::Test<Sandbox>("STORE-025")
+            .Then("they read back and restore as their content, and a damaged one is refused",
+                  [](Sandbox& sandbox) {
+                      Store& store = sandbox.store;
+                      store.compressBlobs(true);
+                      std::string text;
+                      for (int line = 0; line < 2000; ++line) {
+                          text += std::format("line {} of a compressible blob\n", line);
+                      }
+                      std::string noise(4096, '\0');
+                      std::ranges::generate(noise, [random = std::mt19937{1}]() mutable {
+                          return static_cast<char>(random() & 0xFF);
+                      });
+                      const Digest packed = store.casPut(text);
+                      const Digest random = store.casPut(noise);
+                      const Digest small  = store.casPut("small");
+                      const auto   read   = [](const fs::path& path) {
+                          std::ifstream input{path, std::ios::binary};
+                          return std::string{std::istreambuf_iterator<char>{input}, {}};
+                      };
+                      const auto write = [](const fs::path& path, std::string_view content) {
+                          std::ofstream{path, std::ios::binary | std::ios::trunc}.write(content.data(), static_cast<std::streamsize>(content.size()));
+                      };
+                      Checks checks;
+                      checks.expect(fs::exists(store.compressedPath(packed)) && !fs::exists(store.casPath(packed)), "stored compressed");
+                      checks.expect(fs::exists(store.casPath(random)) && !fs::exists(store.compressedPath(random)), "what does not shrink stays as it is");
+                      checks.expect(fs::exists(store.casPath(small)), "so does a small blob");
+                      checks.expect(store.casRead(packed) == text && store.casUsable(packed, true), "read back");
+                      const fs::path restored = sandbox.root / "restored";
+                      checks.expect(store.casRestore(packed, restored, true) && read(restored) == text, "restored");
+
+                      std::string altered         = read(store.compressedPath(packed));
+                      altered[altered.size() / 2] = static_cast<char>(altered[altered.size() / 2] ^ 1);
+                      write(store.compressedPath(packed), altered);
+                      checks.expect(!store.casRestore(packed, restored) && !store.casHas(packed), "an altered one is not restored, and is removed");
+
+                      store.casPut(text);
+                      const std::string whole = read(store.compressedPath(packed));
+                      write(store.compressedPath(packed), std::string_view{whole}.substr(0, whole.size() - 1));
+                      bool damaged = false;
+                      checks.expect(!store.casUsable(packed, false, &damaged) && damaged, "a cut one is seen before it is used");
+
+                      store.compressBlobs(false);
+                      store.casPut(text);
+                      checks.expect(fs::exists(store.casPath(packed)), "without compression, stored as it is");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 // Binary content is not tokenised: a BMI is never searched for tests, and the scan of one costs more
 // than a hit saves. What a binary file tests is unknown, since a stray NUL byte does not stop a
 // compiler from preprocessing a header.

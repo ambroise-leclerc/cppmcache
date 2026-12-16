@@ -135,14 +135,17 @@ if(CPPMCACHE_PREVIOUS_RELEASE AND Python3_Interpreter_FOUND)
 endif()
 
 # A damaged cache: a blob that is cut, emptied or altered is compiled again, not served.
-add_test(NAME integration.damage
-    COMMAND ${CMAKE_COMMAND}
-        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
-        -DCOMPILER=${CMAKE_CXX_COMPILER}
-        -DFAMILY=${relocation_family}
-        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-damage
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Damage.cmake)
-set_tests_properties(integration.damage PROPERTIES LABELS "integration;robustness")
+foreach(compression zstd none)
+    add_test(NAME integration.damage.${compression}
+        COMMAND ${CMAKE_COMMAND}
+            -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+            -DCOMPILER=${CMAKE_CXX_COMPILER}
+            -DFAMILY=${relocation_family}
+            -DCOMPRESSION=${compression}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-damage-${compression}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Damage.cmake)
+    set_tests_properties(integration.damage.${compression} PROPERTIES LABELS "integration;robustness")
+endforeach()
 
 # A cache directory that cannot be used: the build gives what the compiler alone would give.
 add_test(NAME integration.unusable-cache
