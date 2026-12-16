@@ -29,6 +29,9 @@ struct ManifestEntry {
     struct Dependency {
         std::string path;  // as written by the compiler, relative to the working directory or absolute
         Digest      digest;
+        // Known only through an imported BMI, which records its path: the compiler reads it there
+        // without any search, so that nothing can shadow it, and tests nothing in it.
+        bool        recordedByBmi                                    = false;
         friend bool operator==(const Dependency&, const Dependency&) = default;
     };
     struct Import {
@@ -66,6 +69,7 @@ std::string encodeManifest(const std::vector<ManifestEntry>& entries) {
             ProtoWriter item;
             item.bytes(1, dependency.path);
             item.message(2, encodeDigest(dependency.digest));
+            item.varint(3, dependency.recordedByBmi ? 1 : 0);
             writer.message(1, item.take());
         }
         for (const auto& import : entry.imports) {
@@ -162,7 +166,7 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
             if (field->number == 7) {
                 entry.usedMacros.emplace_back(std::move(text), std::move(digest));
             } else if (field->number == 1) {
-                entry.dependencies.push_back({std::move(text), std::move(digest)});
+                entry.dependencies.push_back({std::move(text), std::move(digest), flag});
             } else if (field->number == 2) {
                 entry.imports.push_back({std::move(text), std::move(digest), flag});
             }
@@ -982,6 +986,11 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
     }
     std::vector<std::string> headers;
     for (const auto& dependency : entry.dependencies) {
+        // A standard library module records a thousand sources: seeking what could shadow them
+        // would cost more than compiling their importer.
+        if (dependency.recordedByBmi) {
+            continue;
+        }
         const std::string extension = fs::path{dependency.path}.extension().string();
         if (extension == ".gcm" || extension == ".bmi" || extension == ".pcm" || extension == ".ifc" || extension == ".gch" || extension == ".pch"
             || std::ranges::contains(named, comparablePath(absoluteNormal(context.cwd, dependency.path)))) {
@@ -2130,11 +2139,16 @@ int compileAndStore(Context& context) {
                     return uncacheable("BMI loaded through another, not named by the command", path);
                 }
             }
+            // A BMI given by its path was found by its header, which Clang looks up in the search
+            // path: its sources can be shadowed, unlike those of a module found by its name.
+            const bool searched = std::ranges::any_of(invocation.unnamedModuleFiles, [&](const std::string& name) {
+                return sameFile(absoluteNormal(context.cwd, context.modules.files.at(name)), bmi);
+            });
             for (const auto& input : *inputs) {
                 const std::string stored = context.storedPath(absoluteNormal(context.cwd, input).generic_string());
-                if (std::ranges::any_of(entry.dependencies, [&](const auto& dependency) {
-                        return dependency.path == stored;
-                    })) {
+                const auto        known  = std::ranges::find(entry.dependencies, stored, &ManifestEntry::Dependency::path);
+                if (known != entry.dependencies.end()) {
+                    known->recordedByBmi = known->recordedByBmi && !searched;
                     continue;
                 }
                 const auto inputInfo = store.fileInfo(absoluteNormal(context.cwd, input));
@@ -2144,7 +2158,7 @@ int compileAndStore(Context& context) {
                 if (fs::last_write_time(absoluteNormal(context.cwd, input), error) >= started) {
                     return uncacheable("input changed during the compilation", input);
                 }
-                entry.dependencies.push_back({stored, inputInfo->digest});
+                entry.dependencies.push_back({stored, inputInfo->digest, !searched});
             }
         }
     }

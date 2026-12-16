@@ -25,6 +25,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   fails.
 - New: `CPPMCACHE_IGNORE_MACROS`, the macros of the command line that are left out of the key of a
   unit that does not use them.
+- With Clang and debug information, a hit of a unit that imports modules no longer searches for what
+  could shadow the sources their BMI records. With `import std`, such a hit took longer than the
+  compilation.
 - A miss says why: `-s` lists "Misses, by reason", `--print-stats` has `miss:<reason>` lines, and a
   `miss` line of the log ends with the reason, in a new last field.
 - **The setup action installs the release it belongs to by default**, and no longer the latest one.
