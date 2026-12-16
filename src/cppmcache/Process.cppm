@@ -12,6 +12,7 @@ module;
     #include <fcntl.h>
     #include <io.h>
     #include <stdio.h>
+    #include <stdlib.h>
     #include <windows.h>
 #else
     #include <errno.h>
@@ -142,21 +143,24 @@ bool namesCppmcache(const fs::path& program) {
     return name.starts_with("cppmcache");
 }
 
-// Whether the file at `program` is a cppmcache executable, whatever its name and version. Only a
-// file of a size a cppmcache can have is read.
+// Whether the file at `program` is a cppmcache executable, whatever its name, size and version: it
+// is read in pieces, each overlapping the next by the length of the marker.
 bool holdsCppmcacheMarker(const fs::path& program) {
-    std::error_code          error;
-    constexpr std::uintmax_t largest = std::uintmax_t{64} << 20;
-    const auto               size    = fs::file_size(program, error);
-    if (error || size > largest) {
-        return false;
+    std::ifstream                            input{program, std::ios::binary};
+    const std::boyer_moore_horspool_searcher searcher{executableMarker.begin(), executableMarker.end()};
+    std::string                              window(std::size_t{1} << 20, '\0');
+    std::size_t                              kept = 0;
+    while (input) {
+        input.read(window.data() + kept, static_cast<std::streamsize>(window.size() - kept));
+        const std::size_t filled = kept + static_cast<std::size_t>(input.gcount());
+        const auto        end    = window.begin() + static_cast<std::ptrdiff_t>(filled);
+        if (std::search(window.begin(), end, searcher) != end) {
+            return true;
+        }
+        kept = std::min(filled, executableMarker.size() - 1);
+        std::copy(end - static_cast<std::ptrdiff_t>(kept), end, window.begin());
     }
-    std::ifstream input{program, std::ios::binary};
-    std::string   content(static_cast<std::size_t>(size), '\0');
-    input.read(content.data(), static_cast<std::streamsize>(content.size()));
-    return input
-           && std::search(content.begin(), content.end(), std::boyer_moore_horspool_searcher{executableMarker.begin(), executableMarker.end()})
-                  != content.end();
+    return false;
 }
 
 // Counts the launches of the compiler `name` through a link that one build nests, in an environment
