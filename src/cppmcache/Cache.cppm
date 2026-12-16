@@ -2100,7 +2100,18 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         std::println(std::cerr, "cppmcache: no compiler on the command line");
         return 1;
     }
-    const std::vector<std::string> original{commandLine.begin() + static_cast<std::ptrdiff_t>(first), commandLine.end()};
+    std::vector<std::string> original{commandLine.begin() + static_cast<std::ptrdiff_t>(first), commandLine.end()};
+    // A link to cppmcache named as the compiler, as `cppmcache /links/g++` finds it: the compiler is
+    // the one behind it. Compiled through the link, the key would identify cppmcache.
+    if (const auto named = findProgram(original.front()); named && isCppmcache(*named) && !namesCppmcache(*named)) {
+        const std::string name     = named->filename().string();
+        const auto        compiler = findProgram(name, true);
+        if (!compiler) {
+            std::println(std::cerr, "cppmcache: {} is a link to cppmcache, and the PATH holds no other {}", original.front(), name);
+            return 1;
+        }
+        original.front() = compiler->string();
+    }
     useBinaryStandardStreams();
     if (config.disable) {
         return execute(original);

@@ -17,10 +17,12 @@ module;
     #include <errno.h>
     #include <fcntl.h>
     #include <spawn.h>
+    #include <stdlib.h>
     #include <sys/wait.h>
     #include <unistd.h>
     #ifdef __APPLE__
         #include <crt_externs.h>
+        #include <mach-o/dyld.h>
     #endif
 #endif
 
@@ -127,9 +129,91 @@ void useBinaryStandardStreams() {
 #endif
 }
 
+// The file this process runs, empty if the system does not say.
+fs::path ownExecutable() {
+    std::error_code error;
+#ifdef _WIN32
+    std::wstring path(32768, L'\0');
+    path.resize(::GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+    return fs::path{path};
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    ::_NSGetExecutablePath(nullptr, &size);
+    std::string path(size, '\0');
+    return ::_NSGetExecutablePath(path.data(), &size) == 0 ? fs::canonical(fs::path{path.c_str()}, error) : fs::path{};
+#else
+    return fs::canonical("/proc/self/exe", error);
+#endif
+}
+
+// Whether a name, without its directory, is one cppmcache goes by: `cppmcache`, with or without a
+// suffix such as a version.
+bool namesCppmcache(const fs::path& program) {
+    std::string name = program.filename().string();
+    std::ranges::transform(name, name.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    return name.starts_with("cppmcache");
+}
+
+// Whether running `program` would run cppmcache again: a link to it or to another one, or a copy of
+// this executable.
+bool isCppmcache(const fs::path& program) {
+    std::error_code error;
+    const fs::path  target = fs::canonical(program, error);
+    if (error) {
+        return false;
+    }
+    if (namesCppmcache(target)) {
+        return true;
+    }
+    const fs::path self = ownExecutable();
+    if (self.empty()) {
+        return false;
+    }
+    if (fs::equivalent(target, self, error)) {
+        return true;
+    }
+    const auto size = fs::file_size(target, error);
+    if (error || size != fs::file_size(self, error) || error) {
+        return false;
+    }
+    std::ifstream one{target, std::ios::binary};
+    std::ifstream other{self, std::ios::binary};
+    return one && other
+           && std::equal(std::istreambuf_iterator<char>{one},
+                         std::istreambuf_iterator<char>{},
+                         std::istreambuf_iterator<char>{other},
+                         std::istreambuf_iterator<char>{});
+}
+
+// Counts the launches of the compiler `name` through a link that one build nests, in an environment
+// variable the compiler inherits: false past a few, as when the compiler found is a script that
+// runs `name` again and finds the link.
+bool enterLink(const std::string& name) {
+    constexpr int    limit = 8;
+    const char*      set   = std::getenv("CPPMCACHE_LINK");
+    std::string_view value = set != nullptr ? set : "";
+    int              depth = 0;
+    if (value.starts_with(name + ":")) {
+        value.remove_prefix(name.size() + 1);
+        std::from_chars(value.data(), value.data() + value.size(), depth);
+    }
+    if (depth >= limit) {
+        return false;
+    }
+    const std::string next = std::format("{}:{}", name, depth + 1);
+#ifdef _WIN32
+    ::_putenv_s("CPPMCACHE_LINK", next.c_str());
+#else
+    ::setenv("CPPMCACHE_LINK", next.c_str(), 1);
+#endif
+    return true;
+}
+
 // Looks for an executable as the shell would: as given if it contains a separator, otherwise in
-// the directories of PATH.
-std::optional<fs::path> findProgram(const std::string& name) {
+// the directories of PATH. With `behind`, what would run cppmcache again is passed over.
+std::optional<fs::path> findProgram(const std::string& name, bool behind = false) {
     std::error_code error;
 #ifdef _WIN32
     const char             pathSeparator = ';';
@@ -156,6 +240,9 @@ std::optional<fs::path> findProgram(const std::string& name) {
                     continue;
                 }
 #endif
+                if (behind && isCppmcache(candidate)) {
+                    continue;
+                }
                 return candidate;
             }
         }

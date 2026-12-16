@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Ambroise Leclerc
+
+# Integration test of cppmcache installed under the name of the compiler: it compiles with the
+# compiler of that name found behind it, and its own options never act on the cache.
+#
+#   cmake -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DFAMILY=gcc|clang|msvc -DWORK_DIR=<directory>
+#         -P CompilerLink.cmake
+
+foreach(required CPPMCACHE COMPILER FAMILY WORK_DIR)
+    if(NOT DEFINED ${required})
+        message(FATAL_ERROR "${required} must be defined")
+    endif()
+endforeach()
+set(VARIANT plain)
+
+include("${CMAKE_CURRENT_LIST_DIR}/Helpers.cmake")
+
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}/links")
+file(WRITE "${WORK_DIR}/a.cpp" "int main() { return 0; }\n")
+get_filename_component(name "${COMPILER}" NAME)
+get_filename_component(compiler_directory "${COMPILER}" DIRECTORY)
+set(link "${WORK_DIR}/links/${name}")
+# A copy where links are not permitted, as on Windows without the privilege.
+file(CREATE_LINK "${CPPMCACHE}" "${link}" SYMBOLIC COPY_ON_ERROR)
+
+if(WIN32)
+    set(separator ";")
+    set(object a.obj)
+    set(flags /nologo /c a.cpp)
+else()
+    set(separator ":")
+    set(object a.o)
+    set(flags -c a.cpp -o a.o)
+endif()
+set(path "${WORK_DIR}/links${separator}${compiler_directory}${separator}$ENV{PATH}")
+string(REPLACE ";" "\\;" path "${path}")
+string(REPLACE ";" "\\;" links_only "${WORK_DIR}/links")
+set(clean --unset=CPPMCACHE_DISABLE --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_LOG --unset=CPPMCACHE_REMOTE --unset=CPPMCACHE_BASEDIR
+    --unset=CPPMCACHE_COMPILERCHECK --unset=CPPMCACHE_LINK)
+set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache" ${clean})
+
+# Runs a command with the links first in the PATH.
+function(run_linked status_variable output_variable)
+    execute_process(COMMAND ${CMAKE_COMMAND} -E env "PATH=${path}" "CPPMCACHE_DIR=${WORK_DIR}/cache" ${clean} ${ARGN}
+        WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    set(${status_variable} "${status}" PARENT_SCOPE)
+    set(${output_variable} "${output}" PARENT_SCOPE)
+endfunction()
+
+function(compile_through expected)
+    read_counter(hit hits_before)
+    read_counter(miss misses_before)
+    file(REMOVE "${WORK_DIR}/${object}")
+    run_linked(status output ${ARGN} ${flags})
+    if(NOT status EQUAL 0 OR NOT EXISTS "${WORK_DIR}/${object}")
+        message(FATAL_ERROR "${ARGN}: no object, exit code ${status}:\n${output}")
+    endif()
+    read_counter(hit hits_after)
+    read_counter(miss misses_after)
+    math(EXPR hits "${hits_after} - ${hits_before}")
+    math(EXPR misses "${misses_after} - ${misses_before}")
+    if((expected STREQUAL "hit" AND NOT "${hits}${misses}" STREQUAL "10") OR (expected STREQUAL "miss" AND NOT "${hits}${misses}" STREQUAL "01"))
+        message(FATAL_ERROR "${ARGN}: a ${expected} was expected, got ${hits} hit(s) and ${misses} miss(es)")
+    endif()
+endfunction()
+
+message(STATUS "1. a compilation through the link")
+compile_through(miss "${link}")
+compile_through(hit "${link}")
+
+message(STATUS "2. the link and the compiler it stands for share their entries, also when cppmcache is given the link")
+compile_through(hit "${CPPMCACHE}" "${link}")
+compile_through(hit "${CPPMCACHE}" "${COMPILER}")
+
+message(STATUS "3. the options of cppmcache, given to the link, are the compiler's")
+foreach(option -c -C -s -z --clear)
+    run_linked(status output "${link}" ${option})
+    if(output MATCHES "Cache size|Cache directory")
+        message(FATAL_ERROR "${option} given to the link acted on the cache:\n${output}")
+    endif()
+endforeach()
+compile_through(hit "${link}")
+
+message(STATUS "4. without a compiler behind the link, an error")
+execute_process(COMMAND ${CMAKE_COMMAND} -E env "PATH=${links_only}" "CPPMCACHE_DIR=${WORK_DIR}/cache" ${clean} "${link}" ${flags}
+    WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+if(status EQUAL 0 OR NOT output MATCHES "no compiler of that name")
+    message(FATAL_ERROR "an error was expected, got exit code ${status}:\n${output}")
+endif()
+
+message(STATUS "compiler link integration test (${FAMILY}) passed")

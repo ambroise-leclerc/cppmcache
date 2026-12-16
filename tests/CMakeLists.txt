@@ -183,6 +183,16 @@ if(configuration_clang AND NOT CMAKE_HOST_WIN32)
     set_tests_properties(integration.clang-configuration PROPERTIES LABELS "integration;clang")
 endif()
 
+# cppmcache installed as a link, or a copy, named after the compiler.
+add_test(NAME integration.compiler-link
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-compiler-link
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/CompilerLink.cmake)
+set_tests_properties(integration.compiler-link PROPERTIES LABELS "integration;robustness")
+
 # -march=native and its siblings: two processors never share an entry. The test simulates the
 # processor with a shell wrapper around the compiler, so it needs a POSIX shell.
 if(NOT relocation_family STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32)
