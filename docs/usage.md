@@ -19,8 +19,9 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 
 | Input            | Default                    | Meaning                                                        |
 |------------------|----------------------------|----------------------------------------------------------------|
-| `version`        | `latest`                   | version to install, such as `0.7.0`                            |
+| `version`        | the release of the action  | version to install, such as `0.7.0`, or `latest`               |
 | `sha256sums`     | empty                      | digests the archive must match, in `SHA256SUMS` format         |
+| `verify-provenance` | `auto`                  | check that the Release workflow built the archive: `auto`, `required` or `false` |
 | `cache`          | `true`                     | restore the cache directory with `actions/cache`, and save it if `save` allows |
 | `save`           | the default branch         | which runs save the cache: `always`, `never`, or the name of a branch |
 | `explicit-save`  | `false`                    | leave the saving to `ambroise-leclerc/cppmcache/save`, see below |
@@ -104,14 +105,29 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   itself (`CPPMCACHE_GLIBC_COMPAT`, `src/GlibcCompat.cpp`). The Linux and macOS binaries carry
   OpenSSL, linked statically, and find the system's roots wherever the distribution keeps them
   (`SSL_CERT_FILE` overrides it); the Windows binary uses Schannel and the Windows certificate store.
-- Each release carries a `SHA256SUMS` file, which the action checks, and a build provenance
-  attestation: `gh attestation verify <archive> --repo ambroise-leclerc/cppmcache`.
-- That file comes from the same release as the archive, so it detects a corrupted download but not
-  a release whose archive and `SHA256SUMS` were both replaced. To pin the binary itself, pass the
-  digests you trust as `sha256sums`, in the same format, with an explicit `version`. The action then
-  compares the archive with them before extracting it or running anything from it, and does not
-  download the release's file. One value serves every platform, since each runner picks the line
-  for its own archive:
+- **What is installed.** From 0.8.0, the action installs the release it belongs to, so one line names
+  the version of the action and of the binary, and an update bot can maintain it:
+
+  ```yaml
+  - uses: ambroise-leclerc/cppmcache@<commit>   # v0.8.0
+  ```
+
+  `version` chooses another release, or `latest`. Before 0.8.0, the default was `latest`, whatever
+  the action was pinned to.
+- **Provenance.** Each release carries a `SHA256SUMS` file, which the action checks, and a build
+  provenance attestation. The action verifies the attestation with `gh attestation verify`: the
+  Release workflow of this repository must have built the archive from the tag of the release, and,
+  when the action is pinned to a commit and installs its own release, **from that commit**. Pinning
+  the commit of a release therefore pins the binary. A commit that is not that of a release fails
+  this check: pin a release, or give `sha256sums`.
+- Where `gh` cannot check, as in a container image without it, the action warns that the provenance
+  was **not** checked; `verify-provenance: required` fails there instead, and `false` does not check.
+  `SHA256SUMS` comes from the same release as the archive, so alone it detects a corrupted download
+  and not a release whose archive and `SHA256SUMS` were both replaced.
+- To pin the binary without `gh`, pass the digests you trust as `sha256sums`, in the same format. The
+  action then compares the archive with them before extracting it or running anything from it, does
+  not download the release's file and does not check the attestation. One value serves every
+  platform, since each runner picks the line for its own archive:
 
   ```yaml
   - uses: ambroise-leclerc/cppmcache@<commit>   # v0.7.0
@@ -124,8 +140,8 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
         <sha256>  cppmcache-0.7.0-windows-x86_64.zip
   ```
 
-- The token the action is given serves only to look up the latest release; it is removed from the
-  environment before the downloaded binary runs.
+- The token the action is given serves to look up the latest release and to read the attestation; it
+  is removed from the environment before the downloaded binary runs.
 
 ## Under the name of the compiler
 

@@ -666,6 +666,7 @@ jobs:
         id: release
         uses: ./
         with:
+          version: latest
           cache: "false"
 
       # Only this image has, preinstalled, a compiler that knows the module options the test uses.
@@ -706,6 +707,15 @@ jobs:
         run: |
           if gh release view --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
+            # The action installs its own release by default, which does not exist yet in the pull
+            # request that sets a new version: the latest one is installed there instead.
+            own="$(sed -n 's/^ *CPPMCACHE_SETUP_RELEASE: "\(.*\)"$/\1/p' action.yml)"
+            if gh release view "v${own}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "default=" >> "$GITHUB_OUTPUT"
+              echo "own=${own}" >> "$GITHUB_OUTPUT"
+            else
+              echo "default=latest" >> "$GITHUB_OUTPUT"
+            fi
             tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
             sums="$(gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --output -)"
             {
@@ -728,7 +738,40 @@ jobs:
         id: setup
         uses: ./
         with:
+          version: ${{ steps.release.outputs.default }}
           cache: "false"
+          verify-provenance: required
+
+      - name: Check that the action installed its own release by default
+        if: steps.release.outputs.exists == 'true' && steps.release.outputs.own != ''
+        shell: bash
+        env:
+          OWN: ${{ steps.release.outputs.own }}
+          INSTALLED: ${{ steps.setup.outputs.version }}
+        run: test "$INSTALLED" = "$OWN"
+
+      # The check a workflow pinned to the commit of a release gets, with that commit and with another.
+      - name: Check the provenance against the commit of the release
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download "v${VERSION}" --repo "$GITHUB_REPOSITORY" --pattern "*linux-x86_64.tar.gz" --clobber
+          archive="cppmcache-${VERSION}-linux-x86_64.tar.gz"
+          commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/v${VERSION}" --jq .sha)"
+          script="${GITHUB_WORKSPACE}/setup/verify-provenance.sh"
+          if command -v cygpath > /dev/null; then script="$(cygpath -u "$script")"; fi
+          CPPMCACHE_SETUP_VERIFY=required CPPMCACHE_SETUP_RELEASE="$VERSION" CPPMCACHE_SETUP_ACTION_REF="$commit" \
+            bash "$script" "$archive" "$VERSION"
+          if CPPMCACHE_SETUP_VERIFY=required CPPMCACHE_SETUP_RELEASE="$VERSION" CPPMCACHE_SETUP_RETRY_SECONDS=0 \
+            CPPMCACHE_SETUP_ACTION_REF=0000000000000000000000000000000000000000 bash "$script" "$archive" "$VERSION"; then
+            echo "::error::an archive that was not built from the pinned commit was accepted"
+            exit 1
+          fi
 
       # In the default shell of each runner, which is PowerShell on Windows: the executable must be
       # found on the PATH there too, and the variables the action exports must be set.
@@ -766,6 +809,7 @@ jobs:
         id: restore-only
         uses: ./
         with:
+          version: ${{ steps.release.outputs.default }}
           save: never
           max-size: 200M
           compiler: ${{ matrix.os == 'windows-2025' && 'clang++' || 'c++' }}
@@ -797,6 +841,7 @@ jobs:
         if: steps.release.outputs.exists == 'true'
         uses: ./
         with:
+          version: ${{ steps.release.outputs.default }}
           save: never
           zero-stats: "false"
 
@@ -809,6 +854,7 @@ jobs:
         if: steps.release.outputs.exists == 'true'
         uses: ./
         with:
+          version: ${{ steps.release.outputs.default }}
           save: never
 
       - name: Check that the statistics were reset
@@ -823,6 +869,7 @@ jobs:
         id: explicit
         uses: ./
         with:
+          version: ${{ steps.release.outputs.default }}
           save: always
           explicit-save: "true"
           cache-key: ci-explicit-save-${{ matrix.os }}
@@ -911,6 +958,7 @@ jobs:
         if: steps.release.outputs.exists == 'true' && runner.os == 'Windows'
         uses: ./
         with:
+          version: ${{ steps.release.outputs.default }}
           cache: "false"
 
       - name: Run the binary installed without unzip
@@ -928,10 +976,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # The container has no gh: the action says that the provenance was not checked, and goes on.
       - name: Install cppmcache with the action
         id: setup
         uses: ./
         with:
+          version: latest
           cache: "false"
 
       - name: Compile a modules project through the installed binary
