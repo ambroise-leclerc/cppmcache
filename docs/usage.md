@@ -547,6 +547,23 @@ A macro built by token pasting is found when the paste is written in a macro bod
 (`CAT(__DA, TE__)`). A name spelt from three pieces or more, each handed to a paste as an
 argument, is not found.
 
+## `.incbin` and `.include` in the assembler
+
+A file read by the assembler's `.incbin` or `.include` directive is an input of the compilation that
+no compiler names in its dependency report. A unit that holds one of these directives is therefore
+compiled and not stored. The source (assembly sources given with `-x` included), the headers it reads
+and the macros defined on the command line are searched for them, inside string literals, where
+`asm()` takes them, and bare. Comments do not count. Such units are counted under
+`.incbin or .include in the source`, `in a header` or `in a macro definition`.
+
+The search does not see:
+
+- a directive put together by the compiler or the preprocessor: adjacent literals (`".inc" "bin"`),
+  token pasting, a string built by a `constexpr` function;
+- one that reaches a unit through a BMI or a precompiled header, such as inline assembly in a
+  template of a module that the unit instantiates. The unit that writes the BMI is not stored, but
+  its importers are.
+
 ## Bounding the size of the cache
 
 The local cache holds at most `CPPMCACHE_MAXSIZE`, 5 GiB by default. A size is a number of bytes,
@@ -800,7 +817,8 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
 - Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
-  options but `-fprofile-arcs`), units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that read a
+  options but `-fprofile-arcs`), units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that hold an
+  `.incbin` or `.include` directive of the assembler ([below](#incbin-and-include-in-the-assembler)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
