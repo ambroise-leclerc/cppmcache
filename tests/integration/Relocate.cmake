@@ -180,4 +180,24 @@ if(NOT FAMILY STREQUAL "msvc")
     compile(api_impl.cpp out/api_impl.${OBJ} miss)
 endif()
 
+# __FILE__ and std::source_location record the path the compiler is given: relocation keeps its
+# spelling, capitals included (Windows file names are not case-sensitive, and are compared folded).
+message(STATUS "9. a relocated path keeps its spelling")
+use_checkout(tenth)
+file(WRITE "${WORK_DIR}/CamelDir/HeaderName.h" "const char* header = __FILE__;\n")
+file(WRITE "${WORK_DIR}/CamelDir/UnitName.cpp" "#include \"HeaderName.h\"\nconst char* unit = __FILE__;\n")
+if(FAMILY STREQUAL "msvc")
+    list(APPEND BASE_FLAGS "/I${WORK_DIR}/CamelDir")
+else()
+    list(APPEND BASE_FLAGS "-I${WORK_DIR}/CamelDir")
+endif()
+# The helpers give every unit the module of the project, which must therefore exist.
+compile(api.cppm out/api.${OBJ} any)
+compile(CamelDir/UnitName.cpp out/UnitName.${OBJ} miss)
+file(STRINGS "${WORK_DIR}/out/UnitName.${OBJ}" spelt REGEX "CamelDir")
+if(NOT spelt MATCHES "UnitName\\.cpp" OR NOT spelt MATCHES "HeaderName\\.h")
+    file(STRINGS "${WORK_DIR}/out/UnitName.${OBJ}" found REGEX "[Cc]amel")
+    message(FATAL_ERROR "the object does not name its files as they are spelt: ${found}")
+endif()
+
 message(STATUS "relocation integration test (${FAMILY}) passed")

@@ -1480,7 +1480,9 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
 // directory, so that the same project checked out elsewhere, or on another machine, produces the
 // same keys. This is ccache's `base_dir`.
 
-// `path` relative to `cwd`, if `path` is absolute and lies under `base`; nothing otherwise.
+// `path` relative to `cwd`, if `path` is absolute and lies under `base`; nothing otherwise. The
+// paths are compared folded, and the result keeps the spelling of `path`: the compiler records it,
+// in `__FILE__` and `std::source_location` among other places.
 std::optional<std::string> relocatablePath(std::string_view path, const fs::path& cwd, const fs::path& base) {
     if (base.empty() || path.empty()) {
         return std::nullopt;
@@ -1497,8 +1499,27 @@ std::optional<std::string> relocatablePath(std::string_view path, const fs::path
     if (underBase.empty() || *underBase.begin() == "..") {
         return std::nullopt;
     }
-    const std::string relative = folded.lexically_relative(fold(cwd)).generic_string();
-    return relative.empty() ? std::string{"."} : relative;
+    // The folded form says how far up to go and how many of the last components to keep; those
+    // are then taken from the path as it was written.
+    const fs::path down = folded.lexically_relative(fold(cwd));
+    if (down.empty() || down == ".") {
+        return std::string{"."};
+    }
+    const fs::path              normal = candidate.lexically_normal();
+    const std::vector<fs::path> spelt{normal.begin(), normal.end()};
+    const auto                  kept = static_cast<std::size_t>(std::ranges::count_if(down, [](const fs::path& part) {
+        return part != "..";
+    }));
+    fs::path                    relative;
+    for (const auto& part : down) {
+        if (part == "..") {
+            relative /= part;
+        }
+    }
+    for (std::size_t i = spelt.size() - std::min(kept, spelt.size()); i < spelt.size(); ++i) {
+        relative /= spelt[i];
+    }
+    return relative.generic_string();
 }
 
 // Rewrites the input paths of a command that lie under `base`: source files and the values of the
