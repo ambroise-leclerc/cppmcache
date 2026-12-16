@@ -82,6 +82,46 @@ std::vector<std::string> linesOf(std::string_view text) {
 
 constexpr fs::perms executeBits = fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
 
+// Sets outputs aside while others are written in their place, by the command or from the cache: those
+// found afterwards are then the new ones. Those of which no new one is there are put back.
+struct SetAside {
+    std::vector<std::pair<fs::path, fs::path>> files;
+
+    bool take(const fs::path& path) {
+        std::error_code error;
+        if (!fs::exists(fs::symlink_status(path, error))) {
+            return true;
+        }
+        static std::mt19937_64 random{std::random_device{}()};
+        fs::path               aside = path;
+        aside                       += std::format(".cppmcache-{:016x}", random());
+        fs::rename(path, aside, error);
+        if (error) {
+            return false;
+        }
+        files.emplace_back(path, aside);
+        return true;
+    }
+
+    // Puts back every output that no file has taken the place of: before the command is run again,
+    // and in any case at the end.
+    void putBack() {
+        for (const auto& [path, aside] : files) {
+            std::error_code error;
+            if (fs::exists(path, error)) {
+                fs::remove(aside, error);
+            } else {
+                fs::rename(aside, path, error);
+            }
+        }
+        files.clear();
+    }
+
+    ~SetAside() {
+        putBack();
+    }
+};
+
 struct RunCall {
     Store&                                store;
     const Config&                         config;
@@ -161,34 +201,33 @@ struct RunCall {
         return result;
     }
 
-    // Writes the outputs of a result, all of them or none: each is first restored beside its place.
+    // Writes the outputs of a result, all of them or none: those that were there are set aside, and
+    // come back if one cannot be written.
     bool restore(const ActionResult& result) {
-        std::vector<std::pair<fs::path, fs::path>> staged;
-        std::error_code                            error;
-        bool                                       whole = true;
+        SetAside              former;
+        std::vector<fs::path> written;
+        bool                  whole = true;
         for (const auto& file : result.outputFiles) {
-            const fs::path destination = absolute(file.path);
-            fs::path       beside      = destination;
-            beside                    += std::format(".cppmcache-new-{}", staged.size());
-            if (fs::is_directory(destination, error) || !store.casRestore(file.digest, beside, config.verifyBlobs)) {
+            const fs::path  destination = absolute(file.path);
+            std::error_code error;
+            if (fs::is_directory(destination, error) || !former.take(destination) || !store.casRestore(file.digest, destination, config.verifyBlobs)) {
                 whole = false;
                 break;
             }
-            staged.emplace_back(beside, destination);
+            written.push_back(destination);
 #ifndef _WIN32
             if (file.mode) {
-                fs::permissions(beside, static_cast<fs::perms>(*file.mode) & fs::perms::all, fs::perm_options::replace, error);
+                fs::permissions(destination, static_cast<fs::perms>(*file.mode) & fs::perms::all, fs::perm_options::replace, error);
             } else {
-                fs::permissions(beside, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
+                fs::permissions(destination, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
             }
 #endif
         }
-        for (const auto& [beside, destination] : staged) {
-            if (whole) {
-                fs::rename(beside, destination, error);
-                whole = !error;
+        if (!whole) {
+            for (const auto& path : written) {
+                std::error_code error;
+                fs::remove(path, error);
             }
-            fs::remove(beside, error);
         }
         return whole;
     }
@@ -212,46 +251,6 @@ struct RunCall {
         if (std::ranges::all_of(blobs, &RemoteCache::Operation::found) && remote->put("ac", action.hash, result.encode(), action.size)) {
             store.count("remote_store");
         }
-    }
-};
-
-// Runs a command while the outputs it had are set aside, so that those found afterwards are the ones
-// it wrote. Those it did not write are put back.
-struct SetAside {
-    std::vector<std::pair<fs::path, fs::path>> files;
-
-    bool take(const fs::path& path) {
-        std::error_code error;
-        if (!fs::exists(fs::symlink_status(path, error))) {
-            return true;
-        }
-        static std::mt19937_64 random{std::random_device{}()};
-        fs::path               aside = path;
-        aside                       += std::format(".cppmcache-{:016x}", random());
-        fs::rename(path, aside, error);
-        if (error) {
-            return false;
-        }
-        files.emplace_back(path, aside);
-        return true;
-    }
-
-    // Puts back every output that no file has taken the place of: before the command is run again,
-    // and in any case at the end.
-    void putBack() {
-        for (const auto& [path, aside] : files) {
-            std::error_code error;
-            if (fs::exists(path, error)) {
-                fs::remove(aside, error);
-            } else {
-                fs::rename(aside, path, error);
-            }
-        }
-        files.clear();
-    }
-
-    ~SetAside() {
-        putBack();
     }
 };
 
