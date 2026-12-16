@@ -295,7 +295,9 @@ export int runDeclared(const Config& config, const RunRequest& request) {
         return bypass("unreadable program", request.command.front());
     }
 
+    // A list is an input too: the command may read it, and the order of its lines with it.
     std::vector<std::string> inputs = request.inputs;
+    std::ranges::copy(request.inputLists, std::back_inserter(inputs));
     for (const auto& list : request.inputLists) {
         const auto text = readFile(call.absolute(list));
         if (!text) {

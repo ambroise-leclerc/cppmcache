@@ -196,7 +196,7 @@ reads that is not declared gives a stale result, silently. The key holds:
 - the program, by the digest of its executable, the name it is called by and its path, and its
   arguments. The interpreter of a script, and the
   libraries and data that a program loads, are inputs to declare when they can change;
-- the content of each `--input`, and of each file an `--input-list` names, one per line;
+- the content of each `--input`, of each `--input-list` and of each file it names, one per line;
 - the value of each variable named with `--env`, or that it is not set. The command still sees the whole
   environment;
 - the names of the outputs, and the working directory: a result is shared between builds at the same
