@@ -81,6 +81,23 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
 - The token the action is given serves only to look up the latest release; it is removed from the
   environment before the downloaded binary runs.
 
+## Under the name of the compiler
+
+Where a build has no launcher setting, such as a plain makefile, cppmcache can stand for the compiler:
+a symbolic link (on Windows, a link or a copy) named as the compiler, in a directory that comes first
+in the `PATH`.
+
+```sh
+mkdir -p ~/cppmcache-links
+ln -s "$(command -v cppmcache)" ~/cppmcache-links/g++
+export PATH="$HOME/cppmcache-links:$PATH"
+```
+
+Under any name that does not start with `cppmcache`, every argument is the compiler's, `-c` and `-C`
+included, and the compiler is the next program of that name in the `PATH` that is not cppmcache. If
+there is none, the command fails. The settings are those of the environment variables. To manage the
+cache, call cppmcache by its own name.
+
 ## Sharing a cache between locations
 
 By default the working directory and every absolute path of a command are part of its key, so two

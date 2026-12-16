@@ -12,11 +12,13 @@ module;
     #include <fcntl.h>
     #include <io.h>
     #include <stdio.h>
+    #include <stdlib.h>
     #include <windows.h>
 #else
     #include <errno.h>
     #include <fcntl.h>
     #include <spawn.h>
+    #include <stdlib.h>
     #include <sys/wait.h>
     #include <unistd.h>
     #ifdef __APPLE__
@@ -118,6 +120,10 @@ std::vector<char*> toArgv(const std::vector<std::string>& arguments) {
 
 export namespace cppmcache {
 
+// What tells a cppmcache executable from a compiler, whatever its name and version: a message that
+// every release prints, and so holds.
+constexpr std::string_view executableMarker = "cppmcache: no compiler on the command line";
+
 // The compiler's output is relayed byte for byte. On Windows the standard streams translate line
 // endings by default, which would turn the "\r\n" a compiler wrote into "\r\r\n".
 void useBinaryStandardStreams() {
@@ -127,9 +133,62 @@ void useBinaryStandardStreams() {
 #endif
 }
 
+// Whether a name, without its directory, is one cppmcache goes by: `cppmcache`, with or without a
+// suffix such as a version.
+bool namesCppmcache(const fs::path& program) {
+    std::string name = program.filename().string();
+    std::ranges::transform(name, name.begin(), [](char c) {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    });
+    return name.starts_with("cppmcache");
+}
+
+// Whether the file at `program` is a cppmcache executable, whatever its name, size and version: it
+// is read in pieces, each overlapping the next by the length of the marker.
+bool holdsCppmcacheMarker(const fs::path& program) {
+    std::ifstream                            input{program, std::ios::binary};
+    const std::boyer_moore_horspool_searcher searcher{executableMarker.begin(), executableMarker.end()};
+    std::string                              window(std::size_t{1} << 20, '\0');
+    std::size_t                              kept = 0;
+    while (input) {
+        input.read(window.data() + kept, static_cast<std::streamsize>(window.size() - kept));
+        const std::size_t filled = kept + static_cast<std::size_t>(input.gcount());
+        const auto        end    = window.begin() + static_cast<std::ptrdiff_t>(filled);
+        if (std::search(window.begin(), end, searcher) != end) {
+            return true;
+        }
+        kept = std::min(filled, executableMarker.size() - 1);
+        std::copy(end - static_cast<std::ptrdiff_t>(kept), end, window.begin());
+    }
+    return false;
+}
+
+// Counts the launches through a link that one build nests, under whatever names, in an environment
+// variable the compilers inherit: false past a few, as when the compiler found is a script that runs
+// a link again, under its own name or another.
+bool enterLink() {
+    constexpr int limit = 8;
+    const char*   set   = std::getenv("CPPMCACHE_LINK");
+    int           depth = 0;
+    if (set != nullptr) {
+        const std::string_view value{set};
+        std::from_chars(value.data(), value.data() + value.size(), depth);
+    }
+    if (depth >= limit) {
+        return false;
+    }
+    const std::string next = std::to_string(depth + 1);
+#ifdef _WIN32
+    ::_putenv_s("CPPMCACHE_LINK", next.c_str());
+#else
+    ::setenv("CPPMCACHE_LINK", next.c_str(), 1);
+#endif
+    return true;
+}
+
 // Looks for an executable as the shell would: as given if it contains a separator, otherwise in
-// the directories of PATH.
-std::optional<fs::path> findProgram(const std::string& name) {
+// the directories of PATH. What `passOver` answers true for is not taken.
+std::optional<fs::path> findProgram(const std::string& name, const std::function<bool(const fs::path&)>& passOver = {}) {
     std::error_code error;
 #ifdef _WIN32
     const char             pathSeparator = ';';
@@ -156,6 +215,9 @@ std::optional<fs::path> findProgram(const std::string& name) {
                     continue;
                 }
 #endif
+                if (passOver && passOver(candidate)) {
+                    continue;
+                }
                 return candidate;
             }
         }
