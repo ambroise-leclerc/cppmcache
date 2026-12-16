@@ -57,7 +57,7 @@ what cppmcache adds.
 Installs a released binary, checks it, and keeps the cache between runs:
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.6.0
+- uses: ambroise-leclerc/cppmcache@v0.7.0
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
 - run: cmake --build build
 - run: cppmcache -s
@@ -71,9 +71,9 @@ aarch64 (glibc 2.35 or later), macOS 15 or later on Apple Silicon, Windows x86_6
 for example:
 
 ```sh
-curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v0.6.0/cppmcache-0.6.0-linux-x86_64.tar.gz | tar xz
+curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v0.7.0/cppmcache-0.7.0-linux-x86_64.tar.gz | tar xz
 cmake -S . -B build -G Ninja \
-    -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-0.6.0-linux-x86_64/bin/cppmcache
+    -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-0.7.0-linux-x86_64/bin/cppmcache
 cmake --build build
 ```
 
@@ -85,7 +85,7 @@ With [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake)
 ([requirements](docs/usage.md#importing-it-with-cpm)):
 
 ```cmake
-CPMAddPackage("gh:ambroise-leclerc/cppmcache#v0.6.0")
+CPMAddPackage("gh:ambroise-leclerc/cppmcache#v0.7.0")
 cppmcache_enable(my_library my_executable)
 ```
 

@@ -8,6 +8,12 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 
 - Nothing yet.
 
+## 0.7.0
+
+- No stable interface changes. The list of the interfaces that 1.0 will freeze is in
+  [docs/usage.md](docs/usage.md#stable-interfaces); the trust model of a shared cache and the way to
+  report a vulnerability are in [docs/usage.md](docs/usage.md#who-is-trusted) and `SECURITY.md`.
+
 ## 0.6.0
 
 - `CPPMCACHE_DISABLE=0` no longer disables the cache. `0`, `false`, `no` and `off`, in any case, are
