@@ -621,7 +621,8 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
         } else if (is(token, ".") && k + 1 < tokens.size() && tokens[k + 1].kind == Kind::identifier) {
             const std::string_view word = tokens[k + 1].text;
             // `x.include(…)` calls a member: the directive is followed by the name of a file.
-            const bool named      = k + 2 < tokens.size() && (tokens[k + 2].kind == Kind::literal || tokens[k + 2].kind == Kind::headerName);
+            // The name may be a macro, in an assembly source that is preprocessed.
+            const bool named      = k + 2 < tokens.size() && tokens[k + 2].kind != Kind::punctuator && tokens[k + 2].kind != Kind::newline;
             probes.assemblerReads = (word.size() == 6 && holdsDirective(word, "incbin", false))
                                     || (word.size() == 7 && named && holdsDirective(word, "include", false));
         }

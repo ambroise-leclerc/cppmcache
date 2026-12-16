@@ -459,6 +459,9 @@ const speclab::Register assemblerDirectives{"Storage: the assembler's .inc"
                                                               checks.expect(reads("asm(\".inc"
                                                                                   "lude\\x20\\\"other.s\\\"\");\n"),
                                                                             "a space written as an escape");
+                                                              checks.expect(reads("  .inc"
+                                                                                  "lude PART\n"),
+                                                                            "an include of a name that a macro gives");
                                                               checks.expect(reads("#define EMBED(f) asm(STRING(.inc"
                                                                                   "bin f))\n"),
                                                                             "a macro that makes a string of it");
