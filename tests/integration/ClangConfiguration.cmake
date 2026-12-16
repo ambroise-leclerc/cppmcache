@@ -103,6 +103,14 @@ if(NOT status EQUAL 0 OR NOT passed EQUAL 1 OR NOT EXISTS "${WORK_DIR}/elsewhere
     message(FATAL_ERROR "an object path set by a configuration file must pass the command through (${status}, ${passed})")
 endif()
 
+# A test of a header written in a macro of the file: the header that appears later must be seen.
+file(WRITE "${WORK_DIR}/user/clang++.cfg" "-I<CFGDIR>/include \"-DPROBE=__has_in" "clude(<later.h>)\"\n")
+file(WRITE "${WORK_DIR}/unit.cpp" "#if PROBE\nconst char* v = \"with-later\";\n#else\nconst char* v = \"without-later\";\n#endif\n")
+build("${WRAPPER}" without-later miss)
+file(WRITE "${WORK_DIR}/user/include/later.h" "\n")
+build("${WRAPPER}" with-later miss)
+file(WRITE "${WORK_DIR}/unit.cpp" "const char* v = VALUE;\n")
+
 message(STATUS "4. --no-default-config turns the files off")
 build("${WRAPPER}" plain miss --no-default-config -DVALUE="plain")
 

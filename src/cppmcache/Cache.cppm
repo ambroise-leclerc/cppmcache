@@ -744,8 +744,9 @@ std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, c
                          .field(compilerIdentity)
                          .field(environment("HOME").value_or(""))
                          .finishHex();
-    auto report = store.searchPathGet(key);
-    if (!report) {
+    auto       report = store.searchPathGet(key);
+    const bool asked  = !report;
+    if (asked) {
         const fs::path captured = store.temporaryFile(".out");
         const fs::path errors   = store.temporaryFile(".err");
         executeCaptured({context.compileCommand.front(), "--config=cppmcache-probe-of-the-directories.cfg", "-###"}, captured, errors);
@@ -753,17 +754,33 @@ std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, c
         std::error_code error;
         fs::remove(captured, error);
         fs::remove(errors, error);
+    }
+    // Clang always searches at least the directory of its driver: a report that names none says
+    // nothing about where files could be. It is not memoised.
+    const std::vector<std::string> directories = clangConfigDirectories(*report);
+    if (directories.empty()) {
+        return std::unexpected{
+            Reason{"the compiler does not say where it looks for configuration files", context.compileCommand.front()}
+        };
+    }
+    if (asked) {
         store.searchPathPut(key, *report);
     }
-    const std::vector<std::string> directories = clangConfigDirectories(*report);
 
     std::vector<fs::path> files;
     for (const auto& directory : directories) {
         std::error_code error;
         for (fs::directory_iterator item{directory, error}; !error && item != fs::directory_iterator{}; item.increment(error)) {
-            if (item->path().extension() == ".cfg" && item->is_regular_file(error)) {
+            std::error_code entryError;
+            if (item->path().extension() == ".cfg" && item->is_regular_file(entryError)) {
                 files.push_back(item->path());
             }
+        }
+        // A directory that is not there holds no file; one that cannot be read may.
+        if (error && error != std::errc::no_such_file_or_directory) {
+            return std::unexpected{
+                Reason{"unreadable configuration directory", std::format("{}: {}", directory, error.message())}
+            };
         }
     }
     std::ranges::sort(files);
@@ -2193,10 +2210,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
                       "bin or .inc"
                       "lude in the source");
     }
-    // A macro defined on the command line is read like a `#define` line of a file, and so is one a
-    // configuration file of Clang's defines.
-    std::vector<std::string> macroDefinitions = invocation.macroDefinitions;
-    std::string              configurationDigest;
+    // What a configuration file of Clang's brings is followed like what the command says.
+    std::string configurationDigest;
     if ((context.kind == CompilerKind::clang || context.kind == CompilerKind::clangCl) && !environment("CLANG_NO_DEFAULT_CONFIG")
         && !std::ranges::contains(invocation.keyArguments, "--no-default-config")) {
         std::error_code identityError;
@@ -2213,11 +2228,12 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
             return bypass(configuration.error().category, configuration.error().detail);
         }
         configurationDigest = std::move(configuration->digest);
-        std::ranges::copy(configuration->macroDefinitions, std::back_inserter(macroDefinitions));
+        std::ranges::copy(configuration->macroDefinitions, std::back_inserter(context.invocation.macroDefinitions));
         std::ranges::copy(configuration->includeDirectories, std::back_inserter(context.invocation.includeDirectories));
         std::ranges::copy(configuration->userIncludeDirectories, std::back_inserter(context.invocation.userIncludeDirectories));
     }
-    for (const auto& definition : macroDefinitions) {
+    // A macro defined on the command line is read like a `#define` line of a file.
+    for (const auto& definition : invocation.macroDefinitions) {
         if (const auto equals = definition.find_first_of(msvc ? "=#" : "="); equals != std::string::npos) {
             const auto probes = scanHeaderProbes(std::format("#define X {}\n", definition.substr(equals + 1)));
             if (probes.timeMacros) {
