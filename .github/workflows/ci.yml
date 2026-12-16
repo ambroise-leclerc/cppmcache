@@ -77,12 +77,13 @@ jobs:
           ninja --version
           ccache --version | head -1
 
-      # libstdc++ and libgcc are linked statically: the binary is also run by the jobs of the
-      # compilers that only cache (`compilers-linux`), on machines that have no GCC 16.
+      # libstdc++ and libgcc are linked statically, with the glibc compatibility of the release
+      # build: the binary is also run by the jobs of the compilers that only cache
+      # (`compilers-linux`), on a machine that has neither GCC 16 nor its glibc.
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCPPMCACHE_TLS=openssl \
-            "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
+            -DCPPMCACHE_GLIBC_COMPAT=ON "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
 
       - name: Build
         run: cmake --build build
@@ -463,10 +464,16 @@ jobs:
           name: cppmcache-linux
           path: bin
 
-      - name: Install CMake
+      - name: Install pinned CMake
         run: |
+          set -eu
           apt-get update
-          apt-get install -y cmake
+          apt-get install -y wget
+          archive="${RUNNER_TEMP}/cmake.tar.gz"
+          wget -q -O "$archive" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C /opt
+          ln -sf "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake" /usr/local/bin/cmake
 
       - name: Show tool versions
         run: |
