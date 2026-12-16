@@ -992,3 +992,27 @@ const speclab::Register switches{
     }};
 
 }  // namespace
+
+const speclab::Register buildBoundary{"Storage: the build in progress starts at the last mark of the past day, else an hour ago", "unit,store,eviction", [] {
+                                          return speclab::Test<EvictionSandbox>("STORE-024")
+                                              .Then("a mark is believed for a day, and replaced by the hour after that",
+                                                    [](EvictionSandbox& sandbox) {
+                                                        auto&      store = sandbox.store;
+                                                        const auto age   = [&] {
+                                                            return fs::file_time_type::clock::now() - store.buildStart();
+                                                        };
+                                                        const auto marked = [&](std::chrono::hours ago) {
+                                                            store.markBuild();
+                                                            fs::last_write_time(store.root() / "size" / "mark", fs::file_time_type::clock::now() - ago);
+                                                            return age();
+                                                        };
+                                                        Checks checks;
+                                                        checks.expect(age() >= std::chrono::minutes{59} && age() <= std::chrono::minutes{61},
+                                                                      "no mark: an hour");
+                                                        checks.expect(marked(std::chrono::hours{10}) >= std::chrono::hours{10}, "a long job keeps its mark");
+                                                        checks.expect(marked(std::chrono::hours{30}) <= std::chrono::minutes{61},
+                                                                      "a mark of yesterday is not believed");
+                                                        checks.raise();
+                                                    })
+                                              .Execute();
+                                      }};

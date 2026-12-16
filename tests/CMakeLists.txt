@@ -218,6 +218,16 @@ add_test(NAME integration.settings
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Settings.cmake)
 set_tests_properties(integration.settings PROPERTIES LABELS "integration;robustness")
 
+# A cache a little too small for a build: it gives hits for the part that fits, and says so.
+add_test(NAME integration.eviction
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-eviction
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Eviction.cmake)
+set_tests_properties(integration.eviction PROPERTIES LABELS "integration;robustness;eviction")
+
 # Header shadowing: a file created earlier in the search order must force a recompilation.
 add_test(NAME integration.shadow
     COMMAND ${CMAKE_COMMAND}

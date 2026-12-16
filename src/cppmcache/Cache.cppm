@@ -2095,6 +2095,19 @@ bool runsCppmcache(Store& store, const fs::path& program) {
     return marked;
 }
 
+// Keeps the cache within its limit, and says in the log what that evicted.
+void keepWithinLimit(Context& context) {
+    const auto eviction = context.store.enforceLimit(context.config.maxSize);
+    if (eviction && eviction->entries > 0) {
+        context.log("evicted",
+                    std::format("{} results, {} bytes, {} of the current build{}",
+                                eviction->entries,
+                                eviction->before - eviction->after,
+                                eviction->current,
+                                eviction->current > 0 ? ": this build needs more than CPPMCACHE_MAXSIZE" : ""));
+    }
+}
+
 // Entry point of the "launcher" mode. `commandLine` = [key=value…] compiler arguments…
 int runCompiler(const Config& config, const std::vector<std::string>& commandLine) {
     std::size_t              first = 0;
@@ -2168,7 +2181,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         store.count("passthrough");
         store.countReason("passthrough", reason);
         // The digests memoised so far count towards the size of the cache.
-        store.enforceLimit(config.maxSize);
+        keepWithinLimit(context);
         if (config.log.empty()) {
             return execute(original);
         }
@@ -2498,7 +2511,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         if (const auto exitCode = lookup(context)) {
             reportRemote();
             removeOwnResponseFile();
-            store.enforceLimit(config.maxSize);
+            keepWithinLimit(context);
             return *exitCode;
         }
     }
@@ -2513,7 +2526,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
     reportRemote();
     removeOwnResponseFile();
-    store.enforceLimit(config.maxSize);
+    keepWithinLimit(context);
     return exitCode;
 }
 
