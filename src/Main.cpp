@@ -100,6 +100,9 @@ void showStats(const cppmcache::Store& store, std::uintmax_t maxSize) {
     const auto hits   = store.counter("hit");
     const auto misses = store.counter("miss");
     std::println("Cache directory: {}", store.root().string());
+    if (const auto zeroed = store.countersZeroed()) {
+        std::println("Counted since: {:%F %T} UTC", std::chrono::sys_seconds{std::chrono::seconds{*zeroed}});
+    }
     for (const auto& [name, label] : counters) {
         std::println("{:<32} {:>8}", label, store.counter(name));
     }
@@ -215,6 +218,7 @@ int run(int argc, char** argv) {
         }
         std::println("cache_size\t{}", store.usage().first);
         std::println("max_size\t{}", config.maxSize);
+        std::println("stats_zeroed\t{}", store.countersZeroed().value_or(0));
         for (const char* outcome : {"passthrough", "uncacheable"}) {
             for (const auto& [reason, count] : store.reasons(outcome)) {
                 std::println("{}:{}\t{}", outcome, reason, count);

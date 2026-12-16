@@ -24,6 +24,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 | `cache`          | `true`                     | restore the cache directory with `actions/cache`, and save it if `save` allows |
 | `save`           | the default branch         | which runs save the cache: `always`, `never`, or the name of a branch |
 | `max-size`       | `1G`                       | sets `CPPMCACHE_MAXSIZE`; empty for cppmcache's default, `5G`  |
+| `zero-stats`     | `true`                     | reset the statistics once the cache is restored, so that `cppmcache -s` counts this job only |
 | `compiler`       | `$CXX`                     | the compiler, whose version becomes part of the key of the saved cache |
 | `cache-key`      | empty                      | text added to the key of the saved cache                       |
 | `base-directory` | the workspace              | sets `CPPMCACHE_BASEDIR`; empty leaves relocation off          |
@@ -679,6 +680,11 @@ Every compilation has one outcome, and the same word names it in the statistics 
 | `passthrough` | the command was handed to the compiler unchanged: cppmcache cannot cache it       |
 | `failed`      | the compiler ran and failed; nothing was stored                                   |
 
+The counters cover the time since `cppmcache -z` last reset them, or since the cache directory was
+created if it never did; `-s` shows that date. They live in the cache directory, and so travel with
+it. The setup action resets them once it has restored the cache, so that in a workflow they cover the
+compilations of the job (`zero-stats: false` keeps the totals).
+
 `cppmcache -s` counts them, then lists why compilations were passed through or not stored, the most
 frequent reasons first:
 
@@ -706,6 +712,7 @@ added. A program should ignore the names it does not know.
 | `damaged_blob`     | blobs of the local cache found damaged and removed         |
 | `cache_size`       | size of the local cache, in bytes (not a counter)          |
 | `max_size`         | the limit of `CPPMCACHE_MAXSIZE`, in bytes; 0 for none     |
+| `stats_zeroed`     | when the counters were last reset, in seconds since 1970; 0 if never (not a counter) |
 
 Then come the reasons, one line each: `passthrough:<reason>` or `uncacheable:<reason>`, followed by
 the count. A reason is a short phrase without file names, such as `unsupported option -fprofile-*`;

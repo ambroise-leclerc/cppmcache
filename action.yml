@@ -36,6 +36,12 @@ inputs:
       (CPPMCACHE_MAXSIZE), such as 500M or 2G. It is applied to the restored cache and as the job
       compiles, so the saved cache does not exceed it. Empty for cppmcache's default, 5G.
     default: 1G
+  zero-stats:
+    description: >-
+      Reset the statistics once the cache is restored ("true" or "false"), so that `cppmcache -s` counts
+      the compilations of this job only. With "false", they add up all the runs since the cache was
+      created.
+    default: "true"
   compiler:
     description: >-
       The compiler the job will use, such as g++-16, clang++ or cl: what it prints as its version
@@ -292,3 +298,10 @@ runs:
         else
           echo "cppmcache ${CPPMCACHE_SETUP_INSTALLED} does not evict: the restored cache is left as it is."
         fi
+
+    # The counters live in the cache directory, and come back with it. Reset after the cleanup, so that
+    # what it evicted from the restored cache is not counted as this job's.
+    - name: Reset the statistics
+      if: inputs.zero-stats == 'true'
+      shell: bash
+      run: cppmcache --zero-stats
