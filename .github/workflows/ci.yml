@@ -812,6 +812,40 @@ jobs:
         shell: bash
         run: cppmcache --print-stats | grep -qx "passthrough$(printf '\t')0"
 
+      # Saving where the workflow says, instead of at the end of a job that succeeded. The entry is
+      # small: the directory holds no compilation.
+      - name: Install cppmcache, leaving the saving to the save action
+        if: steps.release.outputs.exists == 'true'
+        id: explicit
+        uses: ./
+        with:
+          save: always
+          explicit-save: "true"
+          cache-key: ci-explicit-save-${{ matrix.os }}
+
+      - name: Save the cache
+        if: ${{ !cancelled() && steps.release.outputs.exists == 'true' }}
+        uses: ./save
+
+      - name: Look for what was saved
+        if: steps.release.outputs.exists == 'true'
+        id: saved
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cppmcache-cache
+          key: ${{ steps.explicit.outputs.cache-key }}${{ github.run_id }}-${{ github.run_attempt }}
+          lookup-only: true
+
+      # The run of a pull request from a fork gets a token that cannot save.
+      - name: Check that it was saved
+        if: >-
+          steps.release.outputs.exists == 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: bash
+        env:
+          HIT: ${{ steps.saved.outputs.cache-hit }}
+        run: test "$HIT" = "true"
+
       # With digests supplied by the caller, as a project that pins the binary uses the action.
       - name: Install cppmcache with pinned digests
         if: steps.release.outputs.exists == 'true'
