@@ -547,6 +547,25 @@ A macro built by token pasting is found when the paste is written in a macro bod
 (`CAT(__DA, TE__)`). A name spelt from three pieces or more, each handed to a paste as an
 argument, is not found.
 
+## Clang configuration files
+
+A command that names a configuration file (`--config`, `--config-system-dir`, `--config-user-dir`, and
+`--config` or `/config` for clang-cl) is passed through: the file supplies options the key would not
+see.
+
+Clang also reads files that the command does not name, such as `clang++.cfg` beside the compiler or
+in the directories its build sets for the system and the user. cppmcache asks each Clang once where
+those are, and puts the path and content of every `.cfg` file there, and of the files they include,
+in the key: changing one compiles again. A file whose options would pass a command through, or add an
+input or an output (a module file, `-include`, `-gsplit-dwarf`…), passes every compilation of that
+compiler through, counted under `option in a Clang configuration file`.
+`--no-default-config` and `CLANG_NO_DEFAULT_CONFIG` turn these files off, for cppmcache as for Clang.
+
+Other options that name a file whose content neither the key nor the dependency file would follow
+are passed through too: `-fauto-profile`, and with Clang `-ivfsoverlay` (`/vfsoverlay` with clang-cl),
+`-frandomize-layout-seed-file`, `-fsanitize-coverage-allowlist`, `-fsanitize-coverage-ignorelist`,
+`-fbasic-block-sections=list=` and `-fmemory-profile-use`.
+
 ## `.incbin` and `.include` in the assembler
 
 A file read by the assembler's `.incbin` or `.include` directive is an input of the compilation that

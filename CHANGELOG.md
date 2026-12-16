@@ -9,6 +9,10 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - A unit that holds the assembler's `.incbin` or `.include` directive is no longer stored: a change
   of the file it reads was not seen, and the old object was served. Such units are counted under
   `.incbin or .include in the source`, `in a header` or `in a macro definition`.
+- A command with `--config`, `--config-system-dir` or `--config-user-dir` is passed through, as are
+  `-fauto-profile`, `-ivfsoverlay` and the other options listed in
+  [docs/usage.md](docs/usage.md#clang-configuration-files): a change of the file they name was not
+  seen. The configuration files Clang reads without being told are now part of the key.
 - Entries stored by earlier versions are not served: the first build compiles everything again.
 
 ## 0.7.0

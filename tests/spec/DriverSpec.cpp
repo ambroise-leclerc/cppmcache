@@ -601,4 +601,41 @@ const speclab::Register nativeProcessor{
             .Execute();
     }};
 
+const speclab::Register clangConfigurationFiles{
+    "Driver: Clang's configuration files",
+    "unit,driver",
+    [] {
+        return speclab::Test("DRIVER-014")
+            .Then("their directories are those Clang lists, and their options are read as Clang reads them",
+                  [] {
+                      Checks     checks;
+                      const auto directories = clangConfigDirectories("clang: error: configuration file 'x.cfg' cannot be found\n"
+                                                                      "clang: note: was searched for in the directory: /home/u/.config/clang\r\n"
+                                                                      "clang: note: was searched for in the directory: /usr/lib/llvm/bin\n");
+                      checks.expect(directories == std::vector<std::string>{"/home/u/.config/clang", "/usr/lib/llvm/bin"}, "directories");
+                      const auto options = clangConfigOptions("# -DCOMMENT\n-O2 -D\\\n NAME\n  # another\n-I<CFGDIR>/include $-Wl,x\n", "/etc/clang");
+                      checks.expect(options == std::vector<std::string>{"-O2", "-D", "NAME", "-I/etc/clang/include"}, "options");
+                      checks.raise();
+                  })
+            .Then("a command that names one, or another file the key would not follow, is passed through",
+                  [] {
+                      const auto passes = [](std::vector<std::string> arguments) {
+                          arguments.insert(arguments.end(), {"-c", "a.cpp"});
+                          return parseCommand(CompilerKind::clang, arguments).passthrough.has_value();
+                      };
+                      Checks checks;
+                      checks.expect(passes({"--config=a.cfg"}), "--config=");
+                      checks.expect(passes({"--config", "a.cfg"}), "--config");
+                      checks.expect(passes({"--config-user-dir=d"}), "--config-user-dir");
+                      checks.expect(passes({"--config-system-dir=d"}), "--config-system-dir");
+                      checks.expect(passes({"-fauto-profile=p"}), "-fauto-profile");
+                      checks.expect(passes({"-ivfsoverlay", "v.yaml"}), "-ivfsoverlay");
+                      checks.expect(passes({"-vfsoverlay", "v.yaml"}), "-vfsoverlay");
+                      checks.expect(!passes({"--no-default-config"}), "--no-default-config");
+                      checks.expect(parseCommand(CompilerKind::gcc, {"-fauto-profile=p", "-c", "a.cpp"}).passthrough.has_value(), "GCC's -fauto-profile");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace
