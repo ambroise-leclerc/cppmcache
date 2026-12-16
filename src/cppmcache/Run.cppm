@@ -346,6 +346,11 @@ export int runDeclared(const Config& config, const RunRequest& request) {
             })) {
             return bypass("an output is also an input", output);
         }
+        // The program would be set aside before it is started.
+        std::error_code unrelated;
+        if (fs::equivalent(real, path, unrelated)) {
+            return bypass("an output is the program of the command", output);
+        }
         // Two names of one file, through a linked directory for instance: one would replace the other.
         std::error_code unresolved;
         const fs::path  destination = fs::weakly_canonical(path, unresolved);

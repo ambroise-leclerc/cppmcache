@@ -158,6 +158,15 @@ if(UNIX)
     if(NOT result EQUAL 0 OR NOT log MATCHES "two outputs are the same file")
         message(FATAL_ERROR "the two names of one output are not seen: ${log}")
     endif()
+    # The program itself, declared as an output: it must still be there to be started.
+    file(WRITE "${WORK_DIR}/out/self" "#!/bin/sh\necho ran >> journal\n")
+    file(CHMOD "${WORK_DIR}/out/self" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    file(REMOVE "${WORK_DIR}/journal")
+    execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" run --output out/self -- "${WORK_DIR}/out/self"
+        WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE result ERROR_QUIET)
+    if(NOT result EQUAL 0 OR NOT EXISTS "${WORK_DIR}/journal")
+        message(FATAL_ERROR "a program that is its own output was not run: ${result}")
+    endif()
     file(WRITE "${WORK_DIR}/out/dangling" "former\n")
     file(WRITE "${WORK_DIR}/script" "#!/bin/sh\nln -s nowhere out/dangling\n")
     execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" run --output out/dangling -- "${WORK_DIR}/script"
