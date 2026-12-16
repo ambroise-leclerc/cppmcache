@@ -80,6 +80,8 @@ std::vector<std::string> linesOf(std::string_view text) {
     return lines;
 }
 
+constexpr fs::perms executeBits = fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
+
 struct RunCall {
     Store&                                store;
     const Config&                         config;
@@ -165,10 +167,8 @@ struct RunCall {
             if (!store.casRestore(file.digest, destination, config.verifyBlobs)) {
                 return false;
             }
-            if (file.executable) {
-                std::error_code error;
-                fs::permissions(destination, fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec, fs::perm_options::add, error);
-            }
+            std::error_code error;
+            fs::permissions(destination, executeBits, file.executable ? fs::perm_options::add : fs::perm_options::remove, error);
         }
         return true;
     }
@@ -216,7 +216,9 @@ struct SetAside {
         return true;
     }
 
-    ~SetAside() {
+    // Puts back every output that no file has taken the place of: before the command is run again,
+    // and in any case at the end.
+    void putBack() {
         for (const auto& [path, aside] : files) {
             std::error_code error;
             if (fs::exists(path, error)) {
@@ -225,6 +227,11 @@ struct SetAside {
                 fs::rename(aside, path, error);
             }
         }
+        files.clear();
+    }
+
+    ~SetAside() {
+        putBack();
     }
 };
 
@@ -310,10 +317,14 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     Command command;
     command.arguments.push_back(real.filename().string());
     command.arguments.insert(command.arguments.end(), request.command.begin() + 1, request.command.end());
+    // A program may behave according to the name it is called by and to where it lies: beside its
+    // data, for instance.
     std::vector<NameValue> platform{
-        {    "cppmcache.run",                       "1"},
-        {    "cppmcache.cwd", call.cwd.generic_string()},
-        {"cppmcache.program",  programInfo->digest.hash},
+        {         "cppmcache.run",                       "1"},
+        {         "cppmcache.cwd", call.cwd.generic_string()},
+        {     "cppmcache.program",  programInfo->digest.hash},
+        {"cppmcache.program.path",     real.generic_string()},
+        {"cppmcache.program.name",   request.command.front()},
     };
     std::vector<std::string> variables = request.environment;
     std::ranges::sort(variables);
@@ -354,6 +365,7 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     SetAside aside;
     for (const auto& output : outputs) {
         if (!aside.take(call.absolute(output))) {
+            aside.putBack();
             return bypass("an output cannot be set aside", output);
         }
     }
@@ -363,6 +375,7 @@ export int runDeclared(const Config& config, const RunRequest& request) {
     std::string    captureProblem;
     const auto     exitCode = tryExecuteCaptured(request.command, capturedOutput, capturedError, captureProblem);
     if (!exitCode) {
+        aside.putBack();
         return bypass("the cache directory could not hold the output of the command", captureProblem);
     }
     const std::string standardOutput = readFile(capturedOutput).value_or("");
@@ -422,7 +435,7 @@ export int runDeclared(const Config& config, const RunRequest& request) {
         if (!content) {
             return uncacheable("a declared output was not written", output);
         }
-        const bool executable = (fs::status(path, error).permissions() & fs::perms::owner_exec) != fs::perms::none;
+        const bool executable = (fs::status(path, error).permissions() & executeBits) != fs::perms::none;
         result.outputFiles.push_back({output, store.casPut(*content), executable});
     }
 #ifdef _WIN32
