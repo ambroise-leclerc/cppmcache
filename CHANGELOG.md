@@ -23,6 +23,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - New: the input `explicit-save` of the setup action and the action
   `ambroise-leclerc/cppmcache/save`, to save the cache right after the build, even when a later step
   fails.
+- A miss says why: `-s` lists "Misses, by reason", `--print-stats` has `miss:<reason>` lines, and a
+  `miss` line of the log ends with the reason, in a new last field.
 - **The setup action installs the release it belongs to by default**, and no longer the latest one.
   A workflow that names no `version` and is pinned to a tag or a commit now keeps that version; give
   `version: latest` for the former behaviour.

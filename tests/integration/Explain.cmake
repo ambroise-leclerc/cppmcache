@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Ambroise Leclerc
+
+# Integration test of the reasons of misses: what changed since the last entry of the same object is
+# named in the log and counted in the statistics, and no value of a macro is shown.
+#
+#   cmake -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DFAMILY=gcc|clang|msvc -DWORK_DIR=<directory>
+#         -P Explain.cmake
+
+foreach(required CPPMCACHE COMPILER FAMILY WORK_DIR)
+    if(NOT DEFINED ${required})
+        message(FATAL_ERROR "${required} must be defined")
+    endif()
+endforeach()
+
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+file(WRITE "${WORK_DIR}/value.h" "inline int value() { return 1; }\n")
+file(WRITE "${WORK_DIR}/unit.cpp" "#include \"value.h\"\nint unit() { return value(); }\n")
+
+set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache" "CPPMCACHE_LOG=${WORK_DIR}/log" --unset=CPPMCACHE_BASEDIR
+    --unset=CPPMCACHE_REMOTE --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_DISABLE --unset=CPPMCACHE_MAXSIZE)
+
+# How the reasons name a macro: as the compiler's command line spells the option.
+set(D "-D")
+if(FAMILY STREQUAL "msvc")
+    set(D "/D")
+endif()
+
+# Compiles unit.cpp with the given options, and requires the log to end its line with `reason`.
+function(compile reason)
+    if(FAMILY STREQUAL "msvc")
+        set(arguments /nologo /c unit.cpp /Founit.obj ${ARGN})
+    else()
+        set(arguments -c unit.cpp -o unit.o ${ARGN})
+    endif()
+    file(REMOVE "${WORK_DIR}/log")
+    execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${arguments}
+        WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "compilation failed:\n${output}")
+    endif()
+    file(READ "${WORK_DIR}/log" log)
+    if(reason STREQUAL "hit")
+        if(NOT log MATCHES "\thit\t")
+            message(FATAL_ERROR "a hit expected: ${log}")
+        endif()
+        return()
+    endif()
+    string(FIND "${log}" "\t${reason}" found)
+    if(found EQUAL -1 OR NOT log MATCHES "\tmiss\t")
+        message(FATAL_ERROR "a miss expected, with the reason '${reason}': ${log}")
+    endif()
+    string(FIND "${log}" "s3cr3t" secret)
+    if(NOT secret EQUAL -1)
+        message(FATAL_ERROR "the log shows the value of a macro: ${log}")
+    endif()
+endfunction()
+
+message(STATUS "1. a first compilation, then an option added, changed and removed")
+compile("no earlier entry for this object\n")
+compile("option ${D}TOKEN: added\n" -DTOKEN=s3cr3t1)
+compile("option ${D}TOKEN: value changed\n" -DTOKEN=s3cr3t2)
+compile("option ${D}OTHER: added\n" -DTOKEN=s3cr3t2 -DOTHER)
+compile("option ${D}TOKEN: removed\n" -DOTHER)
+# The first command again: its entry is still there. A hit does not change what was last stored.
+compile(hit)
+
+message(STATUS "2. the source and a header")
+file(APPEND "${WORK_DIR}/unit.cpp" "int other() { return 2; }\n")
+compile("the source changed\n" -DOTHER)
+file(WRITE "${WORK_DIR}/value.h" "inline int value() { return 3; }\n")
+# MSVC reports the headers by their full path.
+if(FAMILY STREQUAL "msvc")
+    compile("a header changed: " -DOTHER)
+else()
+    compile("a header changed: value.h\n" -DOTHER)
+endif()
+
+message(STATUS "3. an entry that is gone")
+file(REMOVE_RECURSE "${WORK_DIR}/cache/ac")
+compile("the entry was evicted\n" -DOTHER)
+
+message(STATUS "4. the statistics count the reasons")
+execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" --print-stats OUTPUT_VARIABLE stats)
+foreach(line "miss:no earlier entry for this object\t1" "miss:option ${D}TOKEN: value changed\t1" "miss:a header changed\t1")
+    string(FIND "${stats}" "${line}\n" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "no '${line}' in:\n${stats}")
+    endif()
+endforeach()
+execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" -s OUTPUT_VARIABLE shown)
+if(NOT shown MATCHES "Misses, by reason:" OR shown MATCHES "s3cr3t")
+    message(FATAL_ERROR "-s:\n${shown}")
+endif()
+
+message(STATUS "explain integration test (${FAMILY}) passed")
