@@ -23,6 +23,10 @@ constexpr bool msvcSyntax(CompilerKind kind) {
     return kind == CompilerKind::msvc || kind == CompilerKind::clangCl;
 }
 
+// A scan for module dependencies, which preprocesses and writes what a unit provides and imports:
+// GCC's `-E -fdeps-format=`, or clang-scan-deps in front of a Clang command.
+enum class Scan { none, gcc, clang };
+
 // Recognises the compiler family from its name (g++, x86_64-linux-gnu-g++-16, clang++-21, cl.exe,
 // clang-cl…).
 CompilerKind detectCompiler(const fs::path& compiler) {
@@ -234,6 +238,10 @@ struct Invocation {
     // --coverage, -fprofile-arcs: the object records the absolute path of its `.gcda` file, which
     // is named after the object.
     bool coverageData = false;
+    // A dependency scan. GCC's writes the preprocessed source as `object` and its report as
+    // `scanOutput`; clang-scan-deps writes its report on its standard output, and no object.
+    Scan        scan = Scan::none;
+    std::string scanOutput;
 };
 
 // Path of a file the compiler writes beside the object, named after it: `obj/a.cpp.o` gives
@@ -266,7 +274,50 @@ std::string makeEscape(std::string_view text);
 }  // namespace detail
 
 // Parses a GCC or Clang command; their command lines are very similar.
+Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& arguments);
+
+// GCC's dependency scan, read as the compilation it stands before: `-E` in place of `-c`, with the
+// file of the report and the object it is for.
+Invocation parseGccScan(const std::vector<std::string>& arguments) {
+    constexpr std::string_view fileOption   = "-fdeps-file=";
+    constexpr std::string_view targetOption = "-fdeps-target=";
+    std::vector<std::string>   rest;
+    std::string                file;
+    std::string                target;
+    bool                       output  = false;
+    bool                       depfile = false;
+    for (const auto& argument : arguments) {
+        if (argument.starts_with(fileOption)) {
+            file = argument.substr(fileOption.size());
+        } else if (argument.starts_with(targetOption)) {
+            target = argument.substr(targetOption.size());
+        } else if (argument != "-E") {
+            output  = output || argument.starts_with("-o");
+            depfile = depfile || argument == "-MD" || argument == "-MMD";
+            rest.push_back(argument);
+        }
+    }
+    rest.emplace_back("-c");
+    Invocation invocation = parseCommand(CompilerKind::gcc, rest);
+    if (const auto added = std::ranges::find_last(invocation.keyArguments, std::string{"-c"}); !added.empty()) {
+        invocation.keyArguments.erase(added.begin());
+    }
+    invocation.keyArguments.emplace_back("-E");
+    invocation.keyArguments.push_back(std::string{targetOption} + target);
+    invocation.scan       = Scan::gcc;
+    invocation.scanOutput = file;
+    if (!invocation.passthrough && (file.empty() || target.empty() || !output || !depfile)) {
+        invocation.passthrough = Reason{"dependency scan without -fdeps-file, -fdeps-target, -o and -MD", {}};
+    }
+    return invocation;
+}
+
 Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& arguments) {
+    if (kind == CompilerKind::gcc && std::ranges::contains(arguments, std::string{"-E"}) && std::ranges::any_of(arguments, [](const std::string& argument) {
+            return argument.starts_with("-fdeps-file=");
+        })) {
+        return parseGccScan(arguments);
+    }
     const bool                              gcc   = kind == CompilerKind::gcc;
     const bool                              clang = kind == CompilerKind::clang;
     static const std::set<std::string_view> separateValue{"-I",           "-D",
@@ -286,7 +337,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                           "-arch",        "-isystem-after",
                                                           "-iframework",  "-F",
                                                           "--sysroot",    "-gcc-toolchain",
-                                                          "-mllvm"};
+                                                          "-mllvm",       "-resource-dir"};
     // Clang-specific options that fall outside the model: implicit modules, additional outputs.
     static const std::set<std::string_view> clangBypassExact{"-fmodules",
                                                              "-fimplicit-modules",
@@ -1236,8 +1287,8 @@ std::vector<std::string> searchPathProbe(const Invocation& invocation, const std
             cplusplus = invocation.keyArguments[++i].starts_with("c++");
             continue;
         }
-        if (argument == "-c" || argument == "--precompile" || argument == invocation.source || argument.starts_with("-fmodule")
-            || argument.starts_with("-fdeps-format")) {
+        if (argument == "-c" || argument == "-E" || argument == "--precompile" || argument == invocation.source || argument.starts_with("-fmodule")
+            || argument.starts_with("-fdeps-")) {
             continue;
         }
         probe.push_back(argument);

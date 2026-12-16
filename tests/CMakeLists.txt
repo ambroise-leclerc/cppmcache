@@ -220,6 +220,19 @@ add_test(NAME integration.settings
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Settings.cmake)
 set_tests_properties(integration.settings PROPERTIES LABELS "integration;robustness")
 
+# The dependency scans of a CMake build go through cppmcache, with GCC and Clang.
+if(NOT relocation_family STREQUAL "msvc" AND CMAKE_GENERATOR MATCHES "Ninja")
+    add_test(NAME integration.scan
+        COMMAND ${CMAKE_COMMAND}
+            -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+            -DCOMPILER=${CMAKE_CXX_COMPILER}
+            -DMODULE=${PROJECT_SOURCE_DIR}/cmake/CppmcacheScan.cmake
+            -DGENERATOR=${CMAKE_GENERATOR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-scan
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Scan.cmake)
+    set_tests_properties(integration.scan PROPERTIES LABELS "integration;robustness")
+endif()
+
 # CPPMCACHE_IGNORE_MACROS: a unit that does not use a listed macro hits whatever its value.
 add_test(NAME integration.ignore-macros
     COMMAND ${CMAKE_COMMAND}

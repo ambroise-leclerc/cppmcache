@@ -357,6 +357,20 @@ Clang 23.1.6 on macOS arm64 (Apple M2), times taken from the log of cppmcache:
 The compilation itself did not change between the two builds: its two times show the variation of a
 single run. The three hits measured after the first miss agree within 10%.
 
+## Scans for module dependencies
+
+One scan by Homebrew Clang 23.1.6 on macOS arm64 (Apple M2), alone, against a hit of the same scan
+in cppmcache:
+
+| unit                                                       |  scan |    hit |
+| ---------------------------------------------------------- | ----: | -----: |
+| no include                                                 | 47 ms |   3 ms |
+| `<print>`, `<ranges>`, `<vector>`, `<map>`                 | 75 ms |  33 ms |
+| the same, libc++ given with `-nostdinc++ -isystem`         | 85 ms | 415 ms |
+
+In the last case, each directory of an `-isystem` tree counts as one of the project's, and the headers
+are sought beside all of them. Caching that scan makes the build slower.
+
 ## How ccache used to break the MSVC build
 
 ccache 4.14.4 fixed this ([ccache#1837](https://github.com/ccache/ccache/pull/1837)); what follows
