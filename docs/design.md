@@ -31,6 +31,14 @@ from the module mapping (`-fmodule-mapper=` for GCC, `-fmodule-file=name=path` f
 they come from the JSON report of `/sourceDependencies`, which cppmcache adds to the command, and
 from the `/reference name=path` options. There is no preprocessor pass.
 
+## Commands with declared inputs
+
+cppmcache finds the inputs of a compilation itself: that is its promise, and no compilation is cached
+on the word of the caller. `cppmcache run` is a separate command because it makes no such promise. It
+reuses the store, the remote cache and the keys as Remote Execution API actions, and discovers nothing:
+tracing what a process reads would be another tool, different on each platform. A build that needs
+that guarantee for its custom commands should use a build system that runs them in a sandbox.
+
 ## Eviction
 
 The local cache records no access times of its own. A hit sets the modification time of the

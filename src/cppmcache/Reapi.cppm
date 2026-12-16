@@ -94,6 +94,7 @@ struct Action {
 struct OutputFile {
     std::string path;
     Digest      digest;
+    bool        executable = false;
 };
 
 struct ActionResult {
@@ -108,6 +109,7 @@ struct ActionResult {
             ProtoWriter output;
             output.bytes(1, file.path);
             output.message(2, encodeDigest(file.digest));
+            output.varint(4, file.executable ? 1 : 0);
             writer.message(2, output.take());
         }
         writer.varint(4, static_cast<std::uint64_t>(static_cast<std::int64_t>(exitCode)));
@@ -132,6 +134,8 @@ struct ActionResult {
                             return std::nullopt;
                         }
                         file.digest = *digest;
+                    } else if (part->number == 4 && part->wire == 0) {
+                        file.executable = part->value != 0;
                     }
                 }
                 if (!output.ok()) {

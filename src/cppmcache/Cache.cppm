@@ -2429,6 +2429,32 @@ void keepWithinLimit(Context& context) {
     }
 }
 
+// Opens the remote cache that the settings name, if they name one that can be used; returns why it
+// cannot otherwise. No message repeats the URL as it was given, nor a credential.
+std::string openRemote(const Config& config, std::optional<RemoteCache>& remote) {
+    if (config.remoteUrl.empty()) {
+        return {};
+    }
+    const auto url           = parseHttpUrl(config.remoteUrl);
+    const auto authorization = remoteAuthorization([](const char* name) {
+        return environment(name);
+    });
+    if (!url) {
+        return describeRejectedUrl(config.remoteUrl);
+    }
+    if (!RemoteCache::available()) {
+        return "this cppmcache was built without remote cache support";
+    }
+    if (url->secure && !RemoteCache::secureAvailable()) {
+        return std::format("this cppmcache was built without TLS and cannot reach {}", url->text());
+    }
+    if (!authorization) {
+        return authorization.error();
+    }
+    remote.emplace(*url, config.remoteTimeoutMillis, *authorization, config.remoteAuthorities, config.remoteCompression);
+    return {};
+}
+
 // Entry point of the "launcher" mode. `commandLine` = [key=value…] compiler arguments…
 int runCompiler(const Config& config, const std::vector<std::string>& commandLine) {
     std::size_t              first = 0;
@@ -2848,29 +2874,11 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     // The remote cache, if one is configured. A wrong URL or an unreachable server never fails a
     // compilation: the local cache alone is used.
     std::optional<RemoteCache> remote;
-    if (!config.remoteUrl.empty()) {
-        // No message repeats the URL as it was given, nor a credential.
-        const auto  url           = parseHttpUrl(config.remoteUrl);
-        const auto  authorization = remoteAuthorization([](const char* name) {
-            return environment(name);
-        });
-        std::string problem;
-        if (!url) {
-            problem = describeRejectedUrl(config.remoteUrl);
-        } else if (!RemoteCache::available()) {
-            problem = "this cppmcache was built without remote cache support";
-        } else if (url->secure && !RemoteCache::secureAvailable()) {
-            problem = std::format("this cppmcache was built without TLS and cannot reach {}", url->text());
-        } else if (!authorization) {
-            problem = authorization.error();
-        }
-        if (problem.empty()) {
-            remote.emplace(*url, config.remoteTimeoutMillis, *authorization, config.remoteAuthorities, config.remoteCompression);
-            context.remote = &*remote;
-        } else {
-            store.count("remote_error");
-            context.log("remote error", problem);
-        }
+    if (const std::string problem = openRemote(config, remote); !problem.empty()) {
+        store.count("remote_error");
+        context.log("remote error", problem);
+    } else if (remote) {
+        context.remote = &*remote;
     }
     // Every failed request is counted and logged, not only the last one.
     const auto reportRemote = [&] {

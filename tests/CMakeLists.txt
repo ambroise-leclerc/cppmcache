@@ -235,6 +235,14 @@ if(NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER
   endif()
 endif()
 
+# cppmcache run: a command with declared inputs and outputs.
+add_test(NAME integration.run
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-run
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Run.cmake)
+set_tests_properties(integration.run PROPERTIES LABELS "integration;robustness")
+
 # CPPMCACHE_IGNORE_MACROS: a unit that does not use a listed macro hits whatever its value.
 add_test(NAME integration.ignore-macros
     COMMAND ${CMAKE_COMMAND}

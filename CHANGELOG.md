@@ -6,6 +6,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 
 ## Unreleased
 
+- New: `cppmcache run` caches a command whose inputs and outputs are declared. Such calls are counted
+  in the statistics with the compilations.
 - New: `cmake/CppmcacheScan.cmake` caches the scans for module dependencies of CMake with GCC,
   Clang and MSVC. Each scan is counted as a call, hit or miss, in the statistics.
 - A unit that holds the assembler's `.incbin` or `.include` directive is no longer stored: a change
