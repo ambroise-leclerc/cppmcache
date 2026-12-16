@@ -180,6 +180,11 @@ Over `https://` the server's certificate is checked against the system's roots, 
 come from the environment or from files, never from the URL. Details are in
 [docs/usage.md](docs/usage.md#sharing-a-cache-between-machines).
 
+A digest proves that an object is the one an action result names, not who wrote that action result:
+whoever can write to a shared cache is trusted by everyone who reads it. Let only trusted builds
+write: [who is trusted](docs/usage.md#who-is-trusted). To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
+
 ## Configuration
 
 Everything is set through environment variables, and the defaults suit a single machine.

@@ -243,6 +243,74 @@ The TLS of a build depends on its platform: Schannel on Windows (Windows 10 has 
 Windows 11 or Windows Server 2022 is needed), OpenSSL 3 elsewhere. The released binaries carry
 what they need; see [Building it](#building-it) for a build of your own.
 
+## Who is trusted
+
+A shared cache moves objects from the machine that built them to the machines that link them. What
+the checks of cppmcache prove, and what they cannot, decides who may be allowed to write to it.
+
+**What the digests protect from.** Every blob that cppmcache fetches is hashed and compared with the
+digest that named it: a server that corrupts a file, a proxy that truncates it, or a disk that
+flips a bit is noticed, the blob is refused, and the unit is compiled. A damaged local entry is
+treated the same way (the size is always checked, the digest with `CPPMCACHE_VERIFY`). The TLS of
+`https://` and `grpcs://` protects the connection: nobody on the path reads or changes it.
+
+**What they do not protect from.** A digest proves that a blob is the one an action result names.
+It says nothing of who wrote that action result. Whoever can write to the remote cache can publish
+an action result, for the key of a compilation they know, that names an object of their choice with
+its correct digest; the machines that then ask for that compilation fetch the object, find it
+matches, and link it. This is true of every cache of the Remote Execution API, not only of
+cppmcache, and no client can tell such a result from a good one. So:
+
+- A remote cache that many people can write to is as trusted as the least trusted of them, and what
+  they publish ends up in the binaries of everyone who reads it.
+- A cache that CI fills from branches that anyone can push to, or from pull requests, is a way to
+  put an object into the builds of the main branch.
+
+**The recommended setting** is to let only trusted builds write, and everyone else read:
+
+- Builds of the main branch, run by the maintainers, publish: they have the credentials of a
+  writing account.
+- Every other build, developers' machines and pull requests, sets `CPPMCACHE_REMOTE_READ_ONLY=1`,
+  with credentials of an account that can only read. The variable is a promise of the client, no
+  more: it restrains nobody who edits the environment or runs another client. What keeps a
+  reader from writing is the server, which has to refuse writes for the credentials that readers
+  have (bazel-remote with `--htpasswd_file` and `--allow_unauthenticated_reads` accepts reads from
+  anyone and writes only with a password; a proxy that lets only `GET` and `HEAD` through does the
+  same for a server that has no accounts).
+- Where there are no readers' credentials, the remote cache is for trusted builds only.
+
+**Pull requests from forks.** A workflow triggered by `pull_request` from a fork gets no secrets and
+a read-only token: it cannot write to a remote cache that wants credentials, and cannot save the
+cache of the setup action. Keep it so. In particular:
+
+- Do not give the credentials of a writing account to a job that runs the code of a pull request,
+  which includes `pull_request_target` and `workflow_run` workflows that check it out: the code can
+  read them, and publish what it likes.
+- With the setup action, `save` defaults to the default branch: the runs of pull requests restore
+  the cache and never save one. Do not set `save: always` on a repository that builds code from
+  forks, because then a pull request can store a cache that the next run of another branch
+  restores. That cache is a local cache in the sense of the next paragraph: whoever can write to it
+  is trusted.
+- Prefer the remote cache of readers: with `remote` set and no credentials that can write, a fork's
+  pull request can use what the main branch published and add nothing.
+
+**The local cache.** `CPPMCACHE_DIR` is read as it is: whoever can write to it can replace an
+object, together with the entry that names it, and the next build links that object. A directory
+shared between users is shared trust. cppmcache does not set the permissions of what it creates:
+on Linux the directories and the blobs follow the umask (775 and 664 were seen with a umask of
+002), so on a shared machine set a umask of 077 for the user who builds, or point each user to a
+directory of their own. The cache of a CI job that runs untrusted code is that job's: do not keep it
+for a more trusted job.
+
+**Credentials.** A token or a password is never printed, logged or counted: not in a message, in a
+line of `CPPMCACHE_LOG`, in `--show-config` or in the statistics, and a URL that the client
+rejects is never repeated as it was given. Credentials in a URL are refused. Over `http://` they are sent in
+clear text, with everything else the client sends; keep `http://` to a network that you trust, and
+use `https://` or `grpcs://` otherwise. Give secrets through the environment of the step, or in a
+file (`CPPMCACHE_REMOTE_TOKEN_FILE`), not on a command line.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## Importing it with CPM
 
 A project can fetch cppmcache with [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake), build it as
