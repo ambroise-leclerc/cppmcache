@@ -550,20 +550,27 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
 
     // Whether a sequence of pasted operands, each a known spelling or a macro parameter (nothing),
     // can spell `target`; a parameter stands for any text, the empty one included.
+    // The positions of `target` that the operands read so far can reach are carried from one operand
+    // to the next: trying each split in turn would take a time exponential in the number of
+    // parameters.
     using Operands    = std::vector<std::optional<std::string_view>>;
-    const auto spells = [](this const auto& self, std::span<const std::optional<std::string_view>> operands, std::string_view target) -> bool {
-        if (operands.empty()) {
-            return target.empty();
-        }
-        if (operands.front()) {
-            return target.starts_with(*operands.front()) && self(operands.subspan(1), target.substr(operands.front()->size()));
-        }
-        for (std::size_t length = 0; length <= target.size(); ++length) {
-            if (self(operands.subspan(1), target.substr(length))) {
-                return true;
+    const auto spells = [](std::span<const std::optional<std::string_view>> operands, std::string_view target) -> bool {
+        std::vector<bool> reached(target.size() + 1, false);
+        reached[0] = true;
+        for (const auto& operand : operands) {
+            std::vector<bool> next(target.size() + 1, false);
+            bool              open = false;  // a parameter can end here or anywhere further on
+            for (std::size_t at = 0; at <= target.size(); ++at) {
+                if (!operand) {
+                    open     = open || reached[at];
+                    next[at] = open;
+                } else if (reached[at] && target.substr(at).starts_with(*operand)) {
+                    next[at + operand->size()] = true;
+                }
             }
+            reached = std::move(next);
         }
-        return false;
+        return reached[target.size()];
     };
     // A part of the operator's name, other than the operator itself: what a paste could join to
     // others to spell it. Pasting joins whole tokens, so only tokens that are such parts matter.
