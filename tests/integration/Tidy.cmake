@@ -31,7 +31,7 @@ function(analyse expected)
     foreach(counter hit miss uncacheable passthrough failed)
         read_counter(${counter} before_${counter})
     endforeach()
-    execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${TIDY}" ${ARGN}
+    execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" ${TIDY} ${ARGN}
         WORKING_DIRECTORY "${WORK_DIR}/build" RESULT_VARIABLE code OUTPUT_VARIABLE printed ERROR_VARIABLE errors)
     foreach(counter hit miss uncacheable passthrough failed)
         read_counter(${counter} after)
@@ -120,6 +120,24 @@ if(NOT EXISTS "${WORK_DIR}/build/fixes.yaml")
 endif()
 file(REMOVE "${WORK_DIR}/build/fixes.yaml")
 analyse(passthrough ../src/a.cpp)
+
+# The loader of Linux says that it ignores a library that is not there; that of macOS stops the program.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    set(plain_environment "${ENVIRONMENT}")
+    list(APPEND ENVIRONMENT "LD_PRELOAD=libcppmcache-absent.so")
+    analyse(passthrough ${command})
+    set(ENVIRONMENT "${plain_environment}")
+endif()
+# A file that the caller says counts.
+file(WRITE "${WORK_DIR}/rules.txt" "1\n")
+set(plain_tidy "${TIDY}")
+foreach(outcome miss hit)
+    set(TIDY "extra_files_to_hash=${WORK_DIR}/rules.txt" "${plain_tidy}")
+    analyse(${outcome} ${command})
+endforeach()
+file(WRITE "${WORK_DIR}/rules.txt" "2\n")
+analyse(miss ${command})
+set(TIDY "${plain_tidy}")
 
 message(STATUS "6. a module: its BMI, and the source of it that the analysis can read")
 file(WRITE "${WORK_DIR}/src/m.cppm" "export module m;\nexport int m(int x) { return x; }\n")

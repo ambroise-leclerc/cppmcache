@@ -234,8 +234,9 @@ A hit prints what the analysis printed. Only an analysis that exits with 0 is st
 error runs again until it is fixed. Each counts as a call in the statistics, hit or miss, beside the
 compilation of the same unit. The key and the entry hold:
 
-- clang-tidy, by the digest of its executable and of the libraries of LLVM it loads, its options, and the
-  files that `--config-file` and `--load` name;
+- clang-tidy, by its path and the digest of its executable and of the libraries of LLVM it loads, its
+  options, and the files that `--config-file` and `--load` name. A file that a plugin reads by itself is
+  not followed: name it in front of the tool, `cppmcache extra_files_to_hash=rules.txt clang-tidy …`;
 - every `.clang-tidy` in the directories of the source and of the files read, and above them: the options
   of a check can be those of the header it looks at. One that appears, changes or goes runs the analysis
   again;
@@ -246,7 +247,7 @@ compilation of the same unit. The key and the entry hold:
 
 Passed through: the options that write or read a file other than those (`--fix`, `--export-fixes`,
 `--store-check-profile`, `--vfsoverlay`…), an option that cppmcache does not know, a clang-tidy that is a
-script, such as the one of Python's package, and a compilation by MSVC or clang-cl. An analysis whose
+script, such as the one of Python's package, or that runs with `LD_PRELOAD` or `DYLD_INSERT_LIBRARIES`, and a compilation by MSVC or clang-cl. An analysis whose
 configuration has `ExtraArgs` runs and is not stored.
 
 ## Commands other than compilations

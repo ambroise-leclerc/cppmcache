@@ -2572,6 +2572,14 @@ std::expected<std::string, Reason> tidyIdentity(Store& store, const fs::path& pr
             Reason{"unreadable compiler", program.generic_string()}
         };
     }
+    // What is loaded into the program before its own libraries can change whatever it does.
+    for (const char* name : {"LD_PRELOAD", "DYLD_INSERT_LIBRARIES"}) {
+        if (environment(name)) {
+            return std::unexpected{
+                Reason{"clang-tidy with preloaded libraries", name}
+            };
+        }
+    }
     // A wrapper, as the one of Python's package, can run any clang-tidy.
     if (!nativeExecutable(real)) {
         return std::unexpected{
@@ -2597,8 +2605,9 @@ std::expected<std::string, Reason> tidyIdentity(Store& store, const fs::path& pr
     const fs::path        parent = real.parent_path();
     std::vector<fs::path> directories{parent, parent / "../lib", parent / "../lib64", parent / "../.."};
     KeyHasher             identity;
-    identity.field(info->digest.hash);
-    for (const char* name : {"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"}) {
+    // The place too: Clang looks for its own headers beside the program.
+    identity.field(info->digest.hash).field(real.generic_string());
+    for (const char* name : {"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}) {
         const std::string value = environment(name).value_or("");
         identity.field(value);
         for (const auto part : std::views::split(std::string_view{value}, ':')) {
