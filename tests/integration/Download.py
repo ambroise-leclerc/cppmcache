@@ -97,6 +97,10 @@ def main():
         result = subprocess.run(["bash", script, url, file], env=environment, capture_output=True, text=True, check=False)
         if result.returncode != 75:
             sys.exit(f"no server: status {result.returncode}, 75 expected\n{result.stderr}")
+        # An error of curl that would come back: a protocol it does not know, as a certificate refused.
+        result = subprocess.run(["bash", script, "nothing://x", file], env=environment, capture_output=True, text=True, check=False)
+        if result.returncode != 1 or "Attempt" in result.stderr:
+            sys.exit(f"unknown protocol: status {result.returncode}, 1 expected at once\n{result.stderr}")
     print("download.sh tries again what may be transient, and nothing else")
 
 

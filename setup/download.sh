@@ -36,15 +36,17 @@ for ((attempt = 1; ; ++attempt)); do
     exit 0
   fi
   rm -f "$file"
-  # 22: the server answered with an error, which its code tells. 1 to 4: curl cannot do what it is
-  # asked; 23: it cannot write the file.
+  # 22: the server answered with an error, which its code tells. The other errors named are those of the
+  # network: a name or a proxy not resolved, a connection refused, cut, reset or too slow, a TLS
+  # handshake interrupted. Any other one, such as a certificate that is refused, would come back.
   case "$status" in
     22)
       case "$code" in
         408|425|429|5??) ;;
         *) echo "::error::${url} cannot be downloaded: HTTP ${code}." >&2; exit 1 ;;
       esac ;;
-    1|2|3|4|23) echo "::error::${url} cannot be downloaded: curl failed with ${status}." >&2; exit 1 ;;
+    5|6|7|16|18|28|35|52|55|56|92) ;;
+    *) echo "::error::${url} cannot be downloaded: curl failed with ${status}." >&2; exit 1 ;;
   esac
   if [ "$attempt" -ge "$attempts" ]; then
     echo "${url} cannot be downloaded: ${attempts} attempts failed, the last one with curl's error ${status} (HTTP ${code})." >&2
