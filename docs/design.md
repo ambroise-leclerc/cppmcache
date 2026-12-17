@@ -39,6 +39,20 @@ reuses the store, the remote cache and the keys as Remote Execution API actions,
 tracing what a process reads would be another tool, different on each platform. A build that needs
 that guarantee for its custom commands should use a build system that runs them in a sandbox.
 
+## clang-tidy
+
+An analysis is a compilation that writes nothing: its result is an ActionResult with a standard output and
+no file. What it read has to come from clang-tidy, since it looks for the headers of its own installation
+and not for those of the compiler that the command names. clang-tidy removes the dependency options of a
+compilation (`-MD` and the like) before Clang sees them, but not `-Wp,-MD,<file>`, which Clang's driver
+translates later: cppmcache adds that one, and gets the dependency file of the analysis itself, with no
+second run. It asks clang-tidy, not the compiler, for the include search path and for the directories of
+Clang's configuration files, with an analysis of an empty file.
+
+The configuration is looked for as clang-tidy does, in the directory of a file and in those above it, for
+every file read. An entry holds the paths and the digests of the `.clang-tidy` files found, and is valid
+only while the same search finds the same ones.
+
 ## Eviction
 
 The local cache records no access times of its own. A hit sets the modification time of the

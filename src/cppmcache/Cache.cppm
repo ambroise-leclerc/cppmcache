@@ -2310,6 +2310,9 @@ int compileAndStore(Context& context) {
             if (fs::last_write_time(path, error) >= started) {
                 return uncacheable("input changed during the compilation", path);
             }
+        }
+        // Only those of the file analysed add arguments: beside a header, they change nothing.
+        for (const auto& [path, digest] : sourceConfigurations.value_or(std::vector<std::pair<std::string, Digest>>{})) {
             if (const auto text = readFile(path); !text || addsArguments(*text)) {
                 return uncacheable("ExtraArgs in a clang-tidy configuration", path);
             }

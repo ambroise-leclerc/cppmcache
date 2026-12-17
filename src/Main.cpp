@@ -47,6 +47,8 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 4> remedies{
 void usage() {
     std::println("Usage:");
     std::println("  cppmcache [key=value...] <compiler> [arguments...]   compiles through the cache");
+    std::println("  cppmcache clang-tidy [options] <source> -- <compiler> [arguments...]");
+    std::println("                                  analyses through the cache");
     std::println("  cppmcache run [options] -- <command> [arguments...]  caches a command whose inputs and");
     std::println("                                  outputs are declared: --input <file>, --input-list <file>,");
     std::println("                                  --output <file>, --env <name>, --check");
