@@ -425,14 +425,16 @@ versions alternating):
 | WebFront at `28b7c9aa` with its tests, 153 units without modules, Clang 21 | ext4, zstd | before | 11.8 s (11.6–40.1) | 494 ms | 91.0 s |
 | | | after | 10.3 s (10.2–10.5) | 66 ms | 9.8 s |
 
-A unit of WebFront reads headers from a dozen `-isystem` directories, and each of those counts as one of the project's: the
-places where a header could shadow another are many, and most of a hit was working them out. Its build takes longer than
-its hits because of one unit that does not compile here, and runs the compiler each time. The slowest build "before"
+WebFront names two libraries with `-isystem`, whose headers count as the project's and are sought beside every directory of
+theirs that was read: the places where a header could shadow another are many, and most of a hit was working them
+out. Its build takes longer than its hits because of one unit that does not compile here, and runs the compiler for 10 s
+each time. The slowest build "before"
 compiled 6 units that had been refused when the cache was filled.
 
 MduX gains little. In a fresh directory its generated files have new dates, so that their digests are looked up one by
 one, and with CMake 4.2 and GCC the BMI of `std` is built there without the launcher: the first units to import it each hash
-its 32 MB, up to 215 ms, which is most of what remains. CMake 4.3 passes it through the cache.
+its 32 MB. The 20 hits of a build whose `match` phase takes more than 40 ms, up to 168 ms, make 1.8 s of the 4.4 s that this
+phase still takes. CMake 4.3 passes that BMI through the cache.
 
 **What was not done, and why.**
 
