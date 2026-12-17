@@ -1088,7 +1088,7 @@ public:
                 return false;
             }
         } else {
-            const auto checked    = checked_.extract(digest.hash);
+            auto       checked    = checked_.extract(digest.hash);
             const auto compressed = checked ? std::optional{std::move(checked.mapped())} : readFile(compressedPath(digest));
             if (!compressed) {
                 return false;
