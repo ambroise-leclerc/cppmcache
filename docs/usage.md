@@ -301,7 +301,8 @@ export CPPMCACHE_BASEDIR=$PWD        # the directory that holds both the sources
   is shared. Paths inside macro definitions are never rewritten.
 - The working directory leaves the key, unless the object records it: with debug information, and
   no `-fdebug-prefix-map=` or `-ffile-prefix-map=` whose old directory contains the working
-  directory, nor a relative `-fdebug-compilation-dir=` (Clang).
+  directory, nor a relative `-fdebug-compilation-dir=` (Clang); and with the
+  [coverage mapping](#coverage-split-debug-information-and-dependency-files) of Clang.
 - A prefix map names the checkout by its absolute path. In the key, the directory it replaces is
   written relative to the working directory when it lies under the base, as other paths are, so
   `-ffile-prefix-map=$PWD=.` gives the same key in every checkout. The compiler still receives the
@@ -728,6 +729,14 @@ with it.
 - With coverage, the object records the absolute path of the `.gcda` file it writes at run time, and
   the `.gcno` file the working directory: both are part of the key, so coverage builds are not
   shared between checkouts.
+- Clang's source-based coverage, `-fprofile-instr-generate[=<file>]` with `-fcoverage-mapping` and
+  `-fcoverage-mcdc`, is cached as well, and writes nothing but the object. The object records the working
+  directory, which is part of the key, and the names of the sources as the command spells them, which
+  `llvm-cov` reports: such a command is not relocated under `CPPMCACHE_BASEDIR`, so nothing is shared
+  between checkouts. With a relative `-fcoverage-compilation-dir=` (or `-ffile-compilation-dir=`), it is
+  relocated and shared like any other: the names are then relative, and `llvm-cov` is told the
+  directory with `-compilation-dir`. The options that read a profile (`-fprofile-instr-use=`,
+  `-fprofile-use=`, `-fprofile-sample-use=`) are passed through.
 - `-MP` is cached too: the dependency file written on a hit has an empty rule for every header, as
   the compiler's does.
 - `-MMD` is cached. An entry must record every header, so the compiler is run with `-MD`, and
@@ -1087,7 +1096,7 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
   header that `__has_include` tests is detected in the same places when it appears or disappears,
   whether or not the unit includes it.
 - Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
-  options but `-fprofile-arcs`), units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that hold an
+  options but `-fprofile-arcs` and Clang's `-fprofile-instr-generate`), units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that hold an
   `.incbin` or `.include` directive of the assembler ([below](#incbin-and-include-in-the-assembler)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
   another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,

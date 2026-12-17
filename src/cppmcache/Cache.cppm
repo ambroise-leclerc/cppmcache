@@ -896,7 +896,7 @@ std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, c
     if (read.object != parse({}).object || !read.moduleFiles.empty() || !read.moduleOutput.empty() || !read.forcedIncludes.empty()
         || !read.includedPrecompiledHeaders.empty() || !read.depfile.empty() || read.writesPrecompiledHeader || read.splitDwarf || read.splitDwarfSingle
         || read.coverageData || read.coverageNotes || read.systemHeadersOmitted || std::ranges::any_of(read.keyArguments, namesNativeProcessor)
-        || requestsDebugInformation(read.keyArguments)) {
+        || requestsDebugInformation(read.keyArguments) || coverageRecordsDirectory(read.keyArguments)) {
         return refused(files.front(), "an input or an output");
     }
     configuration.macroDefinitions       = read.macroDefinitions;
@@ -2604,6 +2604,11 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (scanner || std::ranges::any_of(arguments, [](const std::string& argument) {
             return argument == "-E" || argument == "-scanDependencies" || argument == "/scanDependencies";
         })) {
+        context.baseDirectory.clear();
+    }
+    // llvm-cov names the sources as the command spelt them. The objects of two checkouts differ anyway,
+    // since they record the working directory: relocation would change those names for no gain.
+    if (context.kind == CompilerKind::clang && coverageRecordsDirectory(arguments)) {
         context.baseDirectory.clear();
     }
     if (!context.baseDirectory.empty()) {

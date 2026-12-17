@@ -182,6 +182,21 @@ const speclab::Register workingDirectory{
                                     "a relative compilation directory removes it");
                       checks.expect(embedsWorkingDirectory(CompilerKind::clang, {"-g", "-fcoverage-prefix-map=" + root + "=.", "-c", "a.cpp"}, cwd),
                                     "a coverage map does not rewrite the debug information");
+                      const Arguments mapping{"-fprofile-instr-generate", "-fcoverage-mapping", "-c", "a.cpp"};
+                      const auto      with = [&](std::initializer_list<std::string> more) {
+                          Arguments all = mapping;
+                          all.insert(all.end(), more);
+                          return embedsWorkingDirectory(CompilerKind::clang, all, cwd);
+                      };
+                      checks.expect(with({}), "a coverage mapping records the working directory");
+                      checks.expect(!with({"-fcoverage-compilation-dir=."}), "unless it is given another one");
+                      checks.expect(!with({"-ffile-compilation-dir=."}), "by either option");
+                      checks.expect(with({"-fcoverage-compilation-dir="}), "which is not empty");
+                      checks.expect(with({"-fcoverage-compilation-dir=.", "-fcoverage-compilation-dir=" + root}), "the last one counts");
+                      checks.expect(with({"-fcoverage-prefix-map=" + root + "=."}), "a map is not relied on");
+                      checks.expect(!with({"-fno-coverage-mapping"}), "a mapping turned off again");
+                      checks.expect(!embedsWorkingDirectory(CompilerKind::clang, {"-fprofile-instr-generate", "-c", "a.cpp"}, cwd),
+                                    "instrumentation alone records no directory");
                       checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-ffile-prefix-map=" + root + "/bui=.", "-c", "a.cpp"}, cwd),
                                     "a map that ends inside a component of the working directory leaves it");
                       checks.expect(embedsWorkingDirectory(CompilerKind::gcc, {"-g", "-fdebug-prefix-map=" + root + "=foo=bar", "-c", "a.cpp"}, cwd),

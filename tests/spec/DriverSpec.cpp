@@ -372,6 +372,15 @@ const speclab::Register besideObject{
                                     "-MG, valid only with -M or -MM, is passed through");
                       checks.expect(generated.passthrough.has_value(), "other profiling options are still passed through");
                       checks.expect(std::ranges::contains(coverage.keyArguments, std::string{"--coverage"}), "coverage in the key");
+                      const Arguments source{"-c", "a.cpp", "-fprofile-instr-generate=%p.profraw", "-fcoverage-mapping", "-fcoverage-mcdc"};
+                      const auto      mapped = parse(CompilerKind::clang, source);
+                      checks.expect(!mapped.passthrough && mapped.keyArguments == source,
+                                    "Clang's source-based coverage, with the name of the profile in the key");
+                      checks.expect(!parse(CompilerKind::clang, {"-c", "a.cpp", "-fprofile-instr-generate"}).passthrough, "without a name");
+                      checks.expect(parse(CompilerKind::gcc, {"-c", "a.cpp", "-fprofile-instr-generate"}).passthrough.has_value(), "not an option of GCC");
+                      for (const std::string consumer : {"-fprofile-instr-use=a.profdata", "-fprofile-use=a.profdata", "-fprofile-sample-use=a.prof"}) {
+                          checks.expect(parse(CompilerKind::clang, {"-c", "a.cpp", consumer}).passthrough.has_value(), consumer);
+                      }
                       checks.expect(!std::ranges::contains(phony.keyArguments, std::string{"-MP"}), "-MP is not in the key");
                       checks.expect(cppmcache::besideObject("obj/a.cpp.o", ".gcno") == std::filesystem::path{"obj/a.cpp.gcno"}.string(),
                                     "notes named after the object");
