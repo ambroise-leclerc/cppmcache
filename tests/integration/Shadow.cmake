@@ -415,6 +415,34 @@ if(NOT FAMILY STREQUAL "msvc")
     build(uncached 2)
     set(COMPILER "${real_compiler}")
 
+    message(STATUS "23. another job writes to a directory of the build that mirrors one of the sources")
+    # `lib/part/w.h`, spelt `../lib/part/w.h` from `apps`, is watched as `mirror/lib/part/w.h`: a place
+    # that never existed, in a directory where the build archives a library.
+    file(MAKE_DIRECTORY "${WORK_DIR}/lib/part" "${WORK_DIR}/apps" "${WORK_DIR}/mirror/lib/part" "${WORK_DIR}/mirror/include")
+    file(WRITE "${WORK_DIR}/lib/part/w.h" "#define VALUE 1\n")
+    file(WRITE "${WORK_DIR}/mirror/include/generated.h" "#define GENERATED 1\n")
+    file(WRITE "${WORK_DIR}/apps/mirrored.cpp"
+        "#include <cstdio>\n#include \"generated.h\"\n#include \"../lib/part/w.h\"\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
+    set(compile -std=c++23 -Imirror/include -MD -MF out/main.o.d -o out/main.o -c apps/mirrored.cpp)
+    file(WRITE "${wrapper}" "#!/bin/sh\n\"${real_compiler}\" \"$@\" || exit $?\ncase \" $* \" in *\" apps/mirrored.cpp \"*) : > mirror/lib/part/libpart.a ;; esac\n")
+    set(COMPILER "${wrapper}")
+    build(miss 1)
+    file(REMOVE "${WORK_DIR}/mirror/lib/part/libpart.a")
+    build(hit 1)
+    # A header that does appear there is still seen, on a later call and while the compiler runs,
+    # with its old date.
+    file(WRITE "${WORK_DIR}/mirror/lib/part/w.h" "#define VALUE 2\n")
+    set(COMPILER "${real_compiler}")
+    build(miss 1)
+    set(COMPILER "${wrapper}")
+    file(RENAME "${WORK_DIR}/mirror/lib/part/w.h" "${WORK_DIR}/aged/w.h")
+    file(WRITE "${WORK_DIR}/apps/mirrored.cpp"
+        "#include <cstdio>\n#include \"generated.h\"\n#include \"../lib/part/w.h\"\nint main() { std::printf(\"%d\\n\", VALUE + 2); }\n")
+    file(WRITE "${wrapper}" "#!/bin/sh\n\"${real_compiler}\" \"$@\" || exit $?\ncase \" $* \" in *\" apps/mirrored.cpp \"*) mv aged/w.h mirror/lib/part/w.h ;; esac\n")
+    build(uncached 3)
+    set(COMPILER "${real_compiler}")
+    file(REMOVE "${WORK_DIR}/mirror/lib/part/w.h")
+
     message(STATUS "18. trigraphs replaced before lines are spliced: nothing is stored")
     string(REPLACE "include" "??/\ninclude" trigraph "${has_include}")
     file(WRITE "${WORK_DIR}/src/trigraph.cpp"

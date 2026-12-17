@@ -57,6 +57,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   outputs are then empty.
 - New: the input `restore` of the setup action. With `false`, the job starts from an empty cache
   directory, and still saves it if `save` allows.
+- A unit is no longer refused, under `input changed during the compilation`, because another job of
+  the build wrote to a directory where a header could shadow one of its headers and none does.
 - `-s` shows since when it counts, and `--print-stats` has a new name, `stats_zeroed`.
 
 ## 0.7.0
