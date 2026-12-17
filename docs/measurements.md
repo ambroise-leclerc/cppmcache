@@ -384,6 +384,68 @@ ran. As soon as one unit had to be compiled again, here the edited `Hash.cppm`, 
 whose BMIs were not there, starting with `std`, and failed. Every later build failed the same way
 until the build directory was rebuilt from scratch.
 
+## The time of a hit
+
+Measured on 2026-12-17 on an AMD Ryzen 9 3900X (12 cores, Linux, CMake 4.2.3, Ninja), on ext4 and on XFS with
+`reflink`, for [#169](https://github.com/ambroise-leclerc/cppmcache/issues/169). "Before" is commit `3c0766f`, "after"
+the pull requests of that issue. The machine was a desktop that was not idle; "busy" adds 24 loops that keep every
+hardware thread at work.
+
+A cell is the median of 21 hits that follow one another, in milliseconds, and between brackets the part of the `match`
+phase, which checks a recorded entry against the files on disk:
+
+| Unit | File system, blobs | Before | After | Before, busy | After, busy |
+|---|---|---:|---:|---:|---:|
+| one function, no header (GCC 16.1) | ext4, zstd | 0.7 (0.2) | 0.6 (0.1) | 1.0 (0.2) | 0.9 (0.2) |
+| `<print>`, `<regex>` and `<map>`, 290 headers (GCC) | ext4, zstd | 20.1 (18.9) | 2.8 (1.7) | 58.1 (55.4) | 7.4 (3.3) |
+| the same | XFS, as they are | 21.4 (20.0) | 3.3 (1.9) | 62.7 (58.7) | 5.5 (3.1) |
+| `import std` with `-g` (Clang 21, libc++) | ext4, zstd | 32.2 (27.9) | 10.3 (6.0) | 51.4 (43.2) | 15.8 (9.1) |
+| the same | XFS, as they are | 34.8 (30.4) | 10.4 (6.1) | 85.5 (72.7) | 28.7 (15.6) |
+| the `std` module, a BMI of 32 MB (GCC) | ext4, zstd | 78.7 (33.9) | 36.5 (3.2) | 145.2 (61.7) | 89.4 (7.4) |
+| the same | ext4, as they are | 54.1 (34.0) | 26.9 (3.2) | 98.1 (56.6) | 58.1 (10.5) |
+| the same | XFS, zstd | 70.2 (35.9) | 25.2 (3.2) | 147.5 (64.3) | 76.2 (7.5) |
+| the same | XFS, as they are | 37.2 (35.1) | 4.9 (3.0) | 56.9 (53.9) | 7.4 (4.5) |
+
+Where the time of the `std` module goes, on ext4 with zstd: `match` 33.9 → 3.2 ms, `fetch` 7.8 → 6.6 ms, `restore`
+35.0 → 25.9 ms.
+
+**What the `match` phase did.** For the unit of 290 headers, it opened some 600 memos, those of each header twice, and
+asked the system for the state of 4700 paths, 2900 of them places where a header could shadow another, most in directories
+that do not exist. [design.md](design.md#hashing-files) says what it files now.
+
+**Whole builds.** Every object is a hit, built in a fresh directory each time (the objects only, 5 rounds, the two
+versions alternating):
+
+| Project | File system, blobs | | Build | Median hit | All hits of a build, added up |
+|---|---|---|---:|---:|---:|
+| MduX at `e59ab0d9`, 692 units with modules, GCC | ext4, zstd | before | 7.0 s (6.9–7.2) | 4.2 ms | 8.6 s |
+| | | after | 6.9 s (6.7–7.2) | 3.8 ms | 5.8 s |
+| | XFS, as they are | before | 7.2 s (7.1–7.3) | 3.8 ms | 8.7 s |
+| | | after | 7.0 s (6.8–7.3) | 3.4 ms | 5.7 s |
+| WebFront at `28b7c9aa` with its tests, 153 units without modules, Clang 21 | ext4, zstd | before | 11.8 s (11.6–40.1) | 494 ms | 91.0 s |
+| | | after | 10.3 s (10.2–10.5) | 66 ms | 9.8 s |
+
+A unit of WebFront reads headers from a dozen `-isystem` directories, and each of those counts as one of the project's: the
+places where a header could shadow another are many, and most of a hit was working them out. Its build takes longer than
+its hits because of one unit that does not compile here, and runs the compiler each time. The slowest build "before"
+compiled 6 units that had been refused when the cache was filled.
+
+MduX gains little. In a fresh directory its generated files have new dates, so that their digests are looked up one by
+one, and with CMake 4.2 and GCC the BMI of `std` is built there without the launcher: the first units to import it each hash
+its 32 MB, up to 215 ms, which is most of what remains. CMake 4.3 passes it through the cache.
+
+**What was not done, and why.**
+
+- *Leaving very large blobs uncompressed.* For `std`, that would save 10 ms of 36 ms on ext4, and 20 ms on XFS, once per
+  build, and 50 ms when pinned to one processor (75 ms against 24 ms). It costs 24 MB more in the cache for each variant of
+  the BMI, half of what all of MduX takes, and the setup action downloads the cache in every job.
+  `CPPMCACHE_COMPRESSION=none` remains for who prefers the time.
+- *Restoring the outputs of one compilation side by side.* In MduX, no unit has two outputs above 2 MB, and the
+  restorations of its 692 units take 0.5 s in all, spread over the jobs of the build.
+- *A decompressor faster than zstd.* Not tried. On a machine with free processors, most of a restoration is the
+  writing of the file, which no decompressor shortens, and it would add a dependency and compress less. With one processor it
+  could win some of the 50 ms above, once per build.
+
 ## Compression of the local cache
 
 Measured on 2026-12-16 on an AMD Ryzen 9 3900X (Linux, GCC 16.1, CMake 4.2.3, Ninja), on ext4 (one
@@ -417,7 +479,8 @@ compiles without crashing:
 
 The wide ranges of the second WebFront column come from three units generated by its build: now and
 then one of them is refused in the first build (`input changed during the compilation`) and is
-compiled again in the second, with either setting. The medians of five rounds therefore say nothing
+compiled again in the second, with either setting
+([#140](https://github.com/ambroise-leclerc/cppmcache/issues/140), corrected since). The medians of five rounds therefore say nothing
 about compression here.
 
 The limit of the cache counts the blobs and the entries: the whole cache of MduX went from 163 MB to

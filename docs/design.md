@@ -88,8 +88,8 @@ would not shrink by a tenth, stays as it is.
 
 The default follows the [measurements](measurements.md#compression-of-the-local-cache). Compression
 made the cache of a build of MduX about 3.5 times smaller and did not change the time of a build of
-hits beyond the spread of its runs, on ext4 or on XFS. A hit on a large BMI does cost more: 25 to
-30 ms for GCC's `std`, once per build, and twice that when no processor is free. Where the file system clones (XFS with
+hits beyond the spread of its runs, on ext4 or on XFS. A hit on a large BMI does cost more: 10 to
+20 ms for GCC's `std`, once per build, and 50 ms on a single processor ([measurements](measurements.md#the-time-of-a-hit)). Where the file system clones (XFS with
 `reflink`, Btrfs, APFS), a file restored from a blob stored as it is shares the blob's blocks: each
 build folder filled from the cache then costs next to no room, whereas from a compressed blob it
 costs its full size again, which is more than compression saved. So cppmcache asks the file system
