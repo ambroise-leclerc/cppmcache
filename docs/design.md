@@ -155,14 +155,18 @@ object. ccache's direct mode has this limit; cppmcache checks for it.
   in one header can make any other. Entries made before tested headers were recorded are not read
   (format version 7). A dependency with a BMI's extension is skipped only if it is binary, as a BMI
   is: a textual header so named is scanned. After the compilation, a file at one of the watched
-  places that is newer than its start, or a watched directory that changed since (a removal leaves
-  no other trace), means the state the compiler saw is unknown, and nothing is stored. Writing the
+  places that is newer than its start means the state the compiler saw is unknown, and nothing is
+  stored. So does a directory that changed since, if a file is at a watched place in it, since a file
+  moved there keeps its old date, or if the place is that of a tested header or of a precompiled one:
+  the compiler can use those without naming them in the dependency file, and a removal leaves no other
+  trace. A place where only a shadowing header could be, and where there is no file, asks nothing of
+  its directory: a header that had been there and was read would be in the dependency file, and
+  missed. Build directories that mirror those of the sources, where other jobs write archives and
+  generated files, are therefore harmless. Writing the
   outputs changes the date of the directories that receive them, so those are listed before the
-  compiler runs, and a watched file that was in that listing and is gone afterwards counts as
+  compiler runs, and a tested file that was in that listing and is gone afterwards counts as
   removed during the compilation. The working directory, where the build tool and its other jobs
-  write, is listed too: a place there must be present, or absent, as it was in the listing. Its date
-  still counts for a tested header and for a precompiled one, which the compiler can use without
-  naming it in the dependency file. When a tested header's directory is gone too, the nearest
+  write, is listed too: a file at a watched place there must have been in the listing. When a tested header's directory is gone too, the nearest
   directory that remains is dated instead, up to, but not including, the search, project or
   includer directory the place was formed from: other jobs of a parallel build write into those,
   so the removal of a whole first-level subdirectory of one while the compiler runs is not seen. The scan works on preprocessing tokens, as the compiler forms them: lines are spliced

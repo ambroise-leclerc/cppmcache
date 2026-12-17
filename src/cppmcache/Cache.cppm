@@ -1788,7 +1788,8 @@ int compileAndStore(Context& context) {
         }
     }
     // So does the rest of the build to the working directory, which a build tool and its other jobs
-    // write to at any time: it is listed as well. Nothing if it cannot be, and its date is then used.
+    // write to at any time: it is listed as well. Nothing if it cannot be, and its date is then used
+    // for the files present there.
     const fs::path                    workingDirectory = comparablePath(context.cwd);
     std::optional<std::set<fs::path>> workingEntries;
     if (!std::ranges::contains(outputDirectories, workingDirectory)) {
@@ -2208,9 +2209,9 @@ int compileAndStore(Context& context) {
         return uncacheable(obstacle.category, obstacle.detail);
     }
     // The places are inspected after the compilation: a file that appeared there, changed or left
-    // while the compiler ran may not be in the state it saw. A file present is dated; a removal is
-    // dated by its directory, or, in a directory that receives the outputs and in the working
-    // directory, told by the listing made before the compiler ran.
+    // while the compiler ran may not be in the state it saw. A file present is dated; a removal, which
+    // matters for a tested header or a precompiled one, is dated by its directory, or, in a directory
+    // that receives the outputs, told by the listing made before the compiler ran.
     std::set<fs::path> bases{comparablePath(context.sourceAbsolute.parent_path())};
     for (const auto& list : {std::cref(context.searchPath->quote), std::cref(context.searchPath->angle), std::cref(invocation.includeDirectories)}) {
         for (const auto& directory : list.get()) {
@@ -2229,6 +2230,17 @@ int compileAndStore(Context& context) {
     }
     std::unordered_set<std::string> checkedDirectories;
     for (const auto& place : watched) {
+        // Where a shadowing header would be and no file is now, none took part in the compilation: one
+        // that the compiler read is in the dependency file, and would be missed there; one it did not
+        // read changed nothing. Nothing is asked of the directory then: the other jobs of a build write
+        // into directories that mirror those of the sources, an archive or a generated file for
+        // instance. A tested header or a precompiled one can be used without being named.
+        const fs::path comparable = comparablePath(place);
+        const bool     probe      = tested.contains(comparable.generic_string());
+        const bool     shadowOnly = !probe && !precompiledPlaces.contains(comparable);
+        if (shadowOnly && !fs::is_regular_file(place, error)) {
+            continue;
+        }
         // One call tells both whether the place exists and when it last changed.
         const auto modified = fs::last_write_time(place, error);
         if (!error && modified >= started) {
@@ -2238,12 +2250,10 @@ int compileAndStore(Context& context) {
         // its entry on that way: removing a whole directory of tested headers is dated by the one
         // that held it. The climb stops at the directory the place was formed from (a search,
         // project or includer directory), which is not itself dated: other jobs of a parallel build
-        // write into such directories, and a place under one usually never existed at all. A
-        // shadowing header that disappears did not win, and changes nothing.
-        fs::path   entryOnPath = comparablePath(place);
-        fs::path   directory   = entryOnPath.parent_path();
-        bool       climbed     = false;
-        const bool probe       = tested.contains(entryOnPath.generic_string());
+        // write into such directories, and a place under one usually never existed at all.
+        fs::path entryOnPath = comparable;
+        fs::path directory   = entryOnPath.parent_path();
+        bool     climbed     = false;
         while (probe && !fs::is_directory(directory, error) && directory.has_relative_path() && !bases.contains(directory)) {
             entryOnPath = directory;
             directory   = directory.parent_path();
@@ -2258,12 +2268,11 @@ int compileAndStore(Context& context) {
             }
             continue;
         }
-        // A shadowing header the compiler read is in the dependency file, so comparing its presence
-        // with the listing is enough, and tells a file moved there with an old date. A tested header
-        // or a precompiled one can be used without being named: if it came and went while the
-        // compiler ran, only the date of the directory says so.
-        if (workingEntries && directory == workingDirectory && !probe && !precompiledPlaces.contains(entryOnPath)) {
-            if (fs::exists(entryOnPath, error) != workingEntries->contains(entryOnPath)) {
+        // What remains is a file present: one moved there with an old date is told by the listing, or
+        // else by the date of the directory. A tested header or a precompiled one may have come and
+        // gone while the compiler ran, and only the date of the directory says so.
+        if (workingEntries && directory == workingDirectory && shadowOnly) {
+            if (!workingEntries->contains(entryOnPath)) {
                 return uncacheable("input changed during the compilation", entryOnPath.generic_string());
             }
             continue;
