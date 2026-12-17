@@ -874,6 +874,11 @@ jobs:
           explicit-save: "true"
           cache-key: ci-explicit-save-${{ matrix.os }}
 
+      - name: Leave a mark in the cache
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: touch "$CPPMCACHE_DIR/ci-mark"
+
       - name: Save the cache
         if: ${{ !cancelled() && steps.release.outputs.exists == 'true' }}
         uses: ./save
@@ -899,6 +904,64 @@ jobs:
         env:
           HIT: ${{ steps.saved.outputs.cache-hit }}
         run: test "$HIT" = "true"
+
+      # The entry just saved comes back, except where the action is told to restore nothing. The last
+      # installation also saves at the end of the job, without having looked for a cache.
+      - name: Empty the cache directory
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: rm -rf "$CPPMCACHE_DIR"
+
+      - name: Install cppmcache without restoring
+        if: steps.release.outputs.exists == 'true'
+        uses: ./
+        with:
+          version: ${{ steps.release.outputs.default }}
+          save: always
+          explicit-save: "true"
+          restore: "false"
+          cache-key: ci-explicit-save-${{ matrix.os }}
+
+      - name: Check that nothing was restored
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$CPPMCACHE_DIR"
+          test ! -e "$CPPMCACHE_DIR/ci-mark"
+          test -z "$CPPMCACHE_SAVE_RESTORED"
+          test "$CPPMCACHE_SAVE_ALLOWED" = "true"
+
+      - name: Install cppmcache and restore
+        if: steps.release.outputs.exists == 'true' && steps.saved.outputs.cache-hit == 'true'
+        uses: ./
+        with:
+          version: ${{ steps.release.outputs.default }}
+          save: always
+          explicit-save: "true"
+          cache-key: ci-explicit-save-${{ matrix.os }}
+
+      - name: Check that it was restored
+        if: steps.release.outputs.exists == 'true' && steps.saved.outputs.cache-hit == 'true'
+        shell: bash
+        run: test -e "$CPPMCACHE_DIR/ci-mark"
+
+      - name: Install cppmcache without restoring, saving at the end of the job
+        if: steps.release.outputs.exists == 'true'
+        id: save-only
+        uses: ./
+        with:
+          version: ${{ steps.release.outputs.default }}
+          save: always
+          restore: "false"
+          cache-key: ci-save-only-${{ matrix.os }}
+
+      - name: Check that this run saves
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        env:
+          SAVES: ${{ steps.save-only.outputs.saves }}
+        run: test "$SAVES" = "true"
 
       - name: Delete nothing, but say what pruning would delete
         if: matrix.os == 'ubuntu-24.04'
