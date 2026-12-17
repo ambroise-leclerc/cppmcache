@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -99,7 +101,12 @@ long long frameContentSize(const char* input, unsigned long long size) noexcept 
     });
 }
 
-long long unpack(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept {
+namespace {
+
+// Runs `work(frame)` for each frame of `input`, several at a time, and returns the size of the content, -1 if
+// the frames are damaged or hold more than `capacity` bytes, or the first answer of `work` that is not 0.
+template <typename Work>
+long long inParallel(const char* input, unsigned long long size, unsigned long long capacity, const Work& work) noexcept {
     try {
         std::vector<Frame> frames;
         const long long    total = forEachFrame(input, size, [&](const Frame& frame) {
@@ -112,13 +119,13 @@ long long unpack(const char* input, unsigned long long size, char* output, unsig
         if (total < 0) {
             return -1;
         }
-        std::atomic<size_t> next{0};
-        std::atomic<bool>   failed{false};
-        const auto          work = [&]() noexcept {
-            for (size_t i = next++; i < frames.size() && !failed; i = next++) {
-                const Frame& frame = frames[i];
-                if (ZSTD_decompress(output + frame.at, frame.content, frame.input, frame.size) != frame.content) {
-                    failed = true;
+        std::atomic<size_t>    next{0};
+        std::atomic<long long> problem{0};
+        const auto             some = [&]() noexcept {
+            auto local = work();
+            for (size_t i = next++; i < frames.size() && problem == 0; i = next++) {
+                if (const long long answer = local(frames[i]); answer != 0) {
+                    problem = answer;
                 }
             }
         };
@@ -127,18 +134,47 @@ long long unpack(const char* input, unsigned long long size, char* output, unsig
             std::vector<std::jthread> helpers;
             for (bool more = true; more && helpers.size() + 1 < threads;) {
                 try {
-                    helpers.emplace_back(work);
+                    helpers.emplace_back(some);
                 } catch (...) {
                     // No thread to be had: this one decompresses what the others do not take.
                     more = false;
                 }
             }
-            work();
+            some();
         }
-        return failed ? -1 : total;
+        return problem != 0 ? problem.load() : total;
     } catch (...) {
         return -1;
     }
+}
+
+}  // namespace
+
+long long unpack(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept {
+    return inParallel(input, size, capacity, [&]() noexcept {
+        return [&](const Frame& frame) noexcept -> long long {
+            return ZSTD_decompress(output + frame.at, frame.content, frame.input, frame.size) == frame.content ? 0 : -1;
+        };
+    });
+}
+
+long long unpackTo(const char* input, unsigned long long size, unsigned long long capacity, Write write, void* owner) noexcept {
+    return inParallel(input, size, capacity, [&]() noexcept {
+        // One buffer for each thread, which every frame it takes goes through.
+        return [&, buffer = std::unique_ptr<char[]>{}, room = 0ULL](const Frame& frame) mutable noexcept -> long long {
+            if (room < frame.content) {
+                buffer.reset(new (std::nothrow) char[frame.content]);
+                room = buffer ? frame.content : 0;
+                if (!buffer) {
+                    return -2;
+                }
+            }
+            if (ZSTD_decompress(buffer.get(), frame.content, frame.input, frame.size) != frame.content) {
+                return -1;
+            }
+            return write(owner, frame.at, buffer.get(), frame.content) ? 0 : -2;
+        };
+    });
 }
 
 long long decompress(const char* input, unsigned long long size, unsigned long long limit, Grow grow, void* owner) noexcept {

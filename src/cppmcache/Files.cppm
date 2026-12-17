@@ -159,6 +159,78 @@ bool appendText(const fs::path& path, std::string_view text) {
 #endif
 }
 
+// A new file that several threads write at once, each at its own place.
+class ParallelOutput {
+public:
+    explicit ParallelOutput(const fs::path& path) {
+#ifdef _WIN32
+        handle_ = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+#else
+        handle_ = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+#endif
+    }
+    ParallelOutput(const ParallelOutput&)            = delete;
+    ParallelOutput& operator=(const ParallelOutput&) = delete;
+    ~ParallelOutput() {
+        close();
+    }
+
+    bool isOpen() const {
+        return handle_ != invalid;
+    }
+
+    bool write(std::uint64_t offset, std::string_view data) const noexcept {
+        while (!data.empty()) {
+            // A system may write less than it is asked to, and macOS refuses 2 GiB at once.
+            const std::size_t piece = std::min(data.size(), std::size_t{1} << 30);
+#ifdef _WIN32
+            OVERLAPPED place{};
+            place.Offset     = static_cast<DWORD>(offset);
+            place.OffsetHigh = static_cast<DWORD>(offset >> 32);
+            DWORD written    = 0;
+            if (!::WriteFile(handle_, data.data(), static_cast<DWORD>(piece), &written, &place) || written == 0) {
+                return false;
+            }
+#else
+            const ::ssize_t written = ::pwrite(handle_, data.data(), piece, static_cast<::off_t>(offset));
+            if (written < 0 && errno == EINTR) {
+                continue;
+            }
+            if (written <= 0) {
+                return false;
+            }
+#endif
+            offset += static_cast<std::uint64_t>(written);
+            data.remove_prefix(static_cast<std::size_t>(written));
+        }
+        return true;
+    }
+
+    // False if what was written may not be in the file, as some network file systems only say here.
+    bool close() {
+        if (handle_ == invalid) {
+            return true;
+        }
+#ifdef _WIN32
+        const bool closed = ::CloseHandle(handle_) != 0;
+#else
+        const bool closed = ::close(handle_) == 0;
+#endif
+        handle_ = invalid;
+        return closed;
+    }
+
+private:
+#ifdef _WIN32
+    using Handle                       = HANDLE;
+    static inline const Handle invalid = INVALID_HANDLE_VALUE;
+#else
+    using Handle                    = int;
+    static constexpr Handle invalid = -1;
+#endif
+    Handle handle_ = invalid;
+};
+
 // An exclusive lock on a file, held until the object is destroyed. The system releases it when the
 // process ends, however it ends, so a lock is never left behind by a process that was killed.
 class FileLock {

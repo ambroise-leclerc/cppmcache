@@ -42,6 +42,13 @@ long long frameContentSize(const char* input, unsigned long long size) noexcept;
 // time: the size of the output, or -1 for a damaged frame or one whose checksum does not match.
 long long unpack(const char* input, unsigned long long size, char* output, unsigned long long capacity) noexcept;
 
+// Writes `size` bytes at `offset` of a file; false if it cannot. Called by several threads at once.
+using Write = bool (*)(void* owner, unsigned long long offset, const char* data, unsigned long long size) noexcept;
+
+// As unpack(), into a file: each frame is written as soon as it is decompressed, by the thread that did it,
+// so that the content is never whole in memory. -2 if a write failed, or for want of memory.
+long long unpackTo(const char* input, unsigned long long size, unsigned long long capacity, Write write, void* owner) noexcept;
+
 // Asks the caller for a buffer of `size` bytes that keeps what the previous one held; null if
 // there is none.
 using Grow = char* (*)(void* owner, unsigned long long size) noexcept;
