@@ -103,6 +103,10 @@ a large BMI away. Each records the size of its content, and their sum is compare
 before a hit, as the size of the file is for a blob stored as it is; each carries a checksum, which
 is verified when the blob is restored.
 
+The size of a compressed blob is checked before anything is restored, which takes reading it: what was
+read is kept for the restoration. Each frame is then written to the file by the thread that decompressed it,
+so that the whole content is never in memory.
+
 ## Damaged blobs
 
 A blob of the local cache is named by its digest, which records its size. Before a hit restores a

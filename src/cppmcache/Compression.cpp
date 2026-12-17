@@ -162,8 +162,9 @@ long long unpackTo(const char* input, unsigned long long size, unsigned long lon
     return inParallel(input, size, capacity, [&]() noexcept {
         // One buffer for each thread, which every frame it takes goes through.
         return [&, buffer = std::unique_ptr<char[]>{}, room = 0ULL](const Frame& frame) mutable noexcept -> long long {
-            if (room < frame.content) {
-                buffer.reset(new (std::nothrow) char[frame.content]);
+            if (!buffer || room < frame.content) {
+                // A frame may be empty, and is checked like any other.
+                buffer.reset(new (std::nothrow) char[frame.content + 1]);
                 room = buffer ? frame.content : 0;
                 if (!buffer) {
                     return -2;
