@@ -338,6 +338,15 @@ runs:
           echo "saves=${saves}"
         } >> "$GITHUB_OUTPUT"
 
+    # What an earlier use of this action in the same job restored or stored does not count either.
+    - name: Start from an empty cache directory
+      if: inputs.cache == 'true' && inputs.restore == 'false' && steps.install.outputs.path != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        rm -rf "${RUNNER_TEMP}/cppmcache-cache"
+        mkdir -p "${RUNNER_TEMP}/cppmcache-cache"
+
     # A new entry is saved by each run allowed to, and the most recent one is restored. With
     # restore: false, the step only looks for an entry under the key of this very run, which is not there
     # yet, and downloads nothing: what remains of it is the save at the end of the job.

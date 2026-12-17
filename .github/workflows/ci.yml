@@ -905,13 +905,8 @@ jobs:
           HIT: ${{ steps.saved.outputs.cache-hit }}
         run: test "$HIT" = "true"
 
-      # The entry just saved comes back, except where the action is told to restore nothing. The last
-      # installation also saves at the end of the job, without having looked for a cache.
-      - name: Empty the cache directory
-        if: steps.release.outputs.exists == 'true'
-        shell: bash
-        run: rm -rf "$CPPMCACHE_DIR"
-
+      # The entry just saved comes back, except where the action is told to restore nothing, which also
+      # leaves nothing of what the directory holds. The last installation also saves at the end of the job, without having looked for a cache.
       - name: Install cppmcache without restoring
         if: steps.release.outputs.exists == 'true'
         uses: ./
