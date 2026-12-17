@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 
@@ -28,6 +29,19 @@ char* grow(void* owner, unsigned long long size) noexcept {
     return bigger;
 }
 
+struct Expected {
+    const char*        data = nullptr;
+    unsigned long long size = 0;
+};
+
+bool sameAsExpected(void* owner, unsigned long long offset, const char* data, unsigned long long size) noexcept {
+    const auto* expected = static_cast<const Expected*>(owner);
+    if (expected == nullptr) {
+        return true;
+    }
+    return offset <= expected->size && size <= expected->size - offset && std::memcmp(expected->data + offset, data, size) == 0;
+}
+
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -38,7 +52,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const char*     input   = reinterpret_cast<const char*>(data);
     const long long content = cppmcache::compression::frameContentSize(input, size);
     if (content >= 0 && content <= (1LL << 24) && grow(&buffer, static_cast<unsigned long long>(content) + 1) != nullptr) {
-        (void)cppmcache::compression::unpack(input, size, buffer.data, static_cast<unsigned long long>(content));
+        const auto capacity = static_cast<unsigned long long>(content);
+        const auto whole    = cppmcache::compression::unpack(input, size, buffer.data, capacity);
+        // Written frame by frame, the content is the same, and nothing is written outside it.
+        Expected   expected{buffer.data, capacity};
+        const auto written = cppmcache::compression::unpackTo(input, size, capacity, sameAsExpected, whole >= 0 ? &expected : nullptr);
+        if (whole >= 0 && written != whole) {
+            std::abort();
+        }
     }
     std::free(buffer.data);
     return 0;

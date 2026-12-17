@@ -551,6 +551,15 @@ const speclab::Register compressedBlobs{
                       checks.expect(fs::exists(store.compressedPath(big)) && store.casUsable(big, true) && store.casRead(big) == large,
                                     "a large blob reads back");
                       checks.expect(store.casRestore(big, restored, true) && read(restored) == large, "and is restored");
+                      // What the check read is what is restored, once: an eviction in between does not matter.
+                      checks.expect(store.casUsable(big, false), "checked");
+                      fs::remove(store.compressedPath(big));
+                      checks.expect(store.casRestore(big, restored) && read(restored) == large, "restored from what the check read");
+                      checks.expect(!store.casRestore(big, restored), "which is not kept");
+                      store.casPut(large);
+                      std::error_code unwritable;
+                      checks.expect(!store.casRestore(big, restored / "below a file") && fs::exists(store.compressedPath(big), unwritable),
+                                    "a blob that could not be written is not a damaged one");
                       std::string frames = read(store.compressedPath(big));
                       // The first four bytes of a frame: the last occurrence starts the last one.
                       const auto lastFrame = frames.rfind("\x28\xb5\x2f\xfd");

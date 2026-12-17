@@ -336,9 +336,11 @@ std::optional<std::string> readFile(const fs::path& path) {
     const auto      size = fs::file_size(path, error);
     std::string     content;
     if (!error) {
-        content.resize(static_cast<std::size_t>(size));
-        input.read(content.data(), static_cast<std::streamsize>(content.size()));
-        content.resize(static_cast<std::size_t>(input.gcount()));
+        // Not filled with zeros first, which a BMI of 30 MB would notice.
+        content.resize_and_overwrite(static_cast<std::size_t>(size), [&](char* data, std::size_t capacity) {
+            input.read(data, static_cast<std::streamsize>(capacity));
+            return static_cast<std::size_t>(input.gcount());
+        });
         return content;
     }
     content.assign(std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{});
@@ -976,6 +978,7 @@ public:
         std::error_code error;
         fs::remove(casPath(digest), error);
         fs::remove(compressedPath(digest), error);
+        checked_.erase(digest.hash);
     }
 
     // The content of a blob, nothing if it is absent or cannot be decompressed. It is not compared
@@ -1006,7 +1009,7 @@ public:
                 whole             = actual && *actual == digest;
             }
         } else {
-            const auto compressed = readFile(compressedPath(digest));
+            auto compressed = readFile(compressedPath(digest));
             if (!compressed) {
                 return false;
             }
@@ -1014,6 +1017,10 @@ public:
             if (whole && checkContent) {
                 const auto content = unpack(*compressed, digest.size);
                 whole              = content && digestOf(*content) == digest;
+            }
+            // The restoration that follows does not read the file again.
+            if (whole) {
+                checked_.insert_or_assign(digest.hash, std::move(*compressed));
             }
         }
         if (!whole) {
@@ -1081,20 +1088,29 @@ public:
                 return false;
             }
         } else {
-            const auto compressed = readFile(compressedPath(digest));
+            auto       checked    = checked_.extract(digest.hash);
+            const auto compressed = checked ? std::optional{std::move(checked.mapped())} : readFile(compressedPath(digest));
             if (!compressed) {
                 return false;
             }
-            const auto content = unpack(*compressed, digest.size);
-            if (!content) {
-                casRemove(digest);
-                return false;
-            }
-            std::ofstream output{temporary, std::ios::binary | std::ios::trunc};
-            output.write(content->data(), static_cast<std::streamsize>(content->size()));
-            output.close();
-            if (!output) {
+            ParallelOutput output{temporary};
+            const bool     recorded = digest.size >= 0 && compression::frameContentSize(compressed->data(), compressed->size()) == digest.size;
+            const auto     written  = !recorded ? -1
+                                      : !output.isOpen()
+                                          ? -2
+                                          : compression::unpackTo(
+                                           compressed->data(),
+                                           compressed->size(),
+                                           static_cast<unsigned long long>(digest.size),
+                                           [](void* owner, unsigned long long offset, const char* data, unsigned long long size) noexcept {
+                                               return static_cast<const ParallelOutput*>(owner)->write(offset, {data, static_cast<std::size_t>(size)});
+                                           },
+                                           &output);
+            if (!output.close() || written != digest.size) {
                 fs::remove(temporary, error);
+                if (written == -1) {
+                    casRemove(digest);
+                }
                 return false;
             }
         }
@@ -2010,11 +2026,13 @@ private:
     // What fileInfo() answered since holdInfos().
     std::unordered_map<std::string, std::optional<FileInfo>> held_;
     std::optional<bool>                                      canClone_;
-    bool                                                     readOnly_ = false;
-    fs::path                                                 captureDirectory_;          // set by check() when the cache directory holds no file
-    std::string                                              lastProbeError_;
-    bool                                                     lastProbeRefused_ = false;  // the last probe failed for want of permission
-    std::uintmax_t                                           written_          = 0;  // bytes this process added to the cache, not counted in `size/added` yet
+    // The compressed blobs that casUsable() read, until casRestore() takes them.
+    std::unordered_map<std::string, std::string> checked_;
+    bool                                         readOnly_ = false;
+    fs::path                                     captureDirectory_;          // set by check() when the cache directory holds no file
+    std::string                                  lastProbeError_;
+    bool                                         lastProbeRefused_ = false;  // the last probe failed for want of permission
+    std::uintmax_t                               written_          = 0;      // bytes this process added to the cache, not counted in `size/added` yet
 };
 
 }  // namespace cppmcache
