@@ -40,8 +40,18 @@ struct PathState {
     enum class Kind { absent, regular, directory, other, unknown };  // unknown: it could not be inspected
     Kind          kind     = Kind::unknown;
     std::uint64_t size     = 0;
-    std::int64_t  modified = 0;  // in nanoseconds, to compare with another one of the same file only
+    std::int64_t  modified = 0;  // in nanoseconds, on the scale of currentFileTime()
 };
+
+// The present time, as a file written now would be dated.
+std::int64_t currentFileTime() {
+#ifdef _WIN32
+    const auto now = fs::file_time_type::clock::now().time_since_epoch();
+#else
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+#endif
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+}
 
 PathState pathState(const std::string& path) {
     PathState state;
@@ -54,7 +64,7 @@ PathState pathState(const std::string& path) {
         state.kind = PathState::Kind::unknown;
     } else if (status.type() == fs::file_type::regular) {
         state.size     = fs::file_size(path, error);
-        state.modified = static_cast<std::int64_t>(fs::last_write_time(path, error).time_since_epoch().count());
+        state.modified = std::chrono::duration_cast<std::chrono::nanoseconds>(fs::last_write_time(path, error).time_since_epoch()).count();
         state.kind     = error ? PathState::Kind::unknown : PathState::Kind::regular;
     } else {
         state.kind = status.type() == fs::file_type::directory ? PathState::Kind::directory : PathState::Kind::other;

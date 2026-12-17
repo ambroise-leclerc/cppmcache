@@ -10,6 +10,7 @@
  * - `ac/ab/<sha256>`: ActionResult, indexed by the digest of the Action;
  * - `manifest/ab/<sha256>`: manifests, indexed by the manifest key;
  * - `stat/ab/<sha256>`: digests memoised by (path, size, modification time);
+ * - `inputs/ab/<sha256>`: what a hit found about all the dependencies of an entry, by their state;
  * - `last/ab/<sha256>`: what the key of the last entry stored for an object held, by object path;
  * - `stats/<counter>`: one byte appended per event;
  * - `stats/zeroed`: when the counters were last reset, in seconds since 1970;
@@ -1164,20 +1165,15 @@ public:
     std::optional<FileStamp> fileStamp(const fs::path& path) const {
         std::error_code error;
         FileStamp       stamp;
-        stamp.absolute = fs::absolute(path, error).lexically_normal();
-        stamp.size     = fs::file_size(stamp.absolute, error);
-        if (error) {
+        stamp.absolute        = (path.is_absolute() ? path : fs::absolute(path, error)).lexically_normal();
+        const PathState state = pathState(stamp.absolute.string());
+        if (state.kind != PathState::Kind::regular) {
             return std::nullopt;
         }
-        const auto modified = fs::last_write_time(stamp.absolute, error);
-        if (error) {
-            return std::nullopt;
-        }
-        // Converted to nanoseconds: the clock's native type is a 128-bit integer with libc++.
-        const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(modified.time_since_epoch()).count();
-        stamp.settled          = fs::file_time_type::clock::now() - modified > settleDelay(nanoseconds);
+        stamp.size    = state.size;
+        stamp.settled = currentFileTime() - state.modified > settleDelay(state.modified).count();
         const std::string key =
-            KeyHasher{}.field("10").field(stamp.absolute.generic_string()).field(std::to_string(stamp.size)).field(std::to_string(nanoseconds)).finishHex();
+            KeyHasher{}.field("11").field(stamp.absolute.generic_string()).field(std::to_string(state.size)).field(std::to_string(state.modified)).finishHex();
         stamp.memo = shard("stat", key);
         return stamp;
     }
@@ -1190,13 +1186,20 @@ public:
         return stamp && fs::is_regular_file(stamp->memo, error);
     }
 
-    // What a lookup found about a set of files, under a key that holds the state of each: filed with
-    // the digests of files, which it stands for.
+    // What a lookup found about a set of files, under a key that holds the state of each. It is mostly
+    // paths, which take a tenth of their size once compressed.
     std::optional<std::string> inputsGet(std::string_view key) const {
-        return readFile(shard("stat", key));
+        auto found = readFile(shard("inputs", key));
+        if (!found || !found->starts_with("\x28\xb5\x2f\xfd")) {
+            return found;
+        }
+        const auto size = compression::frameContentSize(found->data(), found->size());
+        return size < 0 || size > largestInputs ? std::nullopt : unpack(*found, size);
     }
     void inputsPut(std::string_view key, std::string_view found) {
-        writeAtomic(shard("stat", key), found);
+        if (std::cmp_less_equal(found.size(), largestInputs)) {
+            writeAtomic(shard("inputs", key), pack(found).value_or(std::string{found}));
+        }
     }
 
     // Digest of a file's content, memoised by (path, size, modification time).
@@ -1205,6 +1208,39 @@ public:
     // than its settle delay before the read began: no rewrite of that file can keep its size and
     // modification time any more. A memo is therefore valid as soon as it exists.
     std::optional<FileInfo> fileInfo(const fs::path& path) {
+        if (!holding_) {
+            return readInfo(path);
+        }
+        const auto [held, fresh] = held_.try_emplace(path.string());
+        if (fresh) {
+            held->second = readInfo(path);
+        }
+        return held->second;
+    }
+
+    // While the object this returns lives, fileInfo() asks about a file once and gives the same answer from
+    // then on: for a series of questions about files that are meant to be in one state.
+    class Holding {
+    public:
+        explicit Holding(Store& store) : store_(store) {
+            store_.holding_ = true;
+        }
+        Holding(const Holding&)            = delete;
+        Holding& operator=(const Holding&) = delete;
+        ~Holding() {
+            store_.holding_ = false;
+            store_.held_.clear();
+        }
+
+    private:
+        Store& store_;
+    };
+    Holding holdInfos() {
+        return Holding{*this};
+    }
+
+    // See fileInfo().
+    std::optional<FileInfo> readInfo(const fs::path& path) {
         const auto before = fileStamp(path);
         if (!before) {
             return std::nullopt;
@@ -1302,7 +1338,7 @@ public:
 
     void clear() {
         std::error_code error;
-        for (const char* directory : {"cas", "ac", "manifest", "stat", "search", "last", "tmp"}) {
+        for (const char* directory : {"cas", "ac", "manifest", "stat", "inputs", "search", "last", "tmp"}) {
             fs::remove_all(root_ / directory, error);
         }
         // The lock file stays: removing a file that a process has locked would let another one
@@ -1315,7 +1351,7 @@ public:
     std::pair<std::uintmax_t, std::uintmax_t> usage() const {
         std::uintmax_t bytes = 0;
         std::uintmax_t files = 0;
-        for (const char* kind : {"cas", "ac", "manifest", "stat", "search", "last"}) {
+        for (const char* kind : {"cas", "ac", "manifest", "stat", "inputs", "search", "last"}) {
             std::error_code error;
             for (fs::recursive_directory_iterator it{root_ / kind, error}, end; !error && it != end; it.increment(error)) {
                 std::error_code itemError;
@@ -1728,6 +1764,9 @@ private:
         return true;
     }
 
+    // A memo of inputs beyond this size is not kept, nor read.
+    static constexpr long long largestInputs = 16LL << 20;
+
     // Below this size, a blob is not worth a frame.
     static constexpr std::size_t smallestCompressed = 512;
 
@@ -1834,7 +1873,8 @@ private:
             fs::path           path;
             std::uintmax_t     size = 0;
             fs::file_time_type time;
-            bool               action = false;
+            bool               action   = false;
+            bool               shortcut = false;
         };
         std::vector<Item> roots;
         // A blob may be there in both its forms.
@@ -1869,9 +1909,10 @@ private:
             }
             blobs.emplace(std::move(name), std::move(item));
         });
-        for (const char* kind : {"ac", "manifest", "stat", "search", "last"}) {
+        for (const char* kind : {"ac", "manifest", "stat", "inputs", "search", "last"}) {
             walk(kind, [&](Item item) {
-                item.action = std::string_view{kind} == "ac";
+                item.action   = std::string_view{kind} == "ac";
+                item.shortcut = std::string_view{kind} == "inputs";
                 roots.push_back(std::move(item));
             });
         }
@@ -1893,7 +1934,11 @@ private:
         const auto ofCurrentBuild = [&](const Item& item) {
             return current && item.time >= *current;
         };
+        // What only spares a hit some work gets the room that is left.
         std::ranges::sort(roots, [&](const Item& left, const Item& right) {
+            if (left.shortcut != right.shortcut) {
+                return right.shortcut;
+            }
             const bool leftCurrent = ofCurrentBuild(left);
             if (leftCurrent != ofCurrentBuild(right)) {
                 return leftCurrent;
@@ -1958,15 +2003,18 @@ private:
     // What counts as the current build where none was marked.
     static constexpr std::chrono::seconds unmarkedBuild{3600};
 
-    fs::path            root_;
-    bool                replaceBlobs_ = false;
-    BlobCompression     compression_  = BlobCompression::none;
-    std::optional<bool> canClone_;
-    bool                readOnly_ = false;
-    fs::path            captureDirectory_;          // set by check() when the cache directory holds no file
-    std::string         lastProbeError_;
-    bool                lastProbeRefused_ = false;  // the last probe failed for want of permission
-    std::uintmax_t      written_          = 0;      // bytes this process added to the cache, not counted in `size/added` yet
+    fs::path        root_;
+    bool            replaceBlobs_ = false;
+    BlobCompression compression_  = BlobCompression::none;
+    bool            holding_      = false;
+    // What fileInfo() answered since holdInfos().
+    std::unordered_map<std::string, std::optional<FileInfo>> held_;
+    std::optional<bool>                                      canClone_;
+    bool                                                     readOnly_ = false;
+    fs::path                                                 captureDirectory_;          // set by check() when the cache directory holds no file
+    std::string                                              lastProbeError_;
+    bool                                                     lastProbeRefused_ = false;  // the last probe failed for want of permission
+    std::uintmax_t                                           written_          = 0;  // bytes this process added to the cache, not counted in `size/added` yet
 };
 
 }  // namespace cppmcache

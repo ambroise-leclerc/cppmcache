@@ -1268,13 +1268,12 @@ std::optional<std::vector<std::pair<std::string, Digest>>> tidyConfigurations(Co
     return configurations;
 }
 
-// The dependencies of an entry as they are on disk, as a key: their sizes and dates, the digests that the
-// entry expects, and what else decides where a header could shadow them. What is filed under it says
-// that files in this state have those digests, so that the next hit opens one memo and not one per file.
-// Nothing if a dependency is not there, and the entry then does not match.
-std::optional<std::string> inputsKey(Context& context, const ManifestEntry& entry) {
+// What decides where a header could shadow a dependency of an entry, as a key: the paths and the digests of
+// the dependencies, whose contents hold the names they test, the search path and the macros. The places
+// filed under it hold for every build that finds the same contents, whenever its files were written.
+std::string placesKey(Context& context, const ManifestEntry& entry) {
     KeyHasher key;
-    key.field("cppmcache-inputs-1").field(context.manifestKey).field(context.cwd.generic_string()).field(context.baseDirectory.generic_string());
+    key.field("cppmcache-places-1").field(context.manifestKey).field(context.cwd.generic_string()).field(context.baseDirectory.generic_string());
     if (ensureSearchPath(context)) {
         for (const auto& list : {std::cref(context.searchPath->quote), std::cref(context.searchPath->angle)}) {
             key.field(std::to_string(list.get().size()));
@@ -1289,12 +1288,24 @@ std::optional<std::string> inputsKey(Context& context, const ManifestEntry& entr
     }
     key.field("dependencies");
     for (const auto& dependency : entry.dependencies) {
+        key.field(dependency.path).field(dependency.digest.hash).field(dependency.recordedByBmi ? "1" : "0");
+    }
+    return key.finishHex();
+}
+
+// The dependencies of an entry as they are on disk: their sizes and dates, with the digests that `places`
+// holds. What is filed under this key says that files in this state have those digests, so that a hit
+// does not open the memo of each. Nothing if one is not there, and the entry then does not match.
+std::optional<std::string> stateKey(const Context& context, const ManifestEntry& entry, std::string_view places) {
+    KeyHasher key;
+    key.field("cppmcache-state-1").field(places);
+    for (const auto& dependency : entry.dependencies) {
         // As the digest is asked for: `..` after a symbolic link is taken for what it is written as.
         const PathState state = pathState(dependency.path.contains("..") ? absoluteNormal(context.cwd, dependency.path).string() : dependency.path);
         if (state.kind != PathState::Kind::regular) {
             return std::nullopt;
         }
-        key.field(dependency.path).field(dependency.digest.hash).field(std::format("{} {} {}", dependency.recordedByBmi ? 1 : 0, state.size, state.modified));
+        key.field(std::format("{} {}", state.size, state.modified));
     }
     return key.finishHex();
 }
@@ -1395,22 +1406,31 @@ std::optional<std::vector<std::string>> occupiedPlaces(const Context& context, s
     return present;
 }
 
-// Files what a match found of the dependencies of an entry, if it holds for as long as their sizes and
-// dates do.
-void rememberInputs(Context& context, const ManifestEntry& entry, const std::string& key, std::span<const fs::path> places) {
-    // The compiler would pick one of the precompiled headers of a directory at such a place, which
-    // presentShadows() refuses.
-    if (!precompiledHeaderCandidates(context).empty()) {
+// Files that the dependencies of an entry have the digests it expects for as long as their sizes and dates
+// are those of `key`: only if the digest of each is memoised, and if none changed since its state was taken.
+void rememberState(Context& context, const ManifestEntry& entry, std::string_view places, const std::string& key) {
+    if (std::ranges::all_of(entry.dependencies,
+                            [&](const auto& dependency) {
+                                return context.store.memoised(absoluteNormal(context.cwd, dependency.path));
+                            })
+        && stateKey(context, entry, places) == key) {
+        context.store.inputsPut(key, "same");
+    }
+}
+
+// Files the places that presentShadows() worked out, if the contents it read are those of the entry. Not for
+// a command that may use a precompiled header: the compiler picks one in a directory at such a place, which
+// presentShadows() refuses.
+void rememberPlaces(Context& context, const ManifestEntry& entry, const std::string& key, std::span<const fs::path> places) {
+    const auto source = context.store.fileInfo(context.sourceAbsolute);
+    if (!source || source->digest != context.sourceDigest || !precompiledHeaderCandidates(context).empty()
+        || !std::ranges::all_of(entry.dependencies, [&](const auto& dependency) {
+               const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
+               return info && info->digest == dependency.digest;
+           })) {
         return;
     }
-    if (!std::ranges::all_of(entry.dependencies, [&](const auto& dependency) {
-            return context.store.memoised(absoluteNormal(context.cwd, dependency.path));
-        })) {
-        return;
-    }
-    // A file may have changed between the time its state was taken and the time it was read.
-    const auto encoded = encodePlaces(places);
-    if (encoded && inputsKey(context, entry) == key) {
+    if (const auto encoded = encodePlaces(places)) {
         context.store.inputsPut(key, *encoded);
     }
 }
@@ -1432,15 +1452,16 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
             return false;
         }
     }
-    // Once the files were found in this state, they are not looked at one by one.
-    const auto inputs = inputsKey(context, entry);
-    if (!inputs) {
+    // A file is read once, and every question about it has the same answer.
+    const auto        held   = context.store.holdInfos();
+    const std::string places = placesKey(context, entry);
+    const auto        state  = stateKey(context, entry, places);
+    if (!state) {
         return false;
     }
-    const auto found   = context.store.inputsGet(*inputs);
-    auto       present = found ? occupiedPlaces(context, *found) : std::nullopt;
-    const bool known   = present.has_value();
-    for (const auto& dependency : known ? std::span<const ManifestEntry::Dependency>{} : std::span{entry.dependencies}) {
+    // Once the files were found in this state, they are not looked at one by one.
+    const bool same = context.store.inputsGet(*state).has_value();
+    for (const auto& dependency : same ? std::span<const ManifestEntry::Dependency>{} : std::span{entry.dependencies}) {
         const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
         if (!info || info->digest != dependency.digest) {
             return false;
@@ -1470,10 +1491,13 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
     // Every recorded file is unchanged. A header created since, earlier in the search order, would
     // still change what the compiler reads, and a tested header created or removed would change the
     // result of the test: the entry is only valid if exactly the recorded files exist there.
-    std::vector<fs::path> places;
+    const auto            filed   = context.store.inputsGet(places);
+    auto                  present = filed ? occupiedPlaces(context, *filed) : std::nullopt;
+    const bool            known   = present.has_value();
+    std::vector<fs::path> watched;
     bool                  resolved = false;
     if (!known) {
-        present = presentShadows(context, entry, nullptr, &places, nullptr, &resolved);
+        present = presentShadows(context, entry, nullptr, &watched, nullptr, &resolved);
     }
     if (!present) {
         return false;
@@ -1484,7 +1508,10 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
         return false;
     }
     if (!known && !resolved) {
-        rememberInputs(context, entry, *inputs, places);
+        rememberPlaces(context, entry, places, watched);
+    }
+    if (!same) {
+        rememberState(context, entry, places, *state);
     }
     return true;
 }
