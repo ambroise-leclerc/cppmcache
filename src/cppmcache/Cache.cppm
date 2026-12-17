@@ -19,6 +19,7 @@ import cppmcache.reapi;
 import cppmcache.remote;
 import cppmcache.http;
 import cppmcache.store;
+import cppmcache.tidy;
 
 namespace fs = std::filesystem;
 
@@ -57,6 +58,9 @@ struct ManifestEntry {
     // The macros of CPPMCACHE_IGNORE_MACROS that the command defines and this unit uses, with the
     // digest of their definitions. One that is not here is used by no file the compilation read.
     std::vector<std::pair<std::string, Digest>> usedMacros;
+    // clang-tidy: the configuration files in effect for the files read, and those the command names. The
+    // entry is valid only while exactly these are there.
+    std::vector<std::pair<std::string, Digest>> configurations;
 
     friend bool operator==(const ManifestEntry&, const ManifestEntry&) = default;
 };
@@ -99,6 +103,12 @@ std::string encodeManifest(const std::vector<ManifestEntry>& entries) {
             item.bytes(1, name);
             item.message(2, encodeDigest(definition));
             writer.message(7, item.take());
+        }
+        for (const auto& [path, digest] : entry.configurations) {
+            ProtoWriter item;
+            item.bytes(1, path);
+            item.message(2, encodeDigest(digest));
+            writer.message(8, item.take());
         }
         manifest.message(1, writer.take());
     }
@@ -165,6 +175,8 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
             valid = valid && item.ok();
             if (field->number == 7) {
                 entry.usedMacros.emplace_back(std::move(text), std::move(digest));
+            } else if (field->number == 8) {
+                entry.configurations.emplace_back(std::move(text), std::move(digest));
             } else if (field->number == 1) {
                 entry.dependencies.push_back({std::move(text), std::move(digest), flag});
             } else if (field->number == 2) {
@@ -301,6 +313,8 @@ struct Context {
     std::vector<std::string>  mappedDirectories{};  // old directories of the prefix maps relocated in the key
     std::vector<std::string>  compileCommand{};     // the command to run on a miss
     std::vector<std::string>  launchPrefix{};       // the scanner that the command is handed to, if any
+    std::vector<std::string>  tidyCommand{};        // the whole clang-tidy command, if it is one
+    std::vector<std::string>  tidyFiles{};          // the files that its options name
     Invocation                invocation{};
     ModuleMap                 modules{};
     fs::path                  sourceAbsolute{};
@@ -402,6 +416,9 @@ struct Context {
         for (const auto& [name, definition] : entry.usedMacros) {
             tree.add("macro/" + name, definition);
         }
+        for (const auto& [path, digest] : entry.configurations) {
+            tree.add("configuration/" + treePath(path), digest);
+        }
         // Whether a tested header exists changes the object without changing any dependency: two
         // entries that differ only there must not share an ActionResult. Only existence matters, so
         // each such file is an empty entry of the tree.
@@ -443,7 +460,11 @@ struct Context {
     // -fmodule-only writes the BMI alone, and of the scans only GCC's writes a file in the place of
     // the object, its preprocessed text.
     bool writesObject() const {
-        return !invocation.moduleOnly && invocation.scan != Scan::clang && invocation.scan != Scan::msvc;
+        return !invocation.moduleOnly && (invocation.scan == Scan::none || invocation.scan == Scan::gcc);
+    }
+
+    bool tidy() const {
+        return invocation.scan == Scan::tidy;
     }
 
     // Output path of a file of the ActionResult in the current command.
@@ -666,6 +687,19 @@ std::optional<std::string> remoteManifest(Context& context) {
 }
 
 
+// A clang-tidy command that analyses an empty file, to make Clang's driver inside it say something: it
+// does not answer for itself as a compiler does. One harmless check is enabled, since it refuses to run
+// with none, and the configuration files above the cache directory are left out.
+std::vector<std::string> tidyProbe(const Context& context, const fs::path& emptySource, std::string_view extra) {
+    return {context.tidyCommand.front(),
+            "--config={}",
+            "--checks=-*,misc-definitions-in-headers",
+            std::format("--extra-arg={}", extra),
+            emptySource.string(),
+            "--",
+            context.compileCommand.front()};
+}
+
 // Finds out where the compiler looks for included files. GCC and Clang are asked, with -v, and the
 // answer is memoised for the compiler and the options; MSVC's search path follows from the command.
 bool ensureSearchPath(Context& context) {
@@ -677,11 +711,15 @@ bool ensureSearchPath(Context& context) {
         context.searchPath = msvcSearchPath(context.invocation.includeDirectories, environment("INCLUDE").value_or(""));
         return true;
     }
-    const bool                     clangCl     = context.kind == CompilerKind::clangCl;
-    Store&                         store       = context.store;
-    const fs::path                 emptySource = store.temporaryFile(".cpp");
-    const std::vector<std::string> probe       = searchPathProbe(context.invocation, emptySource.string(), clangCl);
-    KeyHasher                      key;
+    const bool               clangCl     = context.kind == CompilerKind::clangCl;
+    Store&                   store       = context.store;
+    const fs::path           emptySource = store.temporaryFile(".cpp");
+    std::vector<std::string> probe       = searchPathProbe(context.invocation, emptySource.string(), clangCl);
+    if (context.tidy()) {
+        // Preprocessing is not for clang-tidy to do.
+        std::erase(probe, "-E");
+    }
+    KeyHasher key;
     key.field("cppmcache-search-path");
     for (const auto& [name, value] : context.platform) {
         key.field(name).field(value);
@@ -725,7 +763,8 @@ bool ensureSearchPath(Context& context) {
     const fs::path capturedOutput = store.temporaryFile(".out");
     const fs::path capturedError  = store.temporaryFile(".err");
     writeText(emptySource, "");
-    std::vector<std::string> commandLine{context.compileCommand.front()};
+    // clang-tidy searches the headers of its own installation, not those of the compiler of the command.
+    std::vector<std::string> commandLine = context.tidy() ? tidyProbe(context, emptySource, "-v") : std::vector{context.compileCommand.front()};
     std::ranges::copy(probe, std::back_inserter(commandLine));
     executeCaptured(commandLine, capturedOutput, capturedError);
     const std::string verbose = readFile(capturedError).value_or("");
@@ -791,11 +830,22 @@ std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, c
     auto       report = store.searchPathGet(key);
     const bool asked  = !report;
     if (asked) {
-        const fs::path captured = store.temporaryFile(".out");
-        const fs::path errors   = store.temporaryFile(".err");
-        executeCaptured({context.compileCommand.front(), "--config=cppmcache-probe-of-the-directories.cfg", "-###"}, captured, errors);
-        report = readFile(errors).value_or("");
+        const fs::path  captured = store.temporaryFile(".out");
+        const fs::path  errors   = store.temporaryFile(".err");
         std::error_code error;
+        if (context.tidyCommand.empty()) {
+            executeCaptured({context.compileCommand.front(), "--config=cppmcache-probe-of-the-directories.cfg", "-###"}, captured, errors);
+            report = readFile(errors).value_or("");
+        } else {
+            // clang-tidy reports the missing file as a finding, on its standard output.
+            const fs::path emptySource = store.temporaryFile(".cpp");
+            writeText(emptySource, "");
+            auto probe = tidyProbe(context, emptySource, "--config=cppmcache-probe-of-the-directories.cfg");
+            probe.insert(probe.end(), {"-c", emptySource.string()});
+            executeCaptured(probe, captured, errors);
+            report = readFile(captured).value_or("") + readFile(errors).value_or("");
+            fs::remove(emptySource, error);
+        }
         fs::remove(captured, error);
         fs::remove(errors, error);
     }
@@ -1183,6 +1233,38 @@ std::optional<std::vector<std::string>> bmiInputFiles(Context& context, const fs
     return inputs;
 }
 
+// The configuration files of clang-tidy that count for an analysis which read `entry`'s files, with their
+// digests: those its options name, and each `.clang-tidy` in the directory of a file or above it.
+// Nothing if one cannot be read; `problem` then names it.
+std::optional<std::vector<std::pair<std::string, Digest>>> tidyConfigurations(Context& context, const ManifestEntry& entry, std::string* problem = nullptr) {
+    std::vector<std::string> files{context.invocation.source};
+    for (const auto& dependency : entry.dependencies) {
+        files.push_back(dependency.path);
+    }
+    std::vector<std::pair<std::string, Digest>> configurations;
+    const auto                                  add = [&](const fs::path& file) {
+        const auto info = context.store.fileInfo(file);
+        if (info) {
+            configurations.emplace_back(file.generic_string(), info->digest);
+        } else if (problem != nullptr) {
+            *problem = file.generic_string();
+        }
+        return info.has_value();
+    };
+    for (const auto& file : context.tidyFiles) {
+        if (!add(absoluteNormal(context.cwd, file))) {
+            return std::nullopt;
+        }
+    }
+    for (const auto& place : tidyConfigurationPlaces(context.cwd, files)) {
+        std::error_code error;
+        if (fs::exists(place, error) && !add(place)) {
+            return std::nullopt;
+        }
+    }
+    return configurations;
+}
+
 // Whether a manifest entry describes the current state of the files.
 bool entryMatches(Context& context, const ManifestEntry& entry) {
     // An entry made before the name of the provided module was recorded cannot write the
@@ -1223,6 +1305,9 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
         if (found == context.ignorable.end() || found->second != definition) {
             return false;
         }
+    }
+    if (context.tidy() && tidyConfigurations(context, entry) != entry.configurations) {
+        return false;
     }
     // Every recorded file is unchanged. A header created since, earlier in the search order, would
     // still change what the compiler reads, and a tested header created or removed would change the
@@ -1537,7 +1622,7 @@ std::map<std::string, Digest> ignorableMacros(const Context& context) {
     const Invocation& invocation = context.invocation;
     const bool        holds      = !invocation.moduleOutput.empty() || invocation.precompile || invocation.headerUnit || invocation.moduleOnly
                        || invocation.writesPrecompiledHeader || invocation.createsMsvcPch || invocation.usesMsvcPch || invocation.sourceIsBmi
-                       || !invocation.unnamedModuleFiles.empty() || !invocation.includedPrecompiledHeaders.empty()
+                       || !invocation.unnamedModuleFiles.empty() || !invocation.includedPrecompiledHeaders.empty() || context.tidy()
                        || std::ranges::any_of(context.modules.files, [](const auto& module) {
                               return isHeaderUnitName(module.first);
                           });
@@ -1590,7 +1675,7 @@ std::string recordName(const Context& context) {
     const Invocation& invocation = context.invocation;
     const std::string output = !invocation.object.empty() ? invocation.object : !invocation.moduleOutput.empty() ? invocation.moduleOutput : invocation.source;
     // The scan of a unit and its compilation share the object, and nothing else.
-    const std::string scan = invocation.scan == Scan::none ? "" : "scan:";
+    const std::string scan = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
     return digestOf(scan + context.storedPath(absoluteNormal(context.cwd, output).generic_string())).hash;
 }
 
@@ -1646,6 +1731,9 @@ Reason entryDifference(const ManifestEntry& before, const ManifestEntry& after) 
             return {std::format("option -D{}: value changed", name)};
         }
     }
+    if (before.configurations != after.configurations) {
+        return {"the configuration of clang-tidy changed"};
+    }
     std::vector<std::string> left = before.knownShadows;
     std::vector<std::string> now  = after.knownShadows;
     std::ranges::sort(left);
@@ -1684,6 +1772,9 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
         }
         if (name == "cppmcache.cwd") {
             return {"the working directory changed"};
+        }
+        if (name == "cppmcache.tidy") {
+            return {"clang-tidy changed"};
         }
         if (name == "cppmcache.processor") {
             return {"the processor changed"};
@@ -1729,6 +1820,12 @@ int compileAndStore(Context& context) {
         // clang-cl writes Clang's dependency file when Clang's options reach it.
         depfile = store.temporaryFile(".d");
         commandLine.insert(commandLine.end(), {"/clang:-MD", "/clang:-MF" + depfile.string()});
+    } else if (context.tidy()) {
+        // clang-tidy drops the dependency options of a compilation, but for this form of them, which
+        // Clang's driver reads later. Its report names what the analysis read.
+        depfile     = store.temporaryFile(".d");
+        commandLine = context.tidyCommand;
+        commandLine.insert(commandLine.begin() + 1, "--extra-arg=-Wp,-MD," + depfile.string());
     } else if (ownDepfile && !invocation.sourceIsBmi) {
         depfile = store.temporaryFile(".d");
         commandLine.insert(commandLine.end(), {"-MD", "-MF", depfile.string()});
@@ -1802,6 +1899,9 @@ int compileAndStore(Context& context) {
             workingEntries.reset();
         }
     }
+
+    // A configuration that comes or goes above the source while clang-tidy runs.
+    const auto sourceConfigurations = context.tidy() ? tidyConfigurations(context, {}) : std::nullopt;
 
     // A `.dwo` or `.gcno` file is not written by every such command: Clang writes no `.dwo` without
     // -g. The previous one is set aside while the compiler runs, so that one present afterwards is
@@ -2134,13 +2234,15 @@ int compileAndStore(Context& context) {
     // the search path: its sources are dependencies too, so that a header that comes to shadow it is
     // seen.
     const bool debug = requestsDebugInformation(invocation.keyArguments);
-    if (context.kind == CompilerKind::clang && (debug || invocation.sourceIsBmi || !invocation.unnamedModuleFiles.empty())) {
+    // So does an analysis, which can look at the code of a module and report it.
+    const bool everySource = debug || invocation.sourceIsBmi || context.tidy();
+    if (context.kind == CompilerKind::clang && (everySource || !invocation.unnamedModuleFiles.empty())) {
         std::vector<fs::path> bmis;
         if (invocation.sourceIsBmi) {
             bmis.push_back(context.sourceAbsolute);
         }
         for (const auto& import : entry.imports) {
-            if (debug || invocation.sourceIsBmi || std::ranges::contains(invocation.unnamedModuleFiles, import.name)) {
+            if (everySource || std::ranges::contains(invocation.unnamedModuleFiles, import.name)) {
                 bmis.push_back(absoluteNormal(context.cwd, context.modules.files.at(import.name)));
             }
         }
@@ -2194,6 +2296,28 @@ int compileAndStore(Context& context) {
         if (const auto outside = context.mappedOutside(paths)) {
             return uncacheable("prefix map rewrites a path outside its directory", *outside);
         }
+    }
+    if (context.tidy()) {
+        std::string problem;
+        auto        configurations = tidyConfigurations(context, entry, &problem);
+        if (!configurations) {
+            return uncacheable("unreadable configuration of clang-tidy", problem);
+        }
+        if (tidyConfigurations(context, {}) != sourceConfigurations) {
+            return uncacheable("input changed during the compilation", ".clang-tidy");
+        }
+        for (const auto& [path, digest] : *configurations) {
+            if (fs::last_write_time(path, error) >= started) {
+                return uncacheable("input changed during the compilation", path);
+            }
+        }
+        // Only those of the file analysed add arguments: beside a header, they change nothing.
+        for (const auto& [path, digest] : sourceConfigurations.value_or(std::vector<std::pair<std::string, Digest>>{})) {
+            if (const auto text = readFile(path); !text || addsArguments(*text)) {
+                return uncacheable("ExtraArgs in a clang-tidy configuration", path);
+            }
+        }
+        entry.configurations = std::move(*configurations);
     }
     context.phase("inputs");
     // What already sits where a shadowing header would be did not win this compilation. Without
@@ -2437,6 +2561,106 @@ void keepWithinLimit(Context& context) {
     }
 }
 
+// The digests of clang-tidy and of the libraries of LLVM that it loads, as one text. An error names what
+// cannot be read or found: a change of it would not be seen.
+std::expected<std::string, Reason> tidyIdentity(Store& store, const fs::path& program) {
+    std::error_code error;
+    const fs::path  real = fs::canonical(program, error);
+    const auto      info = error ? std::nullopt : store.fileInfo(real);
+    if (!info) {
+        return std::unexpected{
+            Reason{"unreadable compiler", program.generic_string()}
+        };
+    }
+    // What is loaded into the program before its own libraries can change whatever it does.
+    for (const char* name : {"LD_PRELOAD", "DYLD_INSERT_LIBRARIES"}) {
+        if (environment(name)) {
+            return std::unexpected{
+                Reason{"clang-tidy with preloaded libraries", name}
+            };
+        }
+    }
+    // A wrapper, as the one of Python's package, can run any clang-tidy.
+    if (!nativeExecutable(real)) {
+        return std::unexpected{
+            Reason{"clang-tidy is a script", program.generic_string()}
+        };
+    }
+    const std::string key   = KeyHasher{}.field("cppmcache-tidy-libraries").field(info->digest.hash).finishHex();
+    auto              names = store.searchPathGet(key);
+    if (!names) {
+        const auto content = readFile(real);
+        if (!content) {
+            return std::unexpected{
+                Reason{"unreadable compiler", program.generic_string()}
+            };
+        }
+        names.emplace();
+        for (const auto& name : llvmLibraries(*content)) {
+            *names += name + '\n';
+        }
+        store.searchPathPut(key, *names);
+    }
+    // Where the loader could find them: every file of the name counts, since the order is the system's.
+    const fs::path        parent = real.parent_path();
+    std::vector<fs::path> directories{parent, parent / "../lib", parent / "../lib64", parent / "../.."};
+    KeyHasher             identity;
+    // The place too: Clang looks for its own headers beside the program.
+    identity.field(info->digest.hash).field(real.generic_string());
+    for (const char* name : {"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"}) {
+        const std::string value = environment(name).value_or("");
+        identity.field(value);
+        for (const auto part : std::views::split(std::string_view{value}, ':')) {
+            if (!part.empty()) {
+                directories.emplace_back(std::string{part.begin(), part.end()});
+            }
+        }
+    }
+    std::map<std::string, std::string> traced;
+#ifdef __linux__
+    // The loader itself says which files it takes, those that a library brings included. It is asked each
+    // time, which costs two milliseconds: a library that appears in a directory it searches earlier changes
+    // nothing that a memo could be filed under.
+    if (!names->empty()) {
+        const fs::path captured = store.temporaryFile(".out");
+        const fs::path errors   = store.temporaryFile(".err");
+        executeCaptured({"env", "LD_TRACE_LOADED_OBJECTS=1", real.string()}, captured, errors);
+        traced = tracedLibraries(readFile(captured).value_or(""));
+        fs::remove(captured, error);
+        fs::remove(errors, error);
+    }
+    for (const auto& [name, file] : traced) {
+        const auto library = store.fileInfo(file);
+        if (!library) {
+            return std::unexpected{
+                Reason{"a library of clang-tidy was not found", name}
+            };
+        }
+        identity.field(name).field(file).field(library->digest.hash);
+    }
+#endif
+    for (const auto line : std::views::split(std::string_view{*names}, '\n')) {
+        const std::string name{line.begin(), line.end()};
+        if (name.empty()) {
+            continue;
+        }
+        bool found = traced.contains(name);
+        for (const auto& directory : directories) {
+            const fs::path file = fs::canonical(directory / name, error);
+            if (const auto library = error ? std::nullopt : store.fileInfo(file)) {
+                identity.field(name).field(library->digest.hash);
+                found = true;
+            }
+        }
+        if (!found) {
+            return std::unexpected{
+                Reason{"a library of clang-tidy was not found", name}
+            };
+        }
+    }
+    return identity.finishHex();
+}
+
 // Opens the remote cache that the settings name, if they name one that can be used; returns why it
 // cannot otherwise. No message repeats the URL as it was given, nor a credential.
 std::string openRemote(const Config& config, std::optional<RemoteCache>& remote) {
@@ -2571,6 +2795,29 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         context.launchPrefix.assign(original.begin(), original.begin() + 3);
         compilerCommand.assign(original.begin() + 3, original.end());
     }
+    // `clang-tidy … source.cpp -- clang++ …`: the analysis of a compilation, whose inputs are its own.
+    const bool  tidy = namesClangTidy(original.front());
+    std::string tidyDigest;
+    std::string tidySource;
+    if (tidy) {
+        auto command = parseTidy(std::span{original}.subspan(1));
+        if (command.passthrough) {
+            return bypass(command.passthrough->category, command.passthrough->detail);
+        }
+        const auto program  = findProgram(original.front());
+        auto       identity = program ? tidyIdentity(store, *program)
+                                      : std::unexpected{
+                                      Reason{"unreadable compiler", original.front()}
+        };
+        if (!identity) {
+            return bypass(identity.error().category, identity.error().detail);
+        }
+        tidyDigest          = std::move(*identity);
+        tidySource          = std::move(command.source);
+        compilerCommand     = std::move(command.compilation);
+        context.tidyCommand = original;
+        context.tidyFiles   = std::move(command.files);
+    }
 
     const auto                 compiler = findProgram(compilerCommand.front());
     std::optional<std::string> versionText;  // what a compiler recognised by its output printed
@@ -2590,6 +2837,13 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (context.kind == CompilerKind::unknown || (scanner && context.kind != CompilerKind::clang)) {
         return bypass("unsupported compiler", compilerCommand.front());
     }
+    if (tidy) {
+        if (msvcSyntax(context.kind)) {
+            return bypass("clang-tidy in front of a compiler with MSVC's options", compilerCommand.front());
+        }
+        // Whatever the compiler is, Clang reads its options.
+        context.kind = CompilerKind::clang;
+    }
     const bool               msvc      = msvcSyntax(context.kind);
     std::vector<std::string> arguments = expandResponseFiles({compilerCommand.begin() + 1, compilerCommand.end()},
                                                              context.cwd,
@@ -2601,7 +2855,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     bool relocated         = false;
     // A scan reports the paths it is given, and the preprocessed text holds others: nothing of it is
     // relocated, and its key holds the working directory.
-    if (scanner || std::ranges::any_of(arguments, [](const std::string& argument) {
+    // Neither is the analysis, whose findings name the files.
+    if (scanner || tidy || std::ranges::any_of(arguments, [](const std::string& argument) {
             return argument == "-E" || argument == "-scanDependencies" || argument == "/scanDependencies";
         })) {
         context.baseDirectory.clear();
@@ -2622,6 +2877,25 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
     if (invocation.passthrough) {
         return bypass(invocation.passthrough->category, invocation.passthrough->detail);
+    }
+    if (tidy) {
+        if (invocation.sourceIsBmi || invocation.writesPrecompiledHeader || invocation.headerUnit
+            || absoluteNormal(context.cwd, invocation.source) != absoluteNormal(context.cwd, tidySource)) {
+            return bypass("clang-tidy of something else than the source of the compilation", tidySource);
+        }
+        // `-Wp,` splits its value at commas.
+        if (store.temporaryFile(".d").string().contains(',')) {
+            return bypass("comma in the path of the cache directory");
+        }
+        // What the compilation writes, the analysis does not.
+        context.invocation.scan                 = Scan::tidy;
+        context.invocation.systemHeadersOmitted = false;
+        context.invocation.splitDwarf           = false;
+        context.invocation.splitDwarfSingle     = false;
+        context.invocation.coverageNotes        = false;
+        context.invocation.coverageData         = false;
+        context.invocation.depfile.clear();
+        context.invocation.moduleOutput.clear();
     }
     // A /sourceDependencies naming a directory makes MSVC write a report named after the source in it.
     if (msvc && !invocation.depfile.empty()) {
@@ -2664,7 +2938,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         if (identityError) {
             return bypass("unreadable compiler");
         }
-        auto configuration = clangConfiguration(context, real, std::format("{}|{}", size, modified));
+        auto configuration = clangConfiguration(context, real, std::format("{}|{}|{}", size, modified, tidyDigest));
         if (!configuration) {
             return bypass(configuration.error().category, configuration.error().detail);
         }
@@ -2785,6 +3059,9 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     if (invocation.scan != Scan::none) {
         context.platform.emplace_back("cppmcache.scan", "1");
     }
+    if (tidy) {
+        context.platform.emplace_back("cppmcache.tidy", tidyDigest);
+    }
     if (scanner) {
         const auto      program = findProgram(original.front());
         std::error_code unreadable;
@@ -2847,6 +3124,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
     context.command.arguments.push_back(compilerReal.filename().string());
     std::ranges::copy(withoutDefinitions(invocation.keyArguments, ignored, msvc), std::back_inserter(context.command.arguments));
+    if (tidy) {
+        context.command.arguments.emplace_back("<clang-tidy>");
+        std::ranges::copy(context.tidyCommand | std::views::drop(1), std::back_inserter(context.command.arguments));
+    }
     // The reports of clang-scan-deps and of MSVC name the object they are for.
     if (scanner || invocation.scan == Scan::msvc) {
         context.command.arguments.push_back("<scanned object>=" + invocation.object);

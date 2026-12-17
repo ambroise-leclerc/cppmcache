@@ -61,6 +61,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   the build wrote to a directory where a header could shadow one of its headers and none does.
 - Clang's source-based coverage (`-fprofile-instr-generate`, `-fcoverage-mapping`, `-fcoverage-mcdc`) is
   cached. It was passed through.
+- New: clang-tidy is cached when cppmcache stands in front of it
+  (`CMAKE_CXX_CLANG_TIDY="cppmcache;clang-tidy-21"`). It was passed through. Each analysis is counted as
+  a call, hit or miss, in the statistics.
 - `-s` shows since when it counts, and `--print-stats` has a new name, `stats_zeroed`.
 
 ## 0.7.0

@@ -104,6 +104,7 @@ target_sources(cppmcache_core PUBLIC FILE_SET CXX_MODULES BASE_DIRS src FILES
     src/cppmcache/Store.cppm
     src/cppmcache/Args.cppm
     src/cppmcache/Driver.cppm
+    src/cppmcache/Tidy.cppm
     src/cppmcache/Process.cppm
     src/cppmcache/Http.cppm
     src/cppmcache/Hpack.cppm

@@ -232,6 +232,8 @@ and on for any other value. A value that cannot be read is ignored and said in t
   that out of the digest, so identical interfaces compare equal.
 - **No preprocessor pass.** Inputs are read from what the compiler reports: the dependency file and
   module mapping for GCC and Clang, `/sourceDependencies` for MSVC.
+- **More than compilations.** clang-tidy ([how](docs/usage.md#clang-tidy)), the scans for module
+  dependencies and commands whose inputs you declare can go through the cache too.
 - **Header shadowing is detected.** A header created earlier in the search order than one a unit
   included changes what the compiler reads without changing any file it read. So does a header that
   a `__has_include` test looks for, when it appears or disappears, even if nothing includes it.

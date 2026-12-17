@@ -218,6 +218,38 @@ same location only. The scans of clang-cl are not cached.
 could shadow them, which for many headers can cost more than the scan
 ([measurements](measurements.md#scans-for-module-dependencies)).
 
+## clang-tidy
+
+An analysis by clang-tidy takes longer than the compilation of the same unit, and is cached like it.
+Put cppmcache in front of the tool:
+
+```sh
+cmake -S . -B build "-DCMAKE_CXX_CLANG_TIDY=cppmcache;clang-tidy-21;--warnings-as-errors=*"
+```
+
+Outside CMake, the command takes the compilation after `--`: `cppmcache clang-tidy-21 a.cpp -- clang++ -c
+a.cpp`. One that relies on a compilation database (`-p`, or no `--`) is passed through.
+
+A hit prints what the analysis printed. Only an analysis that exits with 0 is stored: one that finds an
+error runs again until it is fixed. Each counts as a call in the statistics, hit or miss, beside the
+compilation of the same unit. The key and the entry hold:
+
+- clang-tidy, by its path and the digest of its executable and of the libraries of LLVM it loads, its
+  options, and the files that `--config-file` and `--load` name. A file that a plugin reads by itself is
+  not followed: name it in front of the tool, `cppmcache extra_files_to_hash=rules.txt clang-tidy …`;
+- every `.clang-tidy` in the directories of the source and of the files read, and above them: the options
+  of a check can be those of the header it looks at. One that appears, changes or goes runs the analysis
+  again;
+- what the analysis read, as clang-tidy itself reports it: the headers, the BMIs of the imported modules
+  and the sources of those modules, and where a header could shadow another;
+- the compilation with its arguments, and the working directory. Nothing is relocated, since the findings
+  name the files: an analysis is shared between builds at the same location only.
+
+Passed through: the options that write or read a file other than those (`--fix`, `--export-fixes`,
+`--store-check-profile`, `--vfsoverlay`…), an option that cppmcache does not know, a clang-tidy that is a
+script, such as the one of Python's package, or that runs with `LD_PRELOAD` or `DYLD_INSERT_LIBRARIES`, and a compilation by MSVC or clang-cl. An analysis whose
+configuration has `ExtraArgs` runs and is not stored.
+
 ## Commands other than compilations
 
 Code generators, shader compilers and asset converters run again in every fresh build directory. When

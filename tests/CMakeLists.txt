@@ -22,6 +22,7 @@ add_executable(cppmcache_spec
     spec/MacrosSpec.cpp
     spec/ProtoSpec.cpp
     spec/DriverSpec.cpp
+    spec/TidySpec.cpp
     spec/MsvcSpec.cpp
     spec/HttpSpec.cpp
     spec/HpackSpec.cpp
@@ -186,6 +187,26 @@ if(configuration_clang AND NOT CMAKE_HOST_WIN32)
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-clang-configuration
             -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/ClangConfiguration.cmake)
     set_tests_properties(integration.clang-configuration PROPERTIES LABELS "integration;clang")
+endif()
+
+# clang-tidy behind cppmcache, with the one installed beside the Clang tested: an analysis reads the BMIs
+# of that version only.
+if(configuration_clang AND NOT CMAKE_HOST_WIN32)
+    get_filename_component(tidy_directory "${configuration_clang}" REALPATH)
+    get_filename_component(tidy_directory "${tidy_directory}" DIRECTORY)
+    if(EXISTS "${tidy_directory}/clang-tidy")
+        add_test(NAME integration.clang-tidy
+            COMMAND ${CMAKE_COMMAND}
+                -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+                -DTIDY=${tidy_directory}/clang-tidy
+                -DCOMPILER=${configuration_clang}
+                -DGENERATOR=${CMAKE_GENERATOR}
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-clang-tidy
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Tidy.cmake)
+        set_tests_properties(integration.clang-tidy PROPERTIES LABELS "integration;clang")
+    else()
+        message(STATUS "clang-tidy integration test skipped: none beside ${configuration_clang}")
+    endif()
 endif()
 
 # cppmcache installed as a link, or a copy, named after the compiler.
