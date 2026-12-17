@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Ambroise Leclerc
 /**
  * @file FuzzZstd.cpp
- * @brief libFuzzer target: the decompression of the blobs a server sends compressed.
+ * @brief libFuzzer target: the decompression of the blobs a server sends compressed, and of the
+ * compressed blobs of the local cache.
  */
 #include "Compression.hpp"
 
@@ -33,6 +34,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     Buffer buffer;
     // The limit of a blob as the client sets it, at most: a frame that claims more is refused.
     (void)cppmcache::compression::decompress(reinterpret_cast<const char*>(data), size, 1ULL << 24, grow, &buffer);
+    // A local blob: the size its frames record is checked before anything is decompressed.
+    const char*     input   = reinterpret_cast<const char*>(data);
+    const long long content = cppmcache::compression::frameContentSize(input, size);
+    if (content >= 0 && content <= (1LL << 24) && grow(&buffer, static_cast<unsigned long long>(content) + 1) != nullptr) {
+        (void)cppmcache::compression::unpack(input, size, buffer.data, static_cast<unsigned long long>(content));
+    }
     std::free(buffer.data);
     return 0;
 }

@@ -598,12 +598,11 @@ bool useLocalBlob(Context& context, const Digest& digest, bool checkContent) {
 std::optional<std::string> fetchBlob(Context& context, const Digest& digest) {
     // What this reads is small, a manifest: its content is checked as it is read.
     if (useLocalBlob(context, digest, false)) {
-        if (auto content = readFile(context.store.casPath(digest)); content && digestOf(*content) == digest) {
+        if (auto content = context.store.casRead(digest); content && digestOf(*content) == digest) {
             return content;
         }
         reportDamagedBlob(context, digest);
-        std::error_code error;
-        fs::remove(context.store.casPath(digest), error);
+        context.store.casRemove(digest);
     }
     if (context.remote == nullptr) {
         return std::nullopt;
@@ -1386,7 +1385,7 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
         }
     }
     if (knownDigest && useLocalBlob(context, *knownDigest, true)) {
-        known = readFile(context.store.casPath(*knownDigest));
+        known = context.store.casRead(*knownDigest);
         // A damaged local copy must not replace the server's manifest with what it holds.
         if (known && digestOf(*known) != *knownDigest) {
             known.reset();
@@ -1402,13 +1401,13 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
         if (probe[i].found) {
             continue;
         }
-        auto content = readFile(context.store.casPath(result.outputFiles[i].digest));
+        auto content = context.store.casRead(result.outputFiles[i].digest);
         // A damaged blob is not sent: it would damage the cache of everyone.
         if (!content || digestOf(*content) != result.outputFiles[i].digest) {
-            if (content) {
+            // Absent, or there but not what its digest says, or not to be decompressed.
+            if (context.store.casHas(result.outputFiles[i].digest)) {
                 reportDamagedBlob(context, result.outputFiles[i].digest);
-                std::error_code error;
-                fs::remove(context.store.casPath(result.outputFiles[i].digest), error);
+                context.store.casRemove(result.outputFiles[i].digest);
             }
             stored = false;
             break;
@@ -2512,6 +2511,7 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
     }
 
     store.replaceBlobs(config.recache);
+    store.compressBlobs(config.blobCompression);
     Context context{.store = store, .config = config, .cwd = fs::current_path()};
     // A setting that cannot be read is ignored, and said in the log: a warning on every compilation
     // would flood a build. `cppmcache -s` and `--show-config` say it too.

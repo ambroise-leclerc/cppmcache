@@ -171,42 +171,43 @@ if(CPPMCACHE_REMOTE)
         endif()
         set(cppmcache_tls_engine ${cppmcache_existing_engine})
     endif()
-    # zstd compresses the blobs exchanged with the remote cache. Only its sources are fetched: they
-    # are compiled here into a static library of cppmcache's own, so that zstd's install rules and
-    # package files never reach the tree, or the installation, of a project that imports cppmcache.
-    # Confined like stdnet to a classic translation unit (Compression.cpp).
-    CPMAddPackage(
-        NAME zstd
-        GITHUB_REPOSITORY facebook/zstd
-        # v1.5.7
-        GIT_TAG f8745da6ff1ad1e7bab384bd1f9d742439278e99
-        DOWNLOAD_ONLY YES
-    )
-    enable_language(C)
-    file(GLOB cppmcache_zstd_sources CONFIGURE_DEPENDS
-        "${zstd_SOURCE_DIR}/lib/common/*.c"
-        "${zstd_SOURCE_DIR}/lib/compress/*.c"
-        "${zstd_SOURCE_DIR}/lib/decompress/*.c")
-    add_library(cppmcache_zstd STATIC ${cppmcache_zstd_sources})
-    # The decoder's assembly needs no assembler set up when it is left out; one thread is enough.
-    target_compile_definitions(cppmcache_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_MULTITHREAD=0)
-    target_include_directories(cppmcache_zstd SYSTEM PUBLIC "${zstd_SOURCE_DIR}/lib")
-    set_target_properties(cppmcache_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    # The decoder of what a server sends compressed is fuzzed and run under the sanitizers like the rest.
-    if(CPPMCACHE_SANITIZE)
-        target_compile_options(cppmcache_zstd PRIVATE ${cppmcache_sanitize_options})
-    endif()
-    if(CPPMCACHE_FUZZ)
-        target_compile_options(cppmcache_zstd PRIVATE -fsanitize=fuzzer-no-link)
-    endif()
-    set(cppmcache_transport src/cppmcache/RemoteTransport.cpp src/cppmcache/Compression.cpp)
+    set(cppmcache_transport src/cppmcache/RemoteTransport.cpp)
 else()
     set(cppmcache_transport src/cppmcache/RemoteTransportDisabled.cpp)
 endif()
+# zstd compresses the blobs of the local cache and those exchanged with a remote one. Only its sources are fetched: they
+# are compiled here into a static library of cppmcache's own, so that zstd's install rules and
+# package files never reach the tree, or the installation, of a project that imports cppmcache.
+# Confined like stdnet to a classic translation unit (Compression.cpp).
+CPMAddPackage(
+    NAME zstd
+    GITHUB_REPOSITORY facebook/zstd
+    # v1.5.7
+    GIT_TAG f8745da6ff1ad1e7bab384bd1f9d742439278e99
+    DOWNLOAD_ONLY YES
+)
+enable_language(C)
+file(GLOB cppmcache_zstd_sources CONFIGURE_DEPENDS
+    "${zstd_SOURCE_DIR}/lib/common/*.c"
+    "${zstd_SOURCE_DIR}/lib/compress/*.c"
+    "${zstd_SOURCE_DIR}/lib/decompress/*.c")
+add_library(cppmcache_zstd STATIC ${cppmcache_zstd_sources})
+# The decoder's assembly needs no assembler set up when it is left out; one thread is enough.
+target_compile_definitions(cppmcache_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_MULTITHREAD=0)
+target_include_directories(cppmcache_zstd SYSTEM PUBLIC "${zstd_SOURCE_DIR}/lib")
+set_target_properties(cppmcache_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# The decoder of what a server sends compressed is fuzzed and run under the sanitizers like the rest.
+if(CPPMCACHE_SANITIZE)
+    target_compile_options(cppmcache_zstd PRIVATE ${cppmcache_sanitize_options})
+endif()
+if(CPPMCACHE_FUZZ)
+    target_compile_options(cppmcache_zstd PRIVATE -fsanitize=fuzzer-no-link)
+endif()
+set(cppmcache_compression src/cppmcache/Compression.cpp)
 # SHA-256 with the processor's instructions needs the compiler's intrinsics headers, which include
 # the standard library: classic translation unit too, for the same reason.
-target_sources(cppmcache_core PRIVATE ${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp)
-set_source_files_properties(${cppmcache_transport} src/cppmcache/Sha256Blocks.cpp PROPERTIES CXX_SCAN_FOR_MODULES OFF)
+target_sources(cppmcache_core PRIVATE ${cppmcache_transport} ${cppmcache_compression} src/cppmcache/Sha256Blocks.cpp)
+set_source_files_properties(${cppmcache_transport} ${cppmcache_compression} src/cppmcache/Sha256Blocks.cpp PROPERTIES CXX_SCAN_FOR_MODULES OFF)
 if(CPPMCACHE_REMOTE)
     # zstd first: a static OpenSSL brings `-lzstd` among its own dependencies, which would otherwise
     # resolve cppmcache's zstd calls to the system's shared library.
@@ -215,6 +216,8 @@ if(CPPMCACHE_REMOTE)
         set_property(SOURCE ${cppmcache_transport} APPEND PROPERTY COMPILE_DEFINITIONS CPPMCACHE_TLS=1)
     endif()
     message(STATUS "cppmcache: TLS of the remote cache: ${cppmcache_tls_engine}")
+else()
+    target_link_libraries(cppmcache_core PRIVATE cppmcache_zstd)
 endif()
 
 add_executable(cppmcache src/Main.cpp)

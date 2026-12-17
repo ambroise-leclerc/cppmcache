@@ -242,7 +242,7 @@ struct RunCall {
         std::vector<RemoteCache::Operation> blobs;
         contents.reserve(result.outputFiles.size());
         for (const auto& file : result.outputFiles) {
-            auto content = readFile(store.casPath(file.digest));
+            auto content = store.casRead(file.digest);
             if (!content || digestOf(*content) != file.digest) {
                 return;
             }

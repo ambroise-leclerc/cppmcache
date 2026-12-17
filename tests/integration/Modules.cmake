@@ -401,12 +401,14 @@ if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
                       "-c;main.cpp;-fmodule-file=api=phases/api.pcm;-o;phases/main.o")
             read_counter(${expected} before)
             execute_process(
-                COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${BASE_FLAGS} ${phase}
+                COMMAND ${ENVIRONMENT} "CPPMCACHE_LOG=${WORK_DIR}/phases.log" "${CPPMCACHE}" "${COMPILER}" ${BASE_FLAGS} ${phase}
                 WORKING_DIRECTORY "${WORK_DIR}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
             read_counter(${expected} after)
             math(EXPR counted "${after} - ${before}")
             if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
-                message(FATAL_ERROR "two phases, ${phase}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+                # The log says what was done instead, and why.
+                file(READ "${WORK_DIR}/phases.log" log)
+                message(FATAL_ERROR "two phases, ${phase}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}\n${log}")
             endif()
         endforeach()
         execute_process(COMMAND "${COMPILER}" -o phases/probe phases/api.o phases/api_impl.o phases/main.o

@@ -6,10 +6,13 @@
 # to be checked. The entry is compiled again, stored anew, and CPPMCACHE_RECACHE repairs one that
 # the size cannot reveal.
 #
-#   cmake -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DFAMILY=gcc|clang|msvc -DWORK_DIR=<directory>
-#         -P Damage.cmake
+# COMPRESSION is how the cache stores its blobs (CPPMCACHE_COMPRESSION). A compressed blob that is
+# altered is always caught, by the checksum of its frame.
+#
+#   cmake -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DFAMILY=gcc|clang|msvc -DCOMPRESSION=zstd|none
+#         -DWORK_DIR=<directory> -P Damage.cmake
 
-foreach(required CPPMCACHE COMPILER FAMILY WORK_DIR)
+foreach(required CPPMCACHE COMPILER FAMILY COMPRESSION WORK_DIR)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "${required} must be defined")
     endif()
@@ -29,14 +32,21 @@ write_consumer()
 function(use_environment)
     set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache" --unset=CPPMCACHE_DISABLE
         --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_VERIFY --unset=CPPMCACHE_LOG --unset=CPPMCACHE_REMOTE
-        --unset=CPPMCACHE_BASEDIR --unset=CPPMCACHE_COMPILERCHECK ${ARGN} PARENT_SCOPE)
+        --unset=CPPMCACHE_BASEDIR --unset=CPPMCACHE_COMPILERCHECK "CPPMCACHE_COMPRESSION=${COMPRESSION}" ${ARGN} PARENT_SCOPE)
 endfunction()
 
 # Where the cache keeps an output, found by the digest of the file the build has.
 function(blob_of output result)
     file(SHA256 "${WORK_DIR}/out/${output}" hash)
     string(SUBSTRING "${hash}" 0 2 shard)
-    set(${result} "${WORK_DIR}/cache/cas/${shard}/${hash}" PARENT_SCOPE)
+    set(blob "${WORK_DIR}/cache/cas/${shard}/${hash}")
+    if(COMPRESSION STREQUAL "zstd")
+        string(APPEND blob ".zst")
+    endif()
+    if(NOT EXISTS "${blob}")
+        message(FATAL_ERROR "${output} is not stored as ${blob}")
+    endif()
+    set(${result} "${blob}" PARENT_SCOPE)
 endfunction()
 
 # Damages a blob: `truncated` keeps a few bytes, `empty` nothing, `altered` changes the content but
@@ -131,7 +141,12 @@ message(STATUS "5. CPPMCACHE_RECACHE repairs an entry that the size does not rev
 use_environment()
 blob_of(api.${OBJ} blob)
 damage("${blob}" altered)
-compile(api.cppm out/api.${OBJ} hit)
+if(COMPRESSION STREQUAL "zstd")
+    compile(api.cppm out/api.${OBJ} miss)
+    math(EXPR damaged_total "${damaged_total} + 1")
+else()
+    compile(api.cppm out/api.${OBJ} hit)
+endif()
 use_environment(CPPMCACHE_RECACHE=1)
 read_counter(miss misses_before)
 compile_arguments(api.cppm out/api.${OBJ} out arguments)

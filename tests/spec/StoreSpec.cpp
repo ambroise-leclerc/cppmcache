@@ -489,6 +489,105 @@ const speclab::Register assemblerDirectives{"Storage: the assembler's .inc"
                                                     .Execute();
                                             }};
 
+// A compressed blob is stored under the digest of its content, checked from its frame before it is
+// used, and by the checksum of the frame when it is restored.
+const speclab::Register compressedBlobs{
+    "Storage: compressed blobs",
+    "unit,store",
+    [] {
+        return speclab::Test<Sandbox>("STORE-025")
+            .Then("they read back and restore as their content, and a damaged one is refused",
+                  [](Sandbox& sandbox) {
+                      Store& store = sandbox.store;
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
+                      std::string text;
+                      for (int line = 0; line < 2000; ++line) {
+                          text += std::format("line {} of a compressible blob\n", line);
+                      }
+                      std::string noise(4096, '\0');
+                      std::ranges::generate(noise, [random = std::mt19937{1}]() mutable {
+                          return static_cast<char>(random() & 0xFF);
+                      });
+                      const Digest packed = store.casPut(text);
+                      const Digest random = store.casPut(noise);
+                      const Digest small  = store.casPut("small");
+                      const auto   read   = [](const fs::path& path) {
+                          std::ifstream input{path, std::ios::binary};
+                          return std::string{std::istreambuf_iterator<char>{input}, {}};
+                      };
+                      const auto write = [](const fs::path& path, std::string_view content) {
+                          std::ofstream{path, std::ios::binary | std::ios::trunc}.write(content.data(), static_cast<std::streamsize>(content.size()));
+                      };
+                      Checks checks;
+                      checks.expect(fs::exists(store.compressedPath(packed)) && !fs::exists(store.casPath(packed)), "stored compressed");
+                      checks.expect(fs::exists(store.casPath(random)) && !fs::exists(store.compressedPath(random)), "what does not shrink stays as it is");
+                      checks.expect(fs::exists(store.casPath(small)), "so does a small blob");
+                      checks.expect(store.casRead(packed) == text && store.casUsable(packed, true), "read back");
+                      const fs::path restored = sandbox.root / "restored";
+                      checks.expect(store.casRestore(packed, restored, true) && read(restored) == text, "restored");
+
+                      std::string altered         = read(store.compressedPath(packed));
+                      altered[altered.size() / 2] = static_cast<char>(altered[altered.size() / 2] ^ 1);
+                      write(store.compressedPath(packed), altered);
+                      checks.expect(!store.casRestore(packed, restored) && !store.casHas(packed), "an altered one is not restored, and is removed");
+
+                      store.casPut(text);
+                      const std::string whole = read(store.compressedPath(packed));
+                      write(store.compressedPath(packed), std::string_view{whole}.substr(0, whole.size() - 1));
+                      bool damaged = false;
+                      checks.expect(!store.casUsable(packed, false, &damaged) && damaged, "a cut one is seen before it is used");
+
+                      store.compressBlobs(cppmcache::BlobCompression::none);
+                      store.casPut(text);
+                      checks.expect(fs::exists(store.casPath(packed)), "without compression, stored as it is");
+
+                      // A large blob is several frames, decompressed side by side.
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
+                      std::string large;
+                      for (int line = 0; large.size() < std::size_t{10} << 20; ++line) {
+                          large += std::format("line {} of a large blob\n", line);
+                      }
+                      const Digest big = store.casPut(large);
+                      checks.expect(fs::exists(store.compressedPath(big)) && store.casUsable(big, true) && store.casRead(big) == large,
+                                    "a large blob reads back");
+                      checks.expect(store.casRestore(big, restored, true) && read(restored) == large, "and is restored");
+                      std::string frames = read(store.compressedPath(big));
+                      // The first four bytes of a frame: the last occurrence starts the last one.
+                      const auto lastFrame = frames.rfind("\x28\xb5\x2f\xfd");
+                      write(store.compressedPath(big), std::string_view{frames}.substr(0, lastFrame));
+                      bool cut = false;
+                      checks.expect(lastFrame > 0 && !store.casUsable(big, false, &cut) && cut, "one cut between two frames is refused");
+                      store.casPut(large);
+                      frames                    = read(store.compressedPath(big));
+                      frames[frames.size() / 2] = static_cast<char>(frames[frames.size() / 2] ^ 1);
+                      write(store.compressedPath(big), frames);
+                      checks.expect(!store.casRestore(big, restored) && !store.casHas(big), "and so is one altered in a later frame");
+
+                      // A replacement rewrites both forms, and one that fails keeps what is there.
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
+                      write(store.compressedPath(packed), "damaged");
+                      store.replaceBlobs(true);
+                      store.compressBlobs(cppmcache::BlobCompression::none);
+                      store.casPut(text);
+                      checks.expect(fs::exists(store.compressedPath(packed)) && read(store.compressedPath(packed)) != "damaged",
+                                    "the other form is replaced too");
+                      store.compressBlobs(cppmcache::BlobCompression::zstd);
+                      fs::remove(store.compressedPath(packed));
+                      fs::create_directories(store.compressedPath(packed) / "in-the-way");
+                      store.casPut(text);
+                      checks.expect(read(store.casPath(packed)) == text, "a write that fails keeps the other form");
+                      fs::remove_all(store.compressedPath(packed));
+                      store.replaceBlobs(false);
+
+                      store.compressBlobs(cppmcache::BlobCompression::automatic);
+                      const Digest other = store.casPut(text + "other");
+                      checks.expect(fs::exists(store.casPath(other)) != fs::exists(store.compressedPath(other)), "left to the file system, one form");
+                      checks.expect(store.casRead(other) == text + "other", "which reads back");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 // Binary content is not tokenised: a BMI is never searched for tests, and the scan of one costs more
 // than a hit saves. What a binary file tests is unknown, since a stray NUL byte does not stop a
 // compiler from preprocessing a header.
