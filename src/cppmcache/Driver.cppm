@@ -1671,16 +1671,23 @@ bool requestsDebugInformation(const std::vector<std::string>& keyArguments) {
     return debug;
 }
 
-// Whether a Clang command writes a coverage mapping that records the working directory: it does unless
-// the command gives another compilation directory, relative to where the program is examined. The mapping
-// also holds the paths of the sources as the command spells them, which llvm-cov reports.
-bool coverageRecordsDirectory(const std::vector<std::string>& arguments) {
-    bool mapping  = false;
-    bool relative = false;
+// Whether a Clang command writes a coverage mapping, which holds the paths of the sources as the command
+// spells them: llvm-cov reports those.
+bool writesCoverageMapping(const std::vector<std::string>& arguments) {
+    bool mapping = false;
     for (const auto& argument : arguments) {
         if (argument == "-fcoverage-mapping" || argument == "-fno-coverage-mapping") {
             mapping = argument == "-fcoverage-mapping";
         }
+    }
+    return mapping;
+}
+
+// Whether that mapping records the working directory: it does unless the command gives another
+// compilation directory, relative to where the program is examined.
+bool coverageRecordsDirectory(const std::vector<std::string>& arguments) {
+    bool relative = false;
+    for (const auto& argument : arguments) {
         for (const std::string_view option : {"-fcoverage-compilation-dir=", "-ffile-compilation-dir="}) {
             if (argument.starts_with(option)) {
                 // Given nothing, Clang records the working directory.
@@ -1689,7 +1696,7 @@ bool coverageRecordsDirectory(const std::vector<std::string>& arguments) {
             }
         }
     }
-    return mapping && !relative;
+    return writesCoverageMapping(arguments) && !relative;
 }
 
 // The source files a Clang BMI was compiled from, as `clang -module-file-info` lists them: one

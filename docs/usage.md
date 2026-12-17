@@ -732,10 +732,10 @@ with it.
 - Clang's source-based coverage, `-fprofile-instr-generate[=<file>]` with `-fcoverage-mapping` and
   `-fcoverage-mcdc`, is cached as well, and writes nothing but the object. The object records the working
   directory, which is part of the key, and the names of the sources as the command spells them, which
-  `llvm-cov` reports: such a command is not relocated under `CPPMCACHE_BASEDIR`, so nothing is shared
-  between checkouts. With a relative `-fcoverage-compilation-dir=` (or `-ffile-compilation-dir=`), it is
-  relocated and shared like any other: the names are then relative, and `llvm-cov` is told the
-  directory with `-compilation-dir`. The options that read a profile (`-fprofile-instr-use=`,
+  `llvm-cov` reports: the paths of such a command are not rewritten under `CPPMCACHE_BASEDIR`. With a
+  relative `-fcoverage-compilation-dir=` (or `-ffile-compilation-dir=`) and `CPPMCACHE_BASEDIR`, the
+  working directory leaves the key: build directories share their objects, and so do checkouts if the
+  command names its files by relative paths. The options that read a profile (`-fprofile-instr-use=`,
   `-fprofile-use=`, `-fprofile-sample-use=`) are passed through.
 - `-MP` is cached too: the dependency file written on a hit has an empty rule for every header, as
   the compiler's does.

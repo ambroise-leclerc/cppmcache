@@ -85,6 +85,10 @@ build("${WRAPPER}" with-output passthrough)
 file(WRITE "${WORK_DIR}/user/clang++.cfg" "-DVALUE=\\\"dated\\\" -DWHEN=__DA" "TE__\n")
 build("${WRAPPER}" dated passthrough)
 
+# The relative directory of the file could be overridden by the command, which would not be seen.
+file(WRITE "${WORK_DIR}/user/clang++.cfg" "-DVALUE=\\\"covered\\\" -fprofile-instr-generate -fcoverage-mapping -fcoverage-compilation-dir=.\n")
+build("${WRAPPER}" covered passthrough)
+
 # The directory does not exist at first: a header that appears in it later must be seen.
 file(WRITE "${WORK_DIR}/user/clang++.cfg" "-I<CFGDIR>/include -I<CFGDIR>/fallback\n")
 file(WRITE "${WORK_DIR}/user/fallback/value.h" "#define VALUE \"fallback-header\"\n")
