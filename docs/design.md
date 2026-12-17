@@ -143,6 +143,23 @@ GCC's `std` module is 31 MB. Two things keep that cheap.
   produces are memoised as soon as cppmcache, which reads them to store them, finds them settled;
   a large one usually has by then, and the smaller ones cost little to hash again.
 
+**The inputs of an entry, together.** A hit of a unit that includes a few hundred headers would open the
+memo of each, and look for thousands of shadowing headers. Two kinds of memos of a match, in `inputs/`, spare
+it that:
+
+- *The places* where a header could shadow a dependency, under the paths and the digests of the
+  dependencies, the search path and the macros of the command. They do not depend on the dates of the
+  files, so a fresh build directory or a fresh checkout at the same path finds them. Most are in
+  directories that do not exist: only the highest of those is listed, and if it has been created since,
+  the places are worked out again. Nothing is filed for a command that may use a precompiled header, nor when
+  a symbolic link decided where a tested header would be.
+- *The state* of the dependencies, under the size and the date of each: that files in this state have the
+  digests the entry expects. It is filed once the digest of every dependency is itself memoised, and relies on
+  the same rule. The next hit in the same build directory asks the system for the state of each dependency and
+  opens none of their memos.
+
+They are compressed, and are the first to go when the cache is over its limit.
+
 ## Header shadowing
 
 Learning the inputs from what the compiler read has a blind spot. If a header is created later,

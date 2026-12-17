@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Ambroise Leclerc
 /**
  * @file Files.cppm
- * @brief File operations that the standard library cannot express: cloning, atomic appends, locks.
+ * @brief File operations that the standard library cannot express: cloning, atomic appends, locks, and
+ * what a file is in one call.
  */
 module;
 
@@ -11,8 +12,10 @@ module;
     #define NOMINMAX
     #include <windows.h>
 #else
+    #include <errno.h>
     #include <fcntl.h>
     #include <sys/file.h>
+    #include <sys/stat.h>
     #include <unistd.h>
     #if defined(__linux__)
         #include <linux/fs.h>
@@ -30,6 +33,59 @@ import std;
 namespace fs = std::filesystem;
 
 export namespace cppmcache {
+
+// What a path leads to, symbolic links followed, asked of the system once: a hit asks it of thousands
+// of paths, and std::filesystem makes one call for each answer.
+struct PathState {
+    enum class Kind { absent, regular, directory, other, unknown };  // unknown: it could not be inspected
+    Kind          kind     = Kind::unknown;
+    std::uint64_t size     = 0;
+    std::int64_t  modified = 0;  // in nanoseconds, on the scale of currentFileTime()
+};
+
+// The present time, as a file written now would be dated.
+std::int64_t currentFileTime() {
+#ifdef _WIN32
+    const auto now = fs::file_time_type::clock::now().time_since_epoch();
+#else
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+#endif
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+}
+
+PathState pathState(const std::string& path) {
+    PathState state;
+#ifdef _WIN32
+    std::error_code error;
+    const auto      status = fs::status(path, error);
+    if (status.type() == fs::file_type::not_found) {
+        state.kind = PathState::Kind::absent;
+    } else if (error) {
+        state.kind = PathState::Kind::unknown;
+    } else if (status.type() == fs::file_type::regular) {
+        state.size     = fs::file_size(path, error);
+        state.modified = std::chrono::duration_cast<std::chrono::nanoseconds>(fs::last_write_time(path, error).time_since_epoch()).count();
+        state.kind     = error ? PathState::Kind::unknown : PathState::Kind::regular;
+    } else {
+        state.kind = status.type() == fs::file_type::directory ? PathState::Kind::directory : PathState::Kind::other;
+    }
+#else
+    struct stat found{};
+    if (::stat(path.c_str(), &found) != 0) {
+        state.kind = errno == ENOENT || errno == ENOTDIR ? PathState::Kind::absent : PathState::Kind::unknown;
+        return state;
+    }
+    #ifdef __APPLE__
+    const auto& modified = found.st_mtimespec;
+    #else
+    const auto& modified = found.st_mtim;
+    #endif
+    state.kind     = S_ISREG(found.st_mode) ? PathState::Kind::regular : S_ISDIR(found.st_mode) ? PathState::Kind::directory : PathState::Kind::other;
+    state.size     = static_cast<std::uint64_t>(found.st_size);
+    state.modified = static_cast<std::int64_t>(modified.tv_sec) * 1'000'000'000 + modified.tv_nsec;
+#endif
+    return state;
+}
 
 // Creates `destination`, which must not exist, as a clone of `source`: a copy that shares the
 // source's data until either file is written, so that nothing is copied now. A hard link would

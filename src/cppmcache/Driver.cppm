@@ -1390,9 +1390,10 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
                                           const fs::path&                 cwd,
                                           const std::string&              source,
                                           const std::vector<std::string>& dependencies,
-                                          const std::vector<std::string>& probedNames  = {},
-                                          const std::vector<std::string>& quotedNames  = {},
-                                          std::set<std::string>*          testedPlaces = nullptr) {
+                                          const std::vector<std::string>& probedNames    = {},
+                                          const std::vector<std::string>& quotedNames    = {},
+                                          std::set<std::string>*          testedPlaces   = nullptr,
+                                          bool*                           resolvedOnDisk = nullptr) {
     // Every path is made comparable first: on Windows the compiler's report and the command line
     // do not spell a directory the same way.
     const auto absolute = [&](const std::string& path) {
@@ -1507,6 +1508,9 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
     const auto addProbe = [&](const fs::path& path) {
         addPlace(path);
         if (std::ranges::contains(path, fs::path{".."})) {
+            if (resolvedOnDisk != nullptr) {
+                *resolvedOnDisk = true;
+            }
             std::error_code error;
             if (const fs::path resolved = fs::weakly_canonical(path, error); !error) {
                 addPlace(resolved);

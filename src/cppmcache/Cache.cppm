@@ -1020,12 +1020,14 @@ std::vector<fs::path> precompiledHeaderCandidates(Context& context) {
 
 // The files that exist now where a header shadowing one of the entry's dependencies would be, in
 // the form a manifest records them. Nothing if the search path of the compiler is unknown, or if a
-// `__has_include` test could look where no candidate is; `obstacle` then says which.
+// `__has_include` test could look where no candidate is; `obstacle` then says which. `resolved` is set if
+// symbolic links decided of a place.
 std::optional<std::vector<std::string>> presentShadows(Context&               context,
                                                        const ManifestEntry&   entry,
                                                        Reason*                obstacle = nullptr,
                                                        std::vector<fs::path>* watched  = nullptr,
-                                                       std::set<std::string>* tested   = nullptr) {
+                                                       std::set<std::string>* tested   = nullptr,
+                                                       bool*                  resolved = nullptr) {
     const auto refuse = [&](std::string category, std::string detail = {}) -> std::optional<std::vector<std::string>> {
         if (obstacle != nullptr) {
             *obstacle = Reason{std::move(category), std::move(detail)};
@@ -1159,7 +1161,8 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             }
         }
     }
-    auto candidates = shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames, tested);
+    auto candidates =
+        shadowCandidates(*context.searchPath, userDirectories, context.cwd, context.invocation.source, headers, probedNames, quotedNames, tested, resolved);
     for (const auto& candidate : precompiledHeaderCandidates(context)) {
         // A directory there holds several precompiled headers, of which the compiler picks one.
         if (fs::is_directory(candidate, error)) {
@@ -1265,6 +1268,173 @@ std::optional<std::vector<std::pair<std::string, Digest>>> tidyConfigurations(Co
     return configurations;
 }
 
+// What decides where a header could shadow a dependency of an entry, as a key: the paths and the digests of
+// the dependencies, whose contents hold the names they test, the search path and the macros. The places
+// filed under it hold for every build that finds the same contents, whenever its files were written.
+std::string placesKey(Context& context, const ManifestEntry& entry) {
+    KeyHasher key;
+    key.field("cppmcache-places-1").field(context.manifestKey).field(context.cwd.generic_string()).field(context.baseDirectory.generic_string());
+    if (ensureSearchPath(context)) {
+        for (const auto& list : {std::cref(context.searchPath->quote), std::cref(context.searchPath->angle)}) {
+            key.field(std::to_string(list.get().size()));
+            for (const auto& directory : list.get()) {
+                key.field(directory);
+            }
+        }
+    }
+    // Those of CPPMCACHE_IGNORE_MACROS are not in the manifest key.
+    for (const auto& definition : context.invocation.macroDefinitions) {
+        key.field(definition);
+    }
+    key.field("dependencies");
+    for (const auto& dependency : entry.dependencies) {
+        key.field(dependency.path).field(dependency.digest.hash).field(dependency.recordedByBmi ? "1" : "0");
+    }
+    return key.finishHex();
+}
+
+// The dependencies of an entry as they are on disk: their sizes and dates, with the digests that `places`
+// holds. What is filed under this key says that files in this state have those digests, so that a hit
+// does not open the memo of each. Nothing if one is not there, and the entry then does not match.
+std::optional<std::string> stateKey(const Context& context, const ManifestEntry& entry, std::string_view places) {
+    KeyHasher key;
+    key.field("cppmcache-state-1").field(places);
+    for (const auto& dependency : entry.dependencies) {
+        // As the digest is asked for: `..` after a symbolic link is taken for what it is written as.
+        const PathState state = pathState(dependency.path.contains("..") ? absoluteNormal(context.cwd, dependency.path).string() : dependency.path);
+        if (state.kind != PathState::Kind::regular) {
+            return std::nullopt;
+        }
+        key.field(std::format("{} {}", state.size, state.modified));
+    }
+    return key.finishHex();
+}
+
+// The places where a header could shadow a dependency, as a memo. Most of them are in directories that do
+// not exist: `a<directory>` says that one, with all that would be below it, must still be absent. Of the
+// others, `d<directory>` is followed by an `n<name>` for each name sought there. Nothing if a place cannot
+// be written so.
+std::optional<std::string> encodePlaces(std::span<const fs::path> places) {
+    std::map<std::string, std::vector<std::string>> directories;
+    for (const auto& place : places) {
+        const std::string text      = place.generic_string();
+        const auto        separator = text.rfind('/');
+        if (separator == std::string::npos || text.contains('\n')) {
+            return std::nullopt;
+        }
+        directories[text.substr(0, separator)].push_back(text.substr(separator + 1));
+    }
+    std::unordered_map<std::string, bool> there;
+    const auto                            exists = [&](const std::string& directory) {
+        const auto [known, fresh] = there.try_emplace(directory, true);
+        if (fresh && directory.contains('/')) {
+            known->second = pathState(directory).kind == PathState::Kind::directory;
+        }
+        return known->second;
+    };
+    std::set<std::string> absent;
+    std::string           encoded;
+    for (const auto& [directory, names] : directories) {
+        if (exists(directory)) {
+            encoded += "d" + directory + "\n";
+            for (const auto& name : names) {
+                encoded += "n" + name + "\n";
+            }
+            continue;
+        }
+        // The highest directory that is not there: the root of a path always counts as there.
+        std::string top = directory;
+        for (std::string above = top.substr(0, top.rfind('/')); !exists(above); above = above.substr(0, above.rfind('/'))) {
+            top = above;
+        }
+        absent.insert(std::move(top));
+    }
+    for (const auto& directory : absent) {
+        encoded += "a" + directory + "\n";
+    }
+    return encoded + "end\n";
+}
+
+// The places of such a memo where a file is, in the form a manifest records them: what presentShadows()
+// would find. Nothing if a directory was created since, if a place cannot be inspected, or if the memo is
+// not whole: the places are then worked out again.
+std::optional<std::vector<std::string>> occupiedPlaces(const Context& context, std::string_view encoded) {
+    if (!encoded.ends_with("end\n")) {
+        return std::nullopt;
+    }
+    encoded.remove_suffix(4);
+    std::vector<std::string> present;
+    std::string              path;
+    std::size_t              length = 0;  // of the directory at the start of `path`
+    while (!encoded.empty()) {
+        const auto             end  = encoded.find('\n');
+        const std::string_view line = encoded.substr(0, end);
+        if (end == std::string_view::npos || line.empty()) {
+            return std::nullopt;
+        }
+        encoded.remove_prefix(end + 1);
+        const std::string_view text = line.substr(1);
+        switch (line.front()) {
+            case 'a':
+                // A file of that name holds nothing either.
+                if (const auto kind = pathState(std::string{text}).kind; kind == PathState::Kind::directory || kind == PathState::Kind::unknown) {
+                    return std::nullopt;
+                }
+                break;
+            case 'd':
+                path = text;
+                path.push_back('/');
+                length = path.size();
+                break;
+            case 'n': {
+                path.resize(length);
+                path            += text;
+                const auto state = pathState(path);
+                if (state.kind == PathState::Kind::unknown) {
+                    return std::nullopt;
+                }
+                if (state.kind == PathState::Kind::regular) {
+                    present.push_back(context.storedPath(path));
+                }
+                break;
+            }
+            default:
+                return std::nullopt;
+        }
+    }
+    std::ranges::sort(present);
+    return present;
+}
+
+// Files that the dependencies of an entry have the digests it expects for as long as their sizes and dates
+// are those of `key`: only if the digest of each is memoised, and if none changed since its state was taken.
+void rememberState(Context& context, const ManifestEntry& entry, std::string_view places, const std::string& key) {
+    if (std::ranges::all_of(entry.dependencies,
+                            [&](const auto& dependency) {
+                                return context.store.memoised(absoluteNormal(context.cwd, dependency.path));
+                            })
+        && stateKey(context, entry, places) == key) {
+        context.store.inputsPut(key, "same");
+    }
+}
+
+// Files the places that presentShadows() worked out, if the contents it read are those of the entry. Not for
+// a command that may use a precompiled header: the compiler picks one in a directory at such a place, which
+// presentShadows() refuses.
+void rememberPlaces(Context& context, const ManifestEntry& entry, const std::string& key, std::span<const fs::path> places) {
+    const auto source = context.store.fileInfo(context.sourceAbsolute);
+    if (!source || source->digest != context.sourceDigest || !precompiledHeaderCandidates(context).empty()
+        || !std::ranges::all_of(entry.dependencies, [&](const auto& dependency) {
+               const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
+               return info && info->digest == dependency.digest;
+           })) {
+        return;
+    }
+    if (const auto encoded = encodePlaces(places)) {
+        context.store.inputsPut(key, *encoded);
+    }
+}
+
 // Whether a manifest entry describes the current state of the files.
 bool entryMatches(Context& context, const ManifestEntry& entry) {
     // An entry made before the name of the provided module was recorded cannot write the
@@ -1282,7 +1452,16 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
             return false;
         }
     }
-    for (const auto& dependency : entry.dependencies) {
+    // A file is read once, and every question about it has the same answer.
+    const auto        held   = context.store.holdInfos();
+    const std::string places = placesKey(context, entry);
+    const auto        state  = stateKey(context, entry, places);
+    if (!state) {
+        return false;
+    }
+    // Once the files were found in this state, they are not looked at one by one.
+    const bool same = context.store.inputsGet(*state).has_value();
+    for (const auto& dependency : same ? std::span<const ManifestEntry::Dependency>{} : std::span{entry.dependencies}) {
         const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
         if (!info || info->digest != dependency.digest) {
             return false;
@@ -1312,13 +1491,29 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
     // Every recorded file is unchanged. A header created since, earlier in the search order, would
     // still change what the compiler reads, and a tested header created or removed would change the
     // result of the test: the entry is only valid if exactly the recorded files exist there.
-    const auto present = presentShadows(context, entry);
+    const auto            filed   = context.store.inputsGet(places);
+    auto                  present = filed ? occupiedPlaces(context, *filed) : std::nullopt;
+    const bool            known   = present.has_value();
+    std::vector<fs::path> watched;
+    bool                  resolved = false;
+    if (!known) {
+        present = presentShadows(context, entry, nullptr, &watched, nullptr, &resolved);
+    }
     if (!present) {
         return false;
     }
-    auto known = entry.knownShadows;
-    std::ranges::sort(known);
-    return *present == known;
+    auto recorded = entry.knownShadows;
+    std::ranges::sort(recorded);
+    if (*present != recorded) {
+        return false;
+    }
+    if (!known && !resolved) {
+        rememberPlaces(context, entry, places, watched);
+    }
+    if (!same) {
+        rememberState(context, entry, places, *state);
+    }
+    return true;
 }
 
 // Restores the outputs recorded for a matching entry. What the local store lacks is fetched from

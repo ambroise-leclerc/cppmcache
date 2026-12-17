@@ -781,6 +781,46 @@ const speclab::Register evictionOrder{
             .Execute();
     }};
 
+const speclab::Register shortcutsEvicted{"Storage: the memos of a match are compressed, and go before any result", "unit,store,eviction", [] {
+                                             return speclab::Test<EvictionSandbox>("STORE-032")
+                                                 .Given("an old result, and a memo used since",
+                                                        [](EvictionSandbox& sandbox) {
+                                                            auto& store         = sandbox.store;
+                                                            sandbox.ownOldest   = store.casPut(std::string(1000, 'a'));
+                                                            sandbox.oldest      = storeEntry(store, "oldest", {sandbox.ownOldest}, std::chrono::hours{3});
+                                                            const std::string k = digestOf("key").hash;
+                                                            std::string       places;
+                                                            for (int i = 0; i < 200; ++i) {
+                                                                places += std::format("a/a/directory/that/does/not/exist/{}\n", i);
+                                                            }
+                                                            const auto before = store.usage().first;
+                                                            store.inputsPut(k, places);
+                                                            Checks checks;
+                                                            checks.expect(store.inputsGet(k) == places, "read back");
+                                                            checks.expect((store.usage().first - before) * 4 < places.size(), "compressed");
+                                                            // One that does not shrink, to take room.
+                                                            std::string noise(1500, 'x');
+                                                            std::ranges::generate(noise, [random = std::mt19937{1}]() mutable {
+                                                                return static_cast<char>(random() & 0xFF);
+                                                            });
+                                                            store.inputsPut(digestOf("other").hash, noise);
+                                                            checks.expect(store.inputsGet(digestOf("other").hash) == noise, "as it is");
+                                                            checks.raise();
+                                                        })
+                                                 .When("there is room for the result only",
+                                                       [](EvictionSandbox& sandbox) {
+                                                           sandbox.eviction = sandbox.store.cleanup(sandbox.store.usage().first - 100).value();
+                                                       })
+                                                 .Then("the memo is gone",
+                                                       [](EvictionSandbox& sandbox) {
+                                                           Checks checks;
+                                                           checks.expect(sandbox.store.actionGet(sandbox.oldest).has_value(), "the result is kept");
+                                                           checks.expect(!sandbox.store.inputsGet(digestOf("other").hash), "the memo is not");
+                                                           checks.raise();
+                                                       })
+                                                 .Execute();
+                                         }};
+
 const speclab::Register blobReused{"Storage: a blob stored again is touched, so that an eviction in progress spares it", "unit,store,eviction", [] {
                                        return speclab::Test<EvictionSandbox>("STORE-020")
                                            .Given("a blob stored an hour ago",
