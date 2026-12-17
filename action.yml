@@ -29,6 +29,13 @@ inputs:
       commit of a release, from that commit. "auto" checks where gh can, and otherwise warns that it
       did not; "required" fails there instead; "false" does not check.
     default: auto
+  on-download-failure:
+    description: >-
+      What to do when GitHub still answers with a transient error after several attempts: "fail", or
+      "continue" to let the job go on without cppmcache. The output path is then empty, so that
+      -DCMAKE_CXX_COMPILER_LAUNCHER given that output builds without a launcher. A release that does not
+      exist, a digest that does not match and a provenance that cannot be shown always fail.
+    default: fail
   cache:
     description: Keep the cache directory between workflow runs with actions/cache ("true" or "false").
     default: "true"
@@ -82,10 +89,12 @@ inputs:
 
 outputs:
   version:
-    description: The version that was installed.
+    description: The version that was installed. Empty when on-download-failure let the job go on without it.
     value: ${{ steps.install.outputs.version }}
   path:
-    description: Full path of the cppmcache executable, for CMAKE_CXX_COMPILER_LAUNCHER.
+    description: >-
+      Full path of the cppmcache executable, for CMAKE_CXX_COMPILER_LAUNCHER. Empty when
+      on-download-failure let the job go on without it.
     value: ${{ steps.install.outputs.path }}
   cache-directory:
     description: The cache directory (CPPMCACHE_DIR).
@@ -113,6 +122,7 @@ runs:
         CPPMCACHE_SETUP_MAX_SIZE: ${{ inputs.max-size }}
         CPPMCACHE_SETUP_TOKEN: ${{ inputs.token }}
         CPPMCACHE_SETUP_VERIFY: ${{ inputs.verify-provenance }}
+        CPPMCACHE_SETUP_ON_FAILURE: ${{ inputs.on-download-failure }}
         # The release this action belongs to, which each release sets (tools/check_action_version.py).
         CPPMCACHE_SETUP_RELEASE: "0.7.0"
         # Given through env: in a composite action, this context is only right there.
@@ -120,6 +130,28 @@ runs:
       run: |
         set -euo pipefail
         repository="ambroise-leclerc/cppmcache"
+
+        case "$CPPMCACHE_SETUP_ON_FAILURE" in
+          fail|continue) ;;
+          *) echo "::error::on-download-failure is '${CPPMCACHE_SETUP_ON_FAILURE}': give fail or continue."; exit 1 ;;
+        esac
+
+        # fetch <url> <file> [curl options...]. Without cppmcache, the step ends with success and sets no
+        # output, and the next ones are skipped.
+        fetch() {
+          local status=0
+          bash "${GITHUB_ACTION_PATH}/setup/download.sh" "$@" || status=$?
+          if [ "$status" = 0 ]; then return; fi
+          # 75: the errors met may be transient. Any other status is an error in what was asked.
+          if [ "$status" = 75 ] && [ "$CPPMCACHE_SETUP_ON_FAILURE" = "continue" ]; then
+            echo "::warning::cppmcache could not be downloaded: this job goes on without it (on-download-failure: continue)."
+            exit 0
+          fi
+          if [ "$status" = 75 ]; then
+            echo "::error::$1 cannot be downloaded. The error may be transient: run the job again, or let it go on without a cache with on-download-failure: continue."
+          fi
+          exit 1
+        }
 
         case "${RUNNER_OS}-${RUNNER_ARCH}" in
           Linux-X64)   platform="linux-x86_64";   archive="tar.gz"; executable="cppmcache" ;;
@@ -138,9 +170,13 @@ runs:
           echo "::error::sha256sums pins the digests of one release: give version as well, not \"latest\"."
           exit 1
         fi
+        download="${RUNNER_TEMP}/cppmcache-download"
+        rm -rf "$download"
+        mkdir -p "$download"
         if [ "$version" = "latest" ]; then
-          version="$(curl -fsSL -H "Authorization: Bearer ${CPPMCACHE_SETUP_TOKEN}" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${repository}/releases/latest" | sed -n 's/^ *"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)"
+          fetch "https://api.github.com/repos/${repository}/releases/latest" "${download}/latest.json" \
+            -H "Authorization: Bearer ${CPPMCACHE_SETUP_TOKEN}" -H "Accept: application/vnd.github+json"
+          version="$(sed -n 's/^ *"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' "${download}/latest.json" | head -1)"
           if [ -z "$version" ]; then
             echo "::error::Could not determine the latest release of ${repository}."
             exit 1
@@ -158,15 +194,12 @@ runs:
 
         name="cppmcache-${version}-${platform}"
         base_url="https://github.com/${repository}/releases/download/v${version}"
-        download="${RUNNER_TEMP}/cppmcache-download"
-        rm -rf "$download"
-        mkdir -p "$download"
         # The token serves to look up the latest release and, through gh, to read the attestation of
         # the archive. Nothing downloaded may see it.
         token="$CPPMCACHE_SETUP_TOKEN"
         unset CPPMCACHE_SETUP_TOKEN
 
-        curl -fsSL -o "${download}/${name}.${archive}" "${base_url}/${name}.${archive}"
+        fetch "${base_url}/${name}.${archive}" "${download}/${name}.${archive}"
         # The archive must be the one the caller pinned or, failing that, the one the release lists.
         # A caller's digests are the stronger check: SHA256SUMS comes from the same release as the
         # archive, so replacing both together would pass it. Either way the comparison is made
@@ -175,7 +208,7 @@ runs:
           printf '%s\n' "$CPPMCACHE_SETUP_SHA256SUMS" | tr -d '\r' > "${download}/SHA256SUMS"
           source_of_digest="the sha256sums input"
         else
-          curl -fsSL -o "${download}/SHA256SUMS" "${base_url}/SHA256SUMS"
+          fetch "${base_url}/SHA256SUMS" "${download}/SHA256SUMS"
           source_of_digest="the release's SHA256SUMS"
         fi
         expected="$(sed -n "s/^ *\([0-9a-f]\{64\}\)  ${name}\.${archive} *\$/\1/p" "${download}/SHA256SUMS")"
@@ -246,7 +279,7 @@ runs:
     # actions/cache saves in its post step, which a later step cannot prevent.
     - name: Choose the key of the cache and whether this run saves it
       id: policy
-      if: inputs.cache == 'true'
+      if: inputs.cache == 'true' && steps.install.outputs.path != ''
       shell: bash
       env:
         CPPMCACHE_SETUP_SAVE: ${{ inputs.save }}
@@ -311,7 +344,9 @@ runs:
 
     - name: Restore the cache directory
       id: restore
-      if: inputs.cache == 'true' && (steps.policy.outputs.saves != 'true' || inputs.explicit-save == 'true')
+      if: >-
+        inputs.cache == 'true' && steps.install.outputs.path != '' &&
+        (steps.policy.outputs.saves != 'true' || inputs.explicit-save == 'true')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/cppmcache-cache
@@ -319,7 +354,8 @@ runs:
         restore-keys: ${{ steps.policy.outputs.key }}
 
     # What the save action needs, when it does the saving. It reads them from the environment: a step
-    # cannot see the outputs of an earlier action whose id it was not given.
+    # cannot see the outputs of an earlier action whose id it was not given. Also without cppmcache: the
+    # save action then finds that this run saves nothing, instead of nothing at all.
     - name: Tell the save action what to save
       if: inputs.cache == 'true' && inputs.explicit-save == 'true'
       shell: bash
@@ -338,7 +374,7 @@ runs:
     # that stores something evicts as needed, so the saved cache stays within the limit as well.
     # cppmcache evicts since 0.4.0; an older one is left as it is.
     - name: Bring the restored cache within its limit
-      if: inputs.cache == 'true'
+      if: inputs.cache == 'true' && steps.install.outputs.path != ''
       shell: bash
       env:
         CPPMCACHE_SETUP_INSTALLED: ${{ steps.install.outputs.version }}
@@ -355,6 +391,6 @@ runs:
     # The counters live in the cache directory, and come back with it. Reset after the cleanup, so that
     # what it evicted from the restored cache is not counted as this job's.
     - name: Reset the statistics
-      if: inputs.zero-stats == 'true'
+      if: inputs.zero-stats == 'true' && steps.install.outputs.path != ''
       shell: bash
       run: cppmcache --zero-stats

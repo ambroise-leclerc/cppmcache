@@ -52,6 +52,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   and of them the earliest, so that a build slightly larger than the limit keeps most of its hits.
   `--cleanup` marks the start of a build. `-s` says when the limit is too low; `--print-stats` has the
   new names `evicted`, `evicted_bytes` and `evicted_current_build`, and the log an `evicted` line.
+- The setup action tries its downloads again after an error that may be transient. The new input
+  `on-download-failure: continue` lets the job go on without cppmcache when they all failed: the
+  outputs are then empty.
 - `-s` shows since when it counts, and `--print-stats` has a new name, `stats_zeroed`.
 
 ## 0.7.0
