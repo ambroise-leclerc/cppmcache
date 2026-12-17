@@ -64,6 +64,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - New: clang-tidy is cached when cppmcache stands in front of it
   (`CMAKE_CXX_CLANG_TIDY="cppmcache;clang-tidy-21"`). It was passed through. Each analysis is counted as
   a call, hit or miss, in the statistics.
+- A hit of a unit that reads many headers takes a fraction of the time it did, from the second one on for
+  the same files: their state is looked at together.
 - `-s` shows since when it counts, and `--print-stats` has a new name, `stats_zeroed`.
 
 ## 0.7.0
