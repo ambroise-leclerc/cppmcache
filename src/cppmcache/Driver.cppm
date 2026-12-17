@@ -25,8 +25,9 @@ constexpr bool msvcSyntax(CompilerKind kind) {
 
 // A scan for module dependencies, which preprocesses and writes what a unit provides and imports:
 // GCC's `-E -fdeps-format=`, MSVC's `/scanDependencies`, or clang-scan-deps in front of a Clang
-// command.
-enum class Scan { none, gcc, clang, msvc };
+// command. clang-tidy in front of one is treated alike: it reads what the compilation reads, and writes
+// what it finds on its standard output.
+enum class Scan { none, gcc, clang, msvc, tidy };
 
 // Recognises the compiler family from its name (g++, x86_64-linux-gnu-g++-16, clang++-21, cl.exe,
 // clang-cl…).
