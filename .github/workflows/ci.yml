@@ -945,6 +945,52 @@ jobs:
             exit 1
           fi
 
+      # GitHub cannot be reached, through a proxy that is not there: the job goes on if it was told to,
+      # the save action included, and fails otherwise.
+      - name: Install cppmcache without reaching GitHub
+        if: steps.release.outputs.exists == 'true'
+        id: unreachable
+        uses: ./
+        env:
+          https_proxy: http://127.0.0.1:9
+          CPPMCACHE_SETUP_ATTEMPTS: "2"
+          CPPMCACHE_SETUP_RETRY_SECONDS: "0"
+        with:
+          version: ${{ steps.release.outputs.version }}
+          explicit-save: "true"
+          save: always
+          on-download-failure: continue
+
+      - name: Save no cache without cppmcache
+        if: steps.release.outputs.exists == 'true'
+        uses: ./save
+
+      - name: Install cppmcache without reaching GitHub, by default
+        if: steps.release.outputs.exists == 'true'
+        id: unreachable-default
+        continue-on-error: true
+        uses: ./
+        env:
+          https_proxy: http://127.0.0.1:9
+          CPPMCACHE_SETUP_ATTEMPTS: "2"
+          CPPMCACHE_SETUP_RETRY_SECONDS: "0"
+        with:
+          version: ${{ steps.release.outputs.version }}
+          cache: "false"
+
+      - name: Check what the action did without reaching GitHub
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        env:
+          INSTALLED_PATH: ${{ steps.unreachable.outputs.path }}
+          SAVES: ${{ steps.unreachable.outputs.saves }}
+          DEFAULT_OUTCOME: ${{ steps.unreachable-default.outcome }}
+        run: |
+          set -euo pipefail
+          test -z "$INSTALLED_PATH"
+          test -z "$SAVES"
+          test "$DEFAULT_OUTCOME" = "failure"
+
       # Some Windows images have no unzip in Git's bash. Take it away from this disposable runner,
       # so that the action's other way of extracting the archive is exercised rather than assumed.
       - name: Remove unzip from the runner

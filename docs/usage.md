@@ -22,6 +22,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 | `version`        | the release of the action  | version to install, such as `0.7.0`, or `latest`               |
 | `sha256sums`     | empty                      | digests the archive must match, in `SHA256SUMS` format         |
 | `verify-provenance` | `auto`                  | check that the Release workflow built the archive: `auto`, `required` or `false` |
+| `on-download-failure` | `fail`                | after several attempts, `fail`, or `continue` without cppmcache, see below |
 | `cache`          | `true`                     | restore the cache directory with `actions/cache`, and save it if `save` allows |
 | `save`           | the default branch         | which runs save the cache: `always`, `never`, or the name of a branch |
 | `explicit-save`  | `false`                    | leave the saving to `ambroise-leclerc/cppmcache/save`, see below |
@@ -36,6 +37,23 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
 `CPPMCACHE_COMPILERCHECK=content` for the following steps. Its outputs are `version`, `path`,
 `cache-directory`, `cache-key` and `saves`.
 
+- **When GitHub does not answer.** A download that meets an error that may be transient (a 5xx, a 429, a
+  connection that is refused, reset or cut) is tried five times, over half a minute. The job then
+  fails, or, with `on-download-failure: continue`, goes on without cppmcache and with a warning: the
+  output `path` is empty, and a build given that output has no launcher.
+
+  ```yaml
+  - uses: ambroise-leclerc/cppmcache@v0.8.0
+    id: cppmcache
+    with:
+      on-download-failure: continue
+  - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=${{ steps.cppmcache.outputs.path }}
+  - run: cppmcache -s
+    if: ${{ !cancelled() && steps.cppmcache.outputs.path != '' }}
+  ```
+
+  A release that does not exist, a digest that does not match and a provenance that cannot be shown
+  fail whatever this input says.
 - **What is saved, and when.** Every run restores the most recent cache saved under its key that
   GitHub lets it see: a pull request sees those of its own branch and of the branch it targets. By
   default only the runs of the default branch save one, so pull requests use what it saved and add
