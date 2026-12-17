@@ -176,4 +176,22 @@ std::vector<std::string> llvmLibraries(std::string_view executable) {
     return names;
 }
 
+// The files that the loader of Linux says it would load for a program, when LD_TRACE_LOADED_OBJECTS is set:
+// `libLLVM.so.20.1 => /usr/lib/libLLVM.so.20.1 (0x…)`, one per line.
+std::map<std::string, std::string> tracedLibraries(std::string_view report) {
+    constexpr std::string_view         arrow = " => ";
+    std::map<std::string, std::string> libraries;
+    for (const auto part : std::views::split(report, '\n')) {
+        const std::string_view line{part.begin(), part.end()};
+        const auto             first = line.find_first_not_of(" \t");
+        const auto             at    = line.find(arrow);
+        const auto             end   = line.rfind(" (");
+        if (first == std::string_view::npos || at == std::string_view::npos || end == std::string_view::npos || end <= at + arrow.size()) {
+            continue;
+        }
+        libraries.emplace(line.substr(first, at - first), line.substr(at + arrow.size(), end - at - arrow.size()));
+    }
+    return libraries;
+}
+
 }  // namespace cppmcache

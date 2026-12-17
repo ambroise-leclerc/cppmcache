@@ -107,22 +107,27 @@ const speclab::Register tidyPlaces{
             .Execute();
     }};
 
-const speclab::Register tidyLibraries{"Tidy: the libraries of LLVM that the tool loads", "unit,tidy", [] {
-                                          return speclab::Test("TIDY-004")
-                                              .Then("a name that stands alone in the executable is one, and text is not",
-                                                    [] {
-                                                        using namespace std::string_view_literals;
-                                                        constexpr auto executable = "\x7f"
-                                                                                    "ELF\0libc.so.6\0libclang-cpp.so.20.1\0libLLVM.so.20.1\0libLLVM.so.20.1\0"
-                                                                                    "cannot load libLLVM.so now\0@rpath/libLLVM.dylib\0libLLVM\0"sv;
-                                                        Checks         checks;
-                                                        checks.expect(llvmLibraries(executable)
-                                                                          == Arguments{"libLLVM.dylib", "libLLVM.so.20.1", "libclang-cpp.so.20.1"},
-                                                                      "names");
-                                                        checks.expect(llvmLibraries("a static one\0"sv).empty(), "none");
-                                                        checks.raise();
-                                                    })
-                                              .Execute();
-                                      }};
+const speclab::Register tidyLibraries{
+    "Tidy: the libraries of LLVM that the tool loads",
+    "unit,tidy",
+    [] {
+        return speclab::Test("TIDY-004")
+            .Then("a name that stands alone in the executable is one, and text is not",
+                  [] {
+                      using namespace std::string_view_literals;
+                      constexpr auto executable = "\x7f"
+                                                  "ELF\0libc.so.6\0libclang-cpp.so.20.1\0libLLVM.so.20.1\0libLLVM.so.20.1\0"
+                                                  "cannot load libLLVM.so now\0@rpath/libLLVM.dylib\0libLLVM\0"sv;
+                      Checks         checks;
+                      checks.expect(llvmLibraries(executable) == Arguments{"libLLVM.dylib", "libLLVM.so.20.1", "libclang-cpp.so.20.1"}, "names");
+                      checks.expect(llvmLibraries("a static one\0"sv).empty(), "none");
+                      const auto traced = tracedLibraries("\tlinux-vdso.so.1 (0x00007ffd)\n"
+                                                          "\tlibLLVM.so.20.1 => /opt/a b/libLLVM.so.20.1 (0x00007f5e)\n"
+                                                          "\tlibz.so.1 => not found\n");
+                      checks.expect(traced.size() == 1 && traced.at("libLLVM.so.20.1") == "/opt/a b/libLLVM.so.20.1", "the file that the loader takes");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
 
 }  // namespace

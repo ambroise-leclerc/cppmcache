@@ -2616,12 +2616,35 @@ std::expected<std::string, Reason> tidyIdentity(Store& store, const fs::path& pr
             }
         }
     }
+    std::map<std::string, std::string> traced;
+#ifdef __linux__
+    // The loader itself says which files it takes, those that a library brings included. It is asked each
+    // time, which costs two milliseconds: a library that appears in a directory it searches earlier changes
+    // nothing that a memo could be filed under.
+    if (!names->empty()) {
+        const fs::path captured = store.temporaryFile(".out");
+        const fs::path errors   = store.temporaryFile(".err");
+        executeCaptured({"env", "LD_TRACE_LOADED_OBJECTS=1", real.string()}, captured, errors);
+        traced = tracedLibraries(readFile(captured).value_or(""));
+        fs::remove(captured, error);
+        fs::remove(errors, error);
+    }
+    for (const auto& [name, file] : traced) {
+        const auto library = store.fileInfo(file);
+        if (!library) {
+            return std::unexpected{
+                Reason{"a library of clang-tidy was not found", name}
+            };
+        }
+        identity.field(name).field(file).field(library->digest.hash);
+    }
+#endif
     for (const auto line : std::views::split(std::string_view{*names}, '\n')) {
         const std::string name{line.begin(), line.end()};
         if (name.empty()) {
             continue;
         }
-        bool found = false;
+        bool found = traced.contains(name);
         for (const auto& directory : directories) {
             const fs::path file = fs::canonical(directory / name, error);
             if (const auto library = error ? std::nullopt : store.fileInfo(file)) {
