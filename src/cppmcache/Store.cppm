@@ -1182,6 +1182,23 @@ public:
         return stamp;
     }
 
+    // Whether the digest of a file in its present state is memoised: no later content can then have the
+    // same size and date (see fileInfo()).
+    bool memoised(const fs::path& path) const {
+        const auto      stamp = fileStamp(path);
+        std::error_code error;
+        return stamp && fs::is_regular_file(stamp->memo, error);
+    }
+
+    // What a lookup found about a set of files, under a key that holds the state of each: filed with
+    // the digests of files, which it stands for.
+    std::optional<std::string> inputsGet(std::string_view key) const {
+        return readFile(shard("stat", key));
+    }
+    void inputsPut(std::string_view key, std::string_view found) {
+        writeAtomic(shard("stat", key), found);
+    }
+
     // Digest of a file's content, memoised by (path, size, modification time).
     //
     // A memo is only written for content read between two identical stamps of a file that was older
