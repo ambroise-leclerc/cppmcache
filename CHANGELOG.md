@@ -55,6 +55,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - The setup action tries its downloads again after an error that may be transient. The new input
   `on-download-failure: continue` lets the job go on without cppmcache when they all failed: the
   outputs are then empty.
+- New: the input `restore` of the setup action. With `false`, the job starts from an empty cache
+  directory, and still saves it if `save` allows.
 - `-s` shows since when it counts, and `--print-stats` has a new name, `stats_zeroed`.
 
 ## 0.7.0

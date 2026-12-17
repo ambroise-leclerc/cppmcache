@@ -24,6 +24,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 | `verify-provenance` | `auto`                  | check that the Release workflow built the archive: `auto`, `required` or `false` |
 | `on-download-failure` | `fail`                | after several attempts, `fail`, or `continue` without cppmcache, see below |
 | `cache`          | `true`                     | restore the cache directory with `actions/cache`, and save it if `save` allows |
+| `restore`        | `true`                     | restore the most recent cache; `false` starts from an empty one, see below |
 | `save`           | the default branch         | which runs save the cache: `always`, `never`, or the name of a branch |
 | `explicit-save`  | `false`                    | leave the saving to `ambroise-leclerc/cppmcache/save`, see below |
 | `max-size`       | `1G`                       | sets `CPPMCACHE_MAXSIZE`; empty for cppmcache's default, `5G`  |
@@ -78,6 +79,25 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   no hit served by the remote cache (`skip-unchanged: false` saves all the same). Saving right after
   the build also makes the cache available to the runs that start while the tests
   run. The save action saves nothing for a run that `save` does not allow.
+- **A default branch that compiles everything.** Where the binaries of the default branch must hold no
+  object that came from a cache, its runs can still fill the cache of the pull requests (from 0.8.0):
+
+  ```yaml
+  env:
+    ON_DEFAULT_BRANCH: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+  steps:
+    - uses: ambroise-leclerc/cppmcache@v0.8.0
+      with:
+        restore: ${{ env.ON_DEFAULT_BRANCH != 'true' }}
+    - run: cmake --build build
+      env:
+        CPPMCACHE_RECACHE: ${{ env.ON_DEFAULT_BRANCH }}
+  ```
+
+  `CPPMCACHE_RECACHE` is what guarantees it: every unit is compiled, whatever the local or the remote
+  cache holds. `restore: false` spares a download that nothing would read, and keeps the entries of
+  units that have changed since out of what is saved: the cache then holds one build, instead of
+  growing up to `max-size`. The key is the same, so that pull requests restore it as usual.
 - **Superseded caches.** Every run that saves adds an entry, and only the newest one of a key is
   restored: the older ones count against the repository's limit (10 GB by default) until GitHub
   evicts them, and that eviction can remove caches still in use. The prune action (from 0.8.0) keeps
@@ -469,6 +489,9 @@ cache of the setup action. Keep it so. In particular:
 - Do not give the credentials of a writing account to a job that runs the code of a pull request,
   which includes `pull_request_target` and `workflow_run` workflows that check it out: the code can
   read them, and publish what it likes.
+- A default branch that compiles everything, with `CPPMCACHE_RECACHE=1` and the `restore: false` of the
+  setup action ([above](#in-github-actions)), puts no object of a cache into what it builds, while the
+  pull requests still get their hits.
 - With the setup action, `save` defaults to the default branch: the runs of pull requests restore
   the cache and never save one. Do not set `save: always` on a repository that builds code from
   forks, because then a pull request can store a cache that the next run of another branch
