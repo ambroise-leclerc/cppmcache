@@ -470,6 +470,12 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
             invocation.keyArguments.push_back(argument);
             continue;
         }
+        // Clang's source-based coverage instruments the object and writes nothing beside it: the program
+        // writes the profile. The other options of the prefix may read one.
+        if (clang && (argument == "-fprofile-instr-generate" || argument.starts_with("-fprofile-instr-generate="))) {
+            invocation.keyArguments.push_back(argument);
+            continue;
+        }
         if (argument == "-gsplit-dwarf" || (clang && (argument == "-gsplit-dwarf=split" || argument == "-gsplit-dwarf=single"))) {
             invocation.splitDwarf       = argument != "-gsplit-dwarf=single";
             invocation.splitDwarfSingle = argument == "-gsplit-dwarf=single";
@@ -1665,6 +1671,34 @@ bool requestsDebugInformation(const std::vector<std::string>& keyArguments) {
     return debug;
 }
 
+// Whether a Clang command writes a coverage mapping, which holds the paths of the sources as the command
+// spells them: llvm-cov reports those.
+bool writesCoverageMapping(const std::vector<std::string>& arguments) {
+    bool mapping = false;
+    for (const auto& argument : arguments) {
+        if (argument == "-fcoverage-mapping" || argument == "-fno-coverage-mapping") {
+            mapping = argument == "-fcoverage-mapping";
+        }
+    }
+    return mapping;
+}
+
+// Whether that mapping records the working directory: it does unless the command gives another
+// compilation directory, relative to where the program is examined.
+bool coverageRecordsDirectory(const std::vector<std::string>& arguments) {
+    bool relative = false;
+    for (const auto& argument : arguments) {
+        for (const std::string_view option : {"-fcoverage-compilation-dir=", "-ffile-compilation-dir="}) {
+            if (argument.starts_with(option)) {
+                // Given nothing, Clang records the working directory.
+                const fs::path directory{argument.substr(option.size())};
+                relative = !directory.empty() && !directory.is_absolute();
+            }
+        }
+    }
+    return writesCoverageMapping(arguments) && !relative;
+}
+
 // The source files a Clang BMI was compiled from, as `clang -module-file-info` lists them: one
 // `Input file: <path>` line each, with ` [System]` after a system header.
 std::vector<std::string> parseModuleFileInputs(std::string_view text) {
@@ -1719,7 +1753,7 @@ std::vector<std::string> parseModuleFileImports(std::string_view text) {
 
 // Whether the outputs of a command embed the working directory, which then has to stay in the key
 // even when the paths of the command are relocatable: debug information records it, unless a prefix
-// map rewrites it or Clang is told another compilation directory.
+// map rewrites it or Clang is told another compilation directory, and so does a coverage mapping.
 bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& keyArguments, const fs::path& cwd = {}) {
     if (msvcSyntax(kind)) {
         // clang-cl also takes Clang's -g, which writes CodeView as /Z7 does.
@@ -1728,6 +1762,9 @@ bool embedsWorkingDirectory(CompilerKind kind, const std::vector<std::string>& k
                                        return argument == "/Z7" || argument == "-Z7" || argument == "/Zi" || argument == "/FC" || argument == "-FC";
                                    })
                || (kind == CompilerKind::clangCl && requestsDebugInformation(keyArguments));
+    }
+    if (kind == CompilerKind::clang && coverageRecordsDirectory(keyArguments)) {
+        return true;
     }
     bool        debugInformation = false;
     bool        rewritten        = false;

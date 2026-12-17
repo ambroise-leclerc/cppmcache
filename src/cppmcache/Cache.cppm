@@ -896,7 +896,7 @@ std::expected<ClangConfiguration, Reason> clangConfiguration(Context& context, c
     if (read.object != parse({}).object || !read.moduleFiles.empty() || !read.moduleOutput.empty() || !read.forcedIncludes.empty()
         || !read.includedPrecompiledHeaders.empty() || !read.depfile.empty() || read.writesPrecompiledHeader || read.splitDwarf || read.splitDwarfSingle
         || read.coverageData || read.coverageNotes || read.systemHeadersOmitted || std::ranges::any_of(read.keyArguments, namesNativeProcessor)
-        || requestsDebugInformation(read.keyArguments)) {
+        || requestsDebugInformation(read.keyArguments) || std::ranges::contains(read.keyArguments, std::string{"-fcoverage-mapping"})) {
         return refused(files.front(), "an input or an output");
     }
     configuration.macroDefinitions       = read.macroDefinitions;
@@ -2606,7 +2606,10 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         })) {
         context.baseDirectory.clear();
     }
-    if (!context.baseDirectory.empty()) {
+    // llvm-cov names the sources as the command spelt them: a command that writes a coverage mapping is run
+    // as it is. Its key still leaves the working directory out where nothing records it.
+    const bool namesSources = context.kind == CompilerKind::clang && writesCoverageMapping(arguments);
+    if (!context.baseDirectory.empty() && !namesSources) {
         arguments = relocateArguments(context.kind, arguments, context.cwd, context.baseDirectory, relocated);
     }
     context.invocation           = msvc ? parseMsvc(arguments, context.kind == CompilerKind::clangCl) : parseCommand(context.kind, arguments);

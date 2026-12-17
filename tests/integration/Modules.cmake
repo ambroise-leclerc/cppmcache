@@ -334,6 +334,46 @@ if(NOT FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
     endif()
 endif()
 
+# Clang's source-based coverage: the object records the working directory and the names of the sources,
+# which llvm-cov reports.
+if(FAMILY STREQUAL "clang" AND NOT RELEASED_BINARY)
+    message(STATUS "13b. source-based coverage is cached, and names the sources as without cppmcache")
+    set(plain_environment "${ENVIRONMENT}")
+    # Compiles extra.cpp by its absolute path in `directory`, and compares the object with that of the
+    # compiler alone.
+    function(compile_covered directory expected)
+        file(MAKE_DIRECTORY "${WORK_DIR}/${directory}")
+        set(arguments -std=c++23 -fprofile-instr-generate -fcoverage-mapping ${ARGN} -c "${WORK_DIR}/extra.cpp")
+        read_counter(${expected} before)
+        execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" "${COMPILER}" ${arguments} -o cached.o
+            WORKING_DIRECTORY "${WORK_DIR}/${directory}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+        read_counter(${expected} after)
+        math(EXPR counted "${after} - ${before}")
+        if(NOT status EQUAL 0 OR NOT counted EQUAL 1)
+            message(FATAL_ERROR "coverage in ${directory}: ${expected} expected (code ${status}, counter ${before} -> ${after}):\n${output}")
+        endif()
+        execute_process(COMMAND "${COMPILER}" ${arguments} -o alone.o WORKING_DIRECTORY "${WORK_DIR}/${directory}" COMMAND_ERROR_IS_FATAL ANY)
+        file(SHA256 "${WORK_DIR}/${directory}/cached.o" cached)
+        file(SHA256 "${WORK_DIR}/${directory}/alone.o" alone)
+        if(NOT cached STREQUAL alone)
+            message(FATAL_ERROR "coverage in ${directory}: the object (${expected}) differs from the compiler's")
+        endif()
+    endfunction()
+    compile_covered(covered-1 miss)
+    compile_covered(covered-1 hit)
+    compile_covered(covered-2 miss)
+    compile_covered(covered-1 miss -fcoverage-mcdc)
+    # Under a base directory too, the names stay those of the command. Two build directories share the
+    # object where it does not record them.
+    list(APPEND ENVIRONMENT "CPPMCACHE_BASEDIR=${WORK_DIR}")
+    compile_covered(covered-1 miss)
+    compile_covered(covered-1 hit)
+    compile_covered(covered-2 miss)
+    compile_covered(covered-1 miss -fcoverage-compilation-dir=.)
+    compile_covered(covered-2 hit -fcoverage-compilation-dir=.)
+    set(ENVIRONMENT "${plain_environment}")
+endif()
+
 # A command that asks MSVC for its own /sourceDependencies report, as with /MP: a hit writes the
 # report. RELEASED_BINARY: the test runs against the latest release, which predates this step.
 if(FAMILY STREQUAL "msvc" AND NOT RELEASED_BINARY)
