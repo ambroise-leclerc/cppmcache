@@ -30,8 +30,9 @@ of CI once a week, when it is started by hand, and on a pull request labelled `p
 is not part of CI, which it would hold up for half an hour. Started by hand with the input
 `mdux`, it also measures a clean build of MduX with Clang 23 and with MSVC, cold and warm only,
 which takes about an hour. There, `--check-cold` fails the job when the clean build with an
-empty cache is slower through cppmcache than through ccache by more than the wider of the two
-ranges and more than 2 % of ccache's median: three rounds on a shared runner understate its noise.
+empty cache is slower through cppmcache than through ccache by more than the widest of the ranges,
+that of the build with no launcher included, and more than 2 % of ccache's median: three rounds on a
+shared runner understate its noise. A regression smaller than that noise is therefore not seen.
 
 The remote scenarios use the test server in `tests/integration/CacheServer.py`, which speaks
 Bazel's HTTP caching protocol; ccache is not measured against it.
@@ -333,7 +334,8 @@ real link replaces none of the rows of the model: it sits beside them.
 - **An empty cache with GCC.** The `--check-cold` test passed in the run above, 87.3 s with cppmcache
   against 88.8 s with ccache. It had failed the day before, in
   [run 49212732620](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49212732620): 76.8 s
-  against 74.3 s, 3 % more.
+  against 74.3 s, 3 % more. That was the noise of the runner: the build with no launcher took 76.6 s
+  (74.7–79.2) in the same run, more than ccache too. The check now counts that range.
 - **Where cppmcache gains nothing:** the first build of anything (a miss costs a full compilation),
   and, with Clang and MSVC, the units downstream of an interface whose source changed in any way,
   because their BMI changes with it. With GCC, shifting the lines of an interface changes its BMI.
