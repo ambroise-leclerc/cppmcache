@@ -11,7 +11,7 @@ branding:
 inputs:
   version:
     description: >-
-      Version to install, such as 0.7.0, or "latest". Empty for the release this action belongs to, so
+      Version to install, such as 0.8.0, or "latest". Empty for the release this action belongs to, so
       that pinning the action pins the version.
     default: ""
   sha256sums:
@@ -130,7 +130,7 @@ runs:
         CPPMCACHE_SETUP_VERIFY: ${{ inputs.verify-provenance }}
         CPPMCACHE_SETUP_ON_FAILURE: ${{ inputs.on-download-failure }}
         # The release this action belongs to, which each release sets (tools/check_action_version.py).
-        CPPMCACHE_SETUP_RELEASE: "0.7.0"
+        CPPMCACHE_SETUP_RELEASE: "0.8.0"
         # Given through env: in a composite action, this context is only right there.
         CPPMCACHE_SETUP_ACTION_REF: ${{ github.action_ref }}
       run: |

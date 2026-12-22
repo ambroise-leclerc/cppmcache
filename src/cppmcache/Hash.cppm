@@ -19,7 +19,7 @@ struct Digest {
     std::int64_t size = 0;
 };
 
-// Written by hand: a defaulted friend operator crashes GCC 16.1 on this file (docs/workarounds.md).
+// Written by hand: GCC 16 crashes in the importers that use a defaulted friend (docs/workarounds.md).
 bool operator==(const Digest& left, const Digest& right) {
     return left.size == right.size && left.hash == right.hash;
 }
