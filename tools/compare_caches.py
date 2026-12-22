@@ -35,6 +35,12 @@ does, run before each round, and is required (unless remote-cold is skipped): it
 server, delete the cache directory and start it again. The report
 gives the round trip to the server, measured as the median time of 20 TCP connections.
 
+To measure what one machine gets from another, run the script on both, with the same --work and the
+same compiler: with --remote-role fill on the first, which measures remote-cold only and leaves the
+server populated, then with --remote-role read on the second, which measures remote-warm only and
+stores nothing. Each identifies its compiler by content, as machines must to share anything. A miss
+on the second is a result, and the report gives its reason.
+
 Each cell of the report is the median of the rounds, with the lowest and highest times. The
 report is written in English, because it is published in the CI job summary.
 
@@ -126,7 +132,7 @@ def print_stats(tool: str, env: dict[str, str]) -> dict[str, int]:
     output = subprocess.run([tool, "--print-stats"], env=env, capture_output=True, text=True, check=True).stdout
     stats: dict[str, int] = {}
     for line in output.splitlines():
-        name, _, value = line.partition("\t")
+        name, _, value = line.rpartition("\t")
         if value.strip().lstrip("-").isdigit():
             stats[name] = int(value)
     return stats
@@ -340,7 +346,7 @@ class CacheServer:
 class Launcher:
     """A launcher to compare: none, ccache or cppmcache."""
 
-    def __init__(self, name: str, tool: str | None, work: Path) -> None:
+    def __init__(self, name: str, tool: str | None, work: Path, between_machines: bool = False) -> None:
         self.name = name
         self.tool = tool
         self.cache_dir = work / f"cache-{name}"
@@ -356,6 +362,8 @@ class Launcher:
         elif name == "cppmcache":
             self.env["CPPMCACHE_DIR"] = str(self.cache_dir)
             self.env["CPPMCACHE_BASEDIR"] = str(work / "trees")
+            if between_machines:
+                self.env["CPPMCACHE_COMPILERCHECK"] = "content"
 
     def reset_cache(self) -> None:
         shutil.rmtree(self.cache_dir, ignore_errors=True)
@@ -486,6 +494,16 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         server = CacheServer(args)
         launcher.env.update(server.env)
         try:
+            if args.remote_role == "read":
+                # Another machine populated the server. What it stored may not serve this one: that is
+                # what is measured, and it is not published back, so that each round finds the same.
+                launcher.env["CPPMCACHE_REMOTE_READ_ONLY"] = "1"
+                launcher.reset_cache()
+                result = timed_build(configure(checkouts[0]))
+                require_remote_use("remote-warm", ("remote_hit", "remote_miss"))
+                result["reasons"] = {name: number for name, number in print_stats(launcher.tool, launcher.env).items() if ":" in name}
+                record("remote-warm", result)
+                return
             # The first build populates the remote cache, whether or not it is reported.
             launcher.reset_cache()
             record("remote-cold", timed_build(configure(checkouts[0])))
@@ -494,6 +512,8 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
                 require_remote_use("remote-cold", ("remote_store", "remote_hit"))
             else:
                 require_remote_use("remote-cold", ("remote_store",), no_hits=True)
+            if args.remote_role == "fill":
+                return
             launcher.reset_cache()
             record("remote-warm", timed_build(configure(checkouts[0])))
             if "remote-warm" not in args.skip_scenario:
@@ -501,6 +521,7 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         finally:
             for variable in server.env:
                 del launcher.env[variable]
+            launcher.env.pop("CPPMCACHE_REMOTE_READ_ONLY", None)
             server.stop()
 
     launcher.reset_cache()
@@ -633,16 +654,29 @@ def markdown(report: dict) -> str:
                 + (f", {remote['bandwidth_mbit']:g} Mbit/s each way" if remote["bandwidth_mbit"] else ", unlimited bandwidth"))
         uploads = "compressed uploads" if remote.get("compression") else "uncompressed uploads"
         if remote["server"] == "external":
-            lines += [f"Remote scenarios: a server on another host over {remote['scheme']}, round trip "
+            place = "this machine" if remote.get("same_host") else "another host"
+            lines += [f"Remote scenarios: a server on {place} over {remote['scheme']}, round trip "
                       + (f"{remote['round_trip_ms']:.1f} ms (median of 20 TCP connections)" if remote["round_trip_ms"] is not None else "not measured")
                       + f", {uploads}.", ""]
         else:
             server = "bazel-remote" if remote["server"] == "bazel-remote" else "the test server"
             lines += [f"Remote scenarios: {server} on this machine over {'https' if remote['tls'] else 'http'}, {link}, {uploads}.", ""]
+        if remote.get("role") == "read":
+            lines += ["The remote cache was populated by another machine, and this one published nothing.", ""]
+            lines += reason_lines(report)
     for note in bmi_notes(report):
         lines += [note, ""]
     lines += profile_lines(report)
     return "\n".join(lines)
+
+
+def reason_lines(report: dict) -> list[str]:
+    """Why some units were not served by the remote cache that another machine populated."""
+    rounds = report["results"]["cppmcache"]["remote-warm"]["runs"]
+    reasons = rounds[-1].get("reasons")
+    if not reasons:
+        return []
+    return ["What it did not serve, by reason, in the last round:", ""] + [f"- {number} × `{name}`" for name, number in reasons.items()] + [""]
 
 
 def profile_lines(report: dict) -> list[str]:
@@ -696,6 +730,8 @@ def main() -> int:
     parser.add_argument("--remote-url", help="a running server for the remote scenarios, on another host, instead of one started here")
     parser.add_argument("--remote-ca-cert", type=Path, help="with --remote-url, the PEM file of the root of its certificate")
     parser.add_argument("--remote-reset-command", help="with --remote-url, a shell command that empties the server, run before each round")
+    parser.add_argument("--remote-role", choices=["both", "fill", "read"], default="both",
+                        help="with --remote-url, measure one half of the remote scenarios on each of two machines: fill, then read")
     parser.add_argument("--remote-tls", action="store_true", help="the remote scenarios over https, with the test certificate")
     parser.add_argument("--remote-compression", action="store_true",
                         help="upload zstd-compressed blobs in the remote scenarios (CPPMCACHE_REMOTE_COMPRESSION=zstd)")
@@ -713,11 +749,21 @@ def main() -> int:
             parser.error("--remote-url must be an http://, https://, grpc:// or grpcs:// URL")
         if args.remote_tls or args.remote_server != "test" or args.remote_delay_ms or args.remote_bandwidth_mbit:
             parser.error("--remote-url replaces --remote-server, --remote-tls, --remote-delay-ms and --remote-bandwidth-mbit")
+        if args.remote_role == "read":
+            if args.remote_reset_command:
+                parser.error("--remote-role read measures what another machine stored: --remote-reset-command would delete it")
+            if "remote-warm" in args.skip_scenario:
+                parser.error("--remote-role read measures remote-warm only, which --skip-scenario leaves out")
+            args.skip_scenario.append("remote-cold")
+        elif args.remote_role == "fill":
+            if "remote-cold" in args.skip_scenario:
+                parser.error("--remote-role fill measures remote-cold only, which --skip-scenario leaves out")
+            args.skip_scenario.append("remote-warm")
         if not args.remote_reset_command and "remote-cold" not in args.skip_scenario:
             parser.error("--remote-url needs --remote-reset-command, which empties the server before each round: without it remote-cold "
                          "would find what an earlier round stored (or --skip-scenario remote-cold)")
-    elif args.remote_ca_cert or args.remote_reset_command:
-        parser.error("--remote-ca-cert and --remote-reset-command need --remote-url")
+    elif args.remote_ca_cert or args.remote_reset_command or args.remote_role != "both":
+        parser.error("--remote-ca-cert, --remote-reset-command and --remote-role need --remote-url")
     args.skip_scenario = [key for key in args.skip_scenario if key not in ("cold", "warm")]
     # The report contains non-ASCII punctuation; a Windows console defaults to a legacy code page.
     sys.stdout.reconfigure(encoding="utf-8")
@@ -743,7 +789,7 @@ def main() -> int:
         launchers.append(Launcher("ccache", args.ccache, work))
     else:
         print("ccache not found: it is left out of the comparison", file=sys.stderr)
-    launchers.append(Launcher("cppmcache", cppmcache, work))
+    launchers.append(Launcher("cppmcache", cppmcache, work, between_machines=args.remote_role != "both"))
     launchers = [launcher for launcher in launchers if launcher.name not in args.skip]
 
     rounds: dict[str, dict[str, list[dict]]] = {launcher.name: {} for launcher in launchers}
@@ -763,6 +809,8 @@ def main() -> int:
         "remote": {
             "server": "external" if args.remote_url else args.remote_server,
             "scheme": urllib.parse.urlsplit(args.remote_url).scheme if args.remote_url else ("https" if args.remote_tls else "http"),
+            "role": args.remote_role,
+            "same_host": bool(args.remote_url and urllib.parse.urlsplit(args.remote_url).hostname in ("localhost", "127.0.0.1", "::1")),
             "round_trip_ms": MEASURED_LINK.get("round_trip_ms"),
             "tls": args.remote_tls or bool(args.remote_url and args.remote_url.startswith(("https://", "grpcs://"))),
             "compression": args.remote_compression,

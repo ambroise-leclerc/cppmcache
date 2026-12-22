@@ -308,6 +308,19 @@ which is what to write next to a row of the table, with the machine, the kind of
 connection, office network, VPN) and its bandwidth, which the script cannot measure. A row from a
 real link replaces none of the rows of the model: it sits beside them.
 
+To let one machine fill the server and another read it, run the script on both, one after the other,
+with the same compiler, the same `--work` and the options above:
+
+```sh
+# On the first machine: it empties the server, then measures the build that fills it.
+tools/compare_caches.py ... --remote-url <URL> --remote-reset-command "<command>" --remote-role fill
+# On the second one: it measures the build that the server serves, and publishes nothing.
+tools/compare_caches.py ... --remote-url <URL> --remote-role read --runs 3
+```
+
+The same `--work`, because the dependencies that CPM fetches lie outside `CPPMCACHE_BASEDIR`, and are
+part of the key by their absolute path. The report of the second machine gives the reason of each miss.
+
 ## Reading the tables
 
 - **ccache and modules.** With GCC, ccache passes every unit that imports or provides a module
