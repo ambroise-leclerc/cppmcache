@@ -8,7 +8,7 @@ The repository is also an action that installs a released binary, checks it agai
 of the release, puts it on the `PATH` and keeps the cache directory between runs.
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.7.0
+- uses: ambroise-leclerc/cppmcache@v0.8.0
   with:
     compiler: g++-16                    # part of the key of the saved cache
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
@@ -19,7 +19,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 
 | Input            | Default                    | Meaning                                                        |
 |------------------|----------------------------|----------------------------------------------------------------|
-| `version`        | the release of the action  | version to install, such as `0.7.0`, or `latest`               |
+| `version`        | the release of the action  | version to install, such as `0.8.0`, or `latest`               |
 | `sha256sums`     | empty                      | digests the archive must match, in `SHA256SUMS` format         |
 | `verify-provenance` | `auto`                  | check that the Release workflow built the archive: `auto`, `required` or `false` |
 | `on-download-failure` | `fail`                | after several attempts, `fail`, or `continue` without cppmcache, see below |
@@ -168,14 +168,14 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   platform, since each runner picks the line for its own archive:
 
   ```yaml
-  - uses: ambroise-leclerc/cppmcache@<commit>   # v0.7.0
+  - uses: ambroise-leclerc/cppmcache@<commit>   # v0.8.0
     with:
-      version: 0.7.0
+      version: 0.8.0
       sha256sums: |
-        <sha256>  cppmcache-0.7.0-linux-x86_64.tar.gz
-        <sha256>  cppmcache-0.7.0-linux-aarch64.tar.gz
-        <sha256>  cppmcache-0.7.0-macos-arm64.tar.gz
-        <sha256>  cppmcache-0.7.0-windows-x86_64.zip
+        <sha256>  cppmcache-0.8.0-linux-x86_64.tar.gz
+        <sha256>  cppmcache-0.8.0-linux-aarch64.tar.gz
+        <sha256>  cppmcache-0.8.0-macos-arm64.tar.gz
+        <sha256>  cppmcache-0.8.0-windows-x86_64.zip
   ```
 
 - The token the action is given serves to look up the latest release and to read the attestation; it
@@ -1059,8 +1059,8 @@ is used, by a warning on the standard error.
 
 **Two versions on one cache.** A local directory and a remote cache may be used by two versions of
 cppmcache, one after the other or at the same time. Each uses the entries that it can read and
-leaves the others alone; when the format is the same (the case between 0.6.0 and 0.7.0
-as of this writing) one finds what the other stored, and when it is not each writes its own.
+leaves the others alone; when the format is the same (the case between 0.6.0 and 0.7.0) one finds
+what the other stored, and when it is not (the case between 0.7.0 and 0.8.0) each writes its own.
 CI checks the first case on every change with the latest release: each version writes a directory
 and a server, the other reads them, then the first reads again, with the same bytes at each step
 (`integration.versions`, from `tests/integration/Versions.cmake`). The test does not require that
