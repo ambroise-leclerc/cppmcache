@@ -23,6 +23,12 @@ project(cppmcache VERSION 0.8.0
     DESCRIPTION "C++ compiler cache that understands named modules"
     HOMEPAGE_URL "https://github.com/ambroise-leclerc/cppmcache"
     LANGUAGES CXX)
+# "rc.1" in the release candidate 1.0.0-rc.1, empty in a release: project() takes numbers only.
+set(cppmcache_prerelease "")
+set(cppmcache_version "${PROJECT_VERSION}")
+if(cppmcache_prerelease)
+    string(APPEND cppmcache_version "-${cppmcache_prerelease}")
+endif()
 
 if(NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD)
     message(FATAL_ERROR
@@ -224,7 +230,7 @@ endif()
 add_executable(cppmcache src/Main.cpp)
 add_executable(cppmcache::cppmcache ALIAS cppmcache)
 target_link_libraries(cppmcache PRIVATE cppmcache_core)
-target_compile_definitions(cppmcache PRIVATE CPPMCACHE_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(cppmcache PRIVATE CPPMCACHE_VERSION="${cppmcache_version}")
 cppmcache_configure_target(cppmcache)
 if(WIN32)
     # Embedded by the linker: the process works in UTF-8 (src/cppmcache.manifest).
