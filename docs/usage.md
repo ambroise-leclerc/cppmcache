@@ -1151,7 +1151,8 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
   options but `-fprofile-arcs` and Clang's `-fprofile-instr-generate`), units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that hold an
   `.incbin` or `.include` directive of the assembler ([below](#incbin-and-include-in-the-assembler)), units that read a
   `__has_include` test whose header name comes from a macro or that calls the operator under
-  another name or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
+  another name (GoogleTest does: [#193](https://github.com/ambroise-leclerc/cppmcache/issues/193)) or
+  spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
   `-Xpreprocessor`, units that depend on a binary file other than a BMI, such as data read with
   `#embed`, and linking.
