@@ -321,6 +321,28 @@ tools/compare_caches.py ... --remote-url <URL> --remote-role read --runs 3
 The same `--work`, because the dependencies that CPM fetches lie outside `CPPMCACHE_BASEDIR`, and are
 part of the key by their absolute path. The report of the second machine gives the reason of each miss.
 
+### Between two machines
+
+The Benchmark workflow measures what one machine gets from another. A first runner of GitHub fills a
+bazel-remote; a second one, which has built nothing, serves the directory of that server to its own
+builds. Each compiles this repository without its tests, with the `gcc:16.1.0` image, in the same
+directory. In [run 51203342835](https://github.com/ambroise-leclerc/cppmcache/actions/runs/51203342835), 2026-12-23:
+
+| Machine | Scenario | Time | Hits | Misses |
+|---|---|---:|---:|---:|
+| first | Clean build, empty local and remote caches | 59.2 s, one run | 0 | 25 |
+| second | Clean build, empty cache | 67.6 s (67.3–67.8) | 0 | 25 |
+| second | Clean build, empty local cache, populated remote cache | 12.5 s (12.4–12.7) | 25 | 0 |
+
+The second runner got every result from the first. **The network is not measured here**: the server
+moved with its directory, and answered on the loopback of each machine. The measurement over a real
+link, as above, is still to be made ([#112](https://github.com/ambroise-leclerc/cppmcache/issues/112)).
+
+What has to be equal on both sides is the compiler, compared by its content
+(`CPPMCACHE_COMPILERCHECK=content`, which the script sets), and every path outside `CPPMCACHE_BASEDIR`.
+With another `--work`, on two containers of one machine, 22 of the 25 units missed: the dependencies
+that CPM fetches were at another path.
+
 ## Reading the tables
 
 - **ccache and modules.** With GCC, ccache passes every unit that imports or provides a module

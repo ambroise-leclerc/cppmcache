@@ -114,7 +114,8 @@ jobs:
           if-no-files-found: ignore
 
   # What one machine gets from another through a remote cache. A runner fills a bazel-remote, whose
-  # directory a second runner, which has built nothing, serves to its own builds. Sharing is real; the
+  # directory a second runner, which has built nothing, serves to its own builds. One round fills it: the
+  # reset command does nothing, since the server is new. Sharing is real; the
   # network is not, since the server moves with its directory: see "Over a real link" in
   # docs/measurements.md for that.
   two-machines-fill:
@@ -164,7 +165,7 @@ jobs:
               --skip none --skip ccache --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
               --cmake-arg=-DCMAKE_CXX_COMPILER=g++ --cmake-arg=-DCPPMCACHE_BUILD_TESTS=OFF \
               --remote-url http://127.0.0.1:19090 --profile \
-              --remote-role fill --remote-reset-command true \
+              --runs 1 --remote-role fill --remote-reset-command true \
               --output-json /bench/comparison-fill.json --output-markdown /bench/comparison-fill.md"
           docker stop bazel-remote
           { grep -m1 'model name' /proc/cpuinfo; cat "${RUNNER_TEMP}/bench/comparison-fill.md"; } >> "$GITHUB_STEP_SUMMARY"
