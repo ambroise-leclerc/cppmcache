@@ -114,10 +114,9 @@ jobs:
           if-no-files-found: ignore
 
   # What one machine gets from another through a remote cache. A runner fills a bazel-remote, whose
-  # directory a second runner, which has built nothing, serves to its own builds. One round fills it: the
-  # reset command does nothing, since the server is new. Sharing is real; the
-  # network is not, since the server moves with its directory: see "Over a real link" in
-  # docs/measurements.md for that.
+  # directory a second runner, which has built nothing, serves to its own builds. One round fills it,
+  # and the reset command does nothing, since the server is new. Sharing is real; the network is not,
+  # since the server moves with its directory: see "Over a real link" in docs/measurements.md for that.
   two-machines-fill:
     name: Benchmark, two machines, first
     if: >-
