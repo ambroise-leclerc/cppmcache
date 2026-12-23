@@ -3,8 +3,8 @@ name: Benchmark
 # Builds this repository with no launcher, with ccache and with cppmcache, three rounds of every
 # scenario, on each platform, and publishes the table with the median and range of each cell.
 # --check-cold fails a job if a clean build with an empty cache is slower through cppmcache than
-# through ccache, beyond the spread of the rounds, with or without a launcher, and 2 % of the time. --profile adds where
-# cppmcache's own time went, which is how the Windows hits are profiled.
+# through ccache, beyond the spread of the rounds, with or without a launcher, and 2 % of the time.
+# --profile adds where cppmcache's own time went, which is how the Windows hits are profiled.
 # tools/publish_measurements.py copies these reports into the README.
 #
 # It takes from 12 to 27 minutes a job, so it is not part of CI: it runs once a week on main, when
@@ -112,6 +112,139 @@ jobs:
           name: cache-comparison-gcc
           path: comparison-gcc.*
           if-no-files-found: ignore
+
+  # What one machine gets from another through a remote cache. A runner fills a bazel-remote, whose
+  # directory a second runner, which has built nothing, serves to its own builds. One round fills it,
+  # and the reset command does nothing, since the server is new. Sharing is real; the network is not,
+  # since the server moves with its directory: see "Over a real link" in docs/measurements.md for that.
+  two-machines-fill:
+    name: Benchmark, two machines, first
+    if: >-
+      github.event_name != 'pull_request' ||
+      (contains(github.event.pull_request.labels.*.name, 'performance') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'performance'))
+    runs-on: ubuntu-latest
+    env:
+      BAZEL_REMOTE_IMAGE: buchgr/bazel-remote-cache@sha256:c6e9c3ef67c20bfa558559f314cf4213ec8f890488e5722d42ee26cc743f576f
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image of the compiler and the tools
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/image" "${RUNNER_TEMP}/bench"
+          cat > "${RUNNER_TEMP}/image/Dockerfile" <<END
+          FROM gcc:16.1.0
+          RUN apt-get update && apt-get install -y ninja-build python3 wget git
+          RUN wget -q -O /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz \\
+           && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum -c - && tar -xzf /tmp/cmake.tar.gz -C /opt \\
+           && ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake /usr/local/bin/cmake
+          END
+          docker build -t compiler "${RUNNER_TEMP}/image"
+
+      - name: Build cppmcache
+        run: |
+          docker run --rm -v "${PWD}:/src:ro" -v "${RUNNER_TEMP}/bench:/bench" compiler sh -ec '
+            cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCPPMCACHE_BUILD_TESTS=OFF
+            cmake --build /build
+            cp /build/cppmcache /bench/'
+
+      - name: Fill the remote cache
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bench/remote"
+          docker run -d --name bazel-remote --user "$(id -u)" -p 127.0.0.1:19090:8080 \
+            -v "${RUNNER_TEMP}/bench/remote:/data" "$BAZEL_REMOTE_IMAGE" --max_size=5 --dir=/data
+          docker run --rm --network host -v "${PWD}:/src:ro" -v "${RUNNER_TEMP}/bench:/bench" compiler sh -ec "
+            python3 /src/tools/compare_caches.py --source /src --work /tmp/bench --cppmcache /bench/cppmcache \
+              --edit src/cppmcache/Hash.cppm --label 'cppmcache built with GCC 16.1' --platform 'GCC 16.1' \
+              --skip none --skip ccache --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
+              --cmake-arg=-DCMAKE_CXX_COMPILER=g++ --cmake-arg=-DCPPMCACHE_BUILD_TESTS=OFF \
+              --remote-url http://127.0.0.1:19090 --profile \
+              --runs 1 --remote-role fill --remote-reset-command true \
+              --output-json /bench/comparison-fill.json --output-markdown /bench/comparison-fill.md"
+          docker stop bazel-remote
+          { grep -m1 'model name' /proc/cpuinfo; cat "${RUNNER_TEMP}/bench/comparison-fill.md"; } >> "$GITHUB_STEP_SUMMARY"
+
+      # In a tar archive: an artefact keeps neither the permissions nor, for the binary, the right to run.
+      - name: Pack what the server holds
+        run: tar -cf "${RUNNER_TEMP}/bench.tar" -C "${RUNNER_TEMP}/bench" cppmcache remote
+
+      - name: Upload it for the second machine
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: two-machines-remote-cache
+          path: ${{ runner.temp }}/bench.tar
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload comparison
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-two-machines-fill
+          path: ${{ runner.temp }}/bench/comparison-fill.*
+          if-no-files-found: error
+
+  two-machines-read:
+    name: Benchmark, two machines, second
+    needs: two-machines-fill
+    runs-on: ubuntu-latest
+    env:
+      BAZEL_REMOTE_IMAGE: buchgr/bazel-remote-cache@sha256:c6e9c3ef67c20bfa558559f314cf4213ec8f890488e5722d42ee26cc743f576f
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image of the compiler and the tools
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/image" "${RUNNER_TEMP}/bench"
+          cat > "${RUNNER_TEMP}/image/Dockerfile" <<END
+          FROM gcc:16.1.0
+          RUN apt-get update && apt-get install -y ninja-build python3 wget git
+          RUN wget -q -O /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz \\
+           && echo "${CMAKE_SHA256}  /tmp/cmake.tar.gz" | sha256sum -c - && tar -xzf /tmp/cmake.tar.gz -C /opt \\
+           && ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake /usr/local/bin/cmake
+          END
+          docker build -t compiler "${RUNNER_TEMP}/image"
+
+      - name: Download what the first machine stored
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: two-machines-remote-cache
+          path: ${{ runner.temp }}/bench
+
+      - name: Unpack it
+        run: tar -xf "${RUNNER_TEMP}/bench/bench.tar" -C "${RUNNER_TEMP}/bench"
+
+      - name: Build from the remote cache
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bench/remote"
+          docker run -d --name bazel-remote --user "$(id -u)" -p 127.0.0.1:19090:8080 \
+            -v "${RUNNER_TEMP}/bench/remote:/data" "$BAZEL_REMOTE_IMAGE" --max_size=5 --dir=/data
+          docker run --rm --network host -v "${PWD}:/src:ro" -v "${RUNNER_TEMP}/bench:/bench" compiler sh -ec "
+            python3 /src/tools/compare_caches.py --source /src --work /tmp/bench --cppmcache /bench/cppmcache \
+              --edit src/cppmcache/Hash.cppm --label 'cppmcache built with GCC 16.1' --platform 'GCC 16.1' \
+              --skip none --skip ccache --skip-scenario edit --skip-scenario revert --skip-scenario relocated \
+              --cmake-arg=-DCMAKE_CXX_COMPILER=g++ --cmake-arg=-DCPPMCACHE_BUILD_TESTS=OFF \
+              --remote-url http://127.0.0.1:19090 --profile \
+              --remote-role read --runs 3 \
+              --output-json /bench/comparison-read.json --output-markdown /bench/comparison-read.md"
+          docker stop bazel-remote
+          { grep -m1 'model name' /proc/cpuinfo; cat "${RUNNER_TEMP}/bench/comparison-read.md"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-two-machines-read
+          path: ${{ runner.temp }}/bench/comparison-read.*
+          if-no-files-found: error
 
   linux-clang:
     name: Benchmark, Linux, Clang 21 with libc++
