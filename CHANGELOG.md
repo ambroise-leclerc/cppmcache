@@ -6,7 +6,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 
 ## Unreleased
 
-- Nothing yet.
+- The list of the [stable interfaces](docs/usage.md#stable-interfaces) is complete for 1.0: it now names
+  `cppmcache run`, `-V`, `-h`, starting under the name of the compiler, `CppmcacheScan.cmake`, the save
+  and prune actions, and the exit code 127. None of them changed.
 
 ## 0.8.0
 
