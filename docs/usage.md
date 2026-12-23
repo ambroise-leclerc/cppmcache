@@ -151,7 +151,8 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   ```
 
   `version` chooses another release, or `latest`. Before 0.8.0, the default was `latest`, whatever
-  the action was pinned to.
+  the action was pinned to. A release candidate, such as `1.0.0-rc.1`, is installed only by its own
+  name: `latest` never leads to it.
 - **Provenance.** Each release carries a `SHA256SUMS` file, which the action checks, and a build
   provenance attestation. The action verifies the attestation with `gh attestation verify`: the
   Release workflow of this repository must have built the archive from the tag of the release, and,

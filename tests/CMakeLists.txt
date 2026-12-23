@@ -351,6 +351,13 @@ if(Python3_Interpreter_FOUND AND NOT CMAKE_HOST_WIN32)
     set_tests_properties(integration.download PROPERTIES LABELS "integration;action")
 endif()
 
+# A release candidate: its version in CMakeLists.txt, and what the setup action installs while it is out.
+if(Python3_Interpreter_FOUND AND NOT CMAKE_HOST_WIN32)
+    add_test(NAME integration.release-candidate
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/ReleaseCandidate.py ${PROJECT_SOURCE_DIR})
+    set_tests_properties(integration.release-candidate PROPERTIES LABELS "integration;action")
+endif()
+
 # How the setup action decides to check the provenance of what it downloads, with a fake gh.
 if(NOT CMAKE_HOST_WIN32)
     add_test(NAME integration.provenance

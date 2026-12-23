@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -27,14 +26,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from project_version import project_version
+
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def project_version() -> str:
-    match = re.search(r"project\(cppmcache VERSION ([0-9]+\.[0-9]+\.[0-9]+)", (ROOT / "CMakeLists.txt").read_text())
-    if not match:
-        sys.exit("cannot read the version from CMakeLists.txt")
-    return match.group(1)
 
 
 def main() -> int:
@@ -49,7 +43,7 @@ def main() -> int:
     version = project_version()
     tag = os.environ.get("GITHUB_REF_NAME", "")
     if os.environ.get("GITHUB_REF_TYPE") == "tag" and tag != f"v{version}":
-        sys.exit(f"tag {tag} does not match the version of the project, {version}: update project(... VERSION ...) first")
+        sys.exit(f"tag {tag} does not match the version of the project, {version}: update project(... VERSION ...) and cppmcache_prerelease first")
 
     binary = args.binary.resolve()
     reported = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=True).stdout.strip()
