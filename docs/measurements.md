@@ -210,6 +210,58 @@ In an earlier single run, on 343 units, a line added at the top of the same file
 BMI with GCC, recompiled 122 units in 35.0 s; and all 950 tests of MduX passed on a build served
 entirely from the cache.
 
+## Projects by other people
+
+Three projects that the author of cppmcache had no part in, built on 2026-12-23 with the released
+cppmcache 0.8.0 (Linux x86_64) on a Ryzen 9 3900X, 24 jobs, in an Ubuntu 26.04 container with
+CMake 4.3.6 and Clang 23.1.9. Their sources were not changed.
+
+| Project | Commit | Units | Module units | Build | Standard library | Tests |
+|---|---|---:|---:|---|---|---:|
+| [bounded-integer](https://github.com/davidstone/bounded-integer) | `d3de60e` | 496 | most of them | Debug, address and undefined sanitizers | libstdc++ 16 | 4 |
+| [mp-units](https://github.com/mpusz/mp-units), with its modules | `34cd5d8` | 293 | a few | Release | libc++ | 132 |
+| [redumper](https://github.com/superg/redumper) | `5ed2960` | 174 | most of them | Release | libstdc++ 16 | 372 |
+
+Each was built twice without a launcher, which showed that its objects are reproducible, then through
+cppmcache from an empty cache, and from an empty build directory with the cache just filled. A comment
+was then appended to an interface and to a header, and removed. **After every build, each object had
+the bytes of the one that the compiler alone produces, and every test passed on the build served from
+the cache.** One run of each: the times show the order of magnitude, not differences of a few per cent.
+
+| Build | bounded-integer | mp-units | redumper |
+|---|---:|---:|---:|
+| No launcher | 30.9 s | 93.5 s | 170.4 s |
+| Empty cache | 37.1 s | 98.5 s | 176.7 s |
+| Populated cache | **4.6 s** | **4.5 s** | **10.4 s** |
+| … hits, misses, not cached | 462, 0, 34 | 293, 0, 0 | 147, 5, 22 |
+| Comment in an interface, units compiled again | 309 | 50 | 74 |
+| … and removed | 1.6 s, 309 hits | 1.6 s, 50 hits | 2.2 s, 74 hits |
+| Comment in a header, units compiled again | 327 | 196 | 127 of 129 |
+| … and removed | 1.9 s, 327 hits | 2.7 s, 196 hits | 4.4 s, 120 hits, 9 compiled |
+
+The files edited are `source/bounded/cast.cpp` and `source/test_assert.hpp`,
+`src/core/mp-units-core.cpp` and `framework/quantity.h`, `common.ixx` and `utils/throw_line.hh`. With
+Clang, an edit that changes the length of an interface changes its BMI, so its importers are compiled
+again.
+
+What was not cached, or missed, is safe but avoidable, and has an issue each:
+
+- the 17 units of redumper that include GoogleTest, which gives `__has_include` another name
+  ([#193](https://github.com/ambroise-leclerc/cppmcache/issues/193));
+- 10 units of redumper in the first build, compiled while Ninja wrote to the build directory, which is
+  one of their include directories. The next build stored 5 of them, and refused 5 again
+  ([#194](https://github.com/ambroise-leclerc/cppmcache/issues/194));
+- the 34 units of doctest in bounded-integer, compiled with `-std=c++11`, which enables trigraphs
+  ([#195](https://github.com/ambroise-leclerc/cppmcache/issues/195)).
+
+**The cost of an empty cache** is 6 s of 31 for bounded-integer: 462 small units that compile fast, on
+which the time that cppmcache adds to each weighs more.
+
+**Not covered.** GCC: of these projects, none builds with GCC 16.1, with or without cppmcache: it stops
+in the sources of bounded-integer and redumper, and on the modules of mp-units with `recursive lazy
+load`. MSVC was not tried. These are single trials: no outside project uses cppmcache in its CI yet
+([#111](https://github.com/ambroise-leclerc/cppmcache/issues/111)).
+
 ## Remote cache across a network
 
 MduX at commit `57a7d1d`, GCC 16.1, Release, 336 units, built on one Linux machine with 24 cores
