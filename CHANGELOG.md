@@ -9,6 +9,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - The list of the [stable interfaces](docs/usage.md#stable-interfaces) is complete for 1.0: it now names
   `cppmcache run`, `-V`, `-h`, starting under the name of the compiler, `CppmcacheScan.cmake`, the save
   and prune actions, and the exit code 127. None of them changed.
+- Windows: a hit asks the file system far less. For a unit with a few hundred headers and `windows.h`,
+  on an i7-8700 with real-time antivirus protection, the first hit goes from 4.5 s to 0.6 s and the later
+  ones from 1.5 s to 0.27 s.
 - New: `basedir`, `compilercheck`, `disable`, `ignore_macros`, `log` and `recache` can be written in
   front of the compiler, `cppmcache basedir=/src/app g++ …`, and win over the environment.
 - Changed: a `key=value` in front of the compiler that is not a known setting now stops the call with

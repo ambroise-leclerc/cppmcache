@@ -1173,6 +1173,39 @@ const speclab::Register switches{
             .Execute();
     }};
 
+const speclab::Register listings{
+    "Storage: a series of questions about names answers as one question each does",
+    "unit,store",
+    [] {
+        return speclab::Test<Sandbox>("STORE-034")
+            .Then("present and absent names, however many are asked of a directory",
+                  [](Sandbox& sandbox) {
+                      fs::create_directories(sandbox.root / "include" / "sub");
+                      std::ofstream{sandbox.root / "include" / "Present.h", std::ios::binary} << "int f();\n";
+                      Listings   asked;
+                      Checks     checks;
+                      const auto base = (sandbox.root / "include").generic_string();
+                      for (const std::string_view name : {"a.h", "b.h", "c.h", "d.h", "Present.h", "present.h", "sub", "e.h", "PRESEN~1.H", "Present.h."}) {
+                          const auto path     = std::format("{}/{}", base, name);
+                          const auto expected = pathState(path);
+                          const auto found    = asked.state(path);
+                          checks.expect(found.kind == expected.kind && found.size == expected.size && found.modified == expected.modified, path);
+                      }
+                      for (int i = 0; i < 6; ++i) {
+                          checks.expect(asked.state(std::format("{}/absent/{}.h", base, i)).kind == PathState::Kind::absent, "a directory that is not there");
+                      }
+                      const auto state = pathState(std::format("{}/Present.h", base));
+                      checks.expect(state.kind == PathState::Kind::regular && state.size == 9, "size");
+#ifdef _WIN32
+                      // The dates of the memos: those of fs::file_time_type.
+                      const auto written = fs::last_write_time(sandbox.root / "include" / "Present.h").time_since_epoch();
+                      checks.expect(state.modified == std::chrono::duration_cast<std::chrono::nanoseconds>(written).count(), "date");
+#endif
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 }  // namespace
 
 const speclab::Register buildBoundary{"Storage: the build in progress starts at the last mark of the past day, else an hour ago", "unit,store,eviction", [] {

@@ -1395,16 +1395,17 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
         candidates.push_back(candidate.generic_string());
     }
     std::ranges::copy(embedPlaces, std::back_inserter(candidates));
+    Listings listings;
     for (const auto& candidate : candidates) {
         if (watched != nullptr) {
             watched->emplace_back(candidate);
         }
-        const bool regular = fs::is_regular_file(candidate, error);
-        if (error && error != std::errc::no_such_file_or_directory && error != std::errc::not_a_directory) {
+        const PathState::Kind kind = listings.state(candidate).kind;
+        if (kind == PathState::Kind::unknown) {
             context.log("error", "cannot inspect a shadow candidate");
             return std::nullopt;
         }
-        if (regular) {
+        if (kind == PathState::Kind::regular) {
             present.push_back(context.storedPath(candidate));
         }
     }
@@ -1591,6 +1592,7 @@ std::optional<std::vector<std::string>> occupiedPlaces(const Context& context, s
     std::vector<std::string> present;
     std::string              path;
     std::size_t              length = 0;  // of the directory at the start of `path`
+    Listings                 listings;
     while (!encoded.empty()) {
         const auto             end  = encoded.find('\n');
         const std::string_view line = encoded.substr(0, end);
@@ -1614,7 +1616,7 @@ std::optional<std::vector<std::string>> occupiedPlaces(const Context& context, s
             case 'n': {
                 path.resize(length);
                 path            += text;
-                const auto state = pathState(path);
+                const auto state = listings.state(path);
                 if (state.kind == PathState::Kind::unknown) {
                     return std::nullopt;
                 }
@@ -2783,7 +2785,8 @@ int compileAndStore(Context& context) {
     Reason                obstacle;
     std::vector<fs::path> watched;
     std::set<std::string> tested;  // those of `watched` where a `__has_include` test looks
-    const auto            shadows = presentShadows(context, entry, &obstacle, &watched, &tested);
+    bool                  resolved = false;
+    const auto            shadows  = presentShadows(context, entry, &obstacle, &watched, &tested, &resolved);
     if (!shadows) {
         return uncacheable(obstacle.category, obstacle.detail);
     }
@@ -2833,6 +2836,7 @@ int compileAndStore(Context& context) {
         }
         return *onlyNinjaAppeared;
     };
+    Listings listings;
     for (const auto& place : watched) {
         // Where a shadowing header would be and no file is now, none took part in the compilation: one
         // that the compiler read is in the dependency file, and would be missed there; one it did not
@@ -2842,7 +2846,7 @@ int compileAndStore(Context& context) {
         const fs::path comparable = comparablePath(place);
         const bool     probe      = tested.contains(comparable.generic_string());
         const bool     shadowOnly = !probe && !precompiledPlaces.contains(comparable);
-        if (shadowOnly && !fs::is_regular_file(place, error)) {
+        if (shadowOnly && listings.state(place.generic_string()).kind != PathState::Kind::regular) {
             continue;
         }
         // One call tells both whether the place exists and when it last changed.
@@ -2964,6 +2968,10 @@ int compileAndStore(Context& context) {
         store.count("failed");
         context.log("failed", std::format("cannot write the dependency file {}", invocation.depfile));
         return 1;
+    }
+    // Filed now, so that the first hit does not work them out again.
+    if (!resolved) {
+        rememberPlaces(context, entry, placesKey(context, entry), watched);
     }
     auto entries = decodeManifest(store.manifestGet(context.manifestKey).value_or(""));
     std::erase(entries, entry);
