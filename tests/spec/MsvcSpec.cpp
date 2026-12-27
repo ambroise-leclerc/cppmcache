@@ -144,8 +144,8 @@ const speclab::Register msvcUncacheable{
                       checks.expect(!bypassed({"/c", "a.cpp", "/Yupch.h", "/Fpx.pch"}), "precompiled header used");
                       checks.expect(!bypassed({"/c", "a.cpp", "/Ycpch.h", "/Fp:x.pch"}), "precompiled header made");
                       checks.expect(bypassed({"/c", "a.cpp", "/Ycpch.h", "/Yupch.h", "/Fpx.pch"}), "both");
-                      checks.expect(bypassed({"/c", "a.cpp", "/Zc:trigraphs"}), "trigraphs requested");
-                      checks.expect(!bypassed({"/c", "a.cpp", "/Zc:trigraphs-"}), "trigraphs turned off");
+                      checks.expect(parseMsvc({"/c", "a.cpp", "/Zc:trigraphs"}).trigraphs, "trigraphs requested");
+                      checks.expect(!parseMsvc({"/c", "a.cpp", "/Zc:trigraphs-"}).trigraphs, "trigraphs turned off");
                       checks.expect(bypassed({"/E", "a.cpp"}), "preprocessing only");
                       checks.expect(!bypassed({"/c", "a.cpp", "/EHsc"}), "/EHsc is not /E");
                       checks.expect(!bypassed({"/c", "a.cpp", "/MP"}), "/MP with a single source changes nothing");

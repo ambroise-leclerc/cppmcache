@@ -227,6 +227,8 @@ struct Invocation {
     std::vector<std::string> includedPrecompiledHeaders;
     // -MMD: the dependency file leaves out the headers of the system directories.
     bool systemHeadersOmitted = false;
+    // Trigraphs are replaced: a file that holds one is not read by the scan as by the compiler.
+    bool trigraphs = false;
     // Directories named by -I and -iquote, which hold the project's headers rather than the system's.
     std::vector<std::string> userIncludeDirectories;
     // -gsplit-dwarf: the debug information goes to a `.dwo` file named after the object, whose
@@ -255,8 +257,8 @@ std::string besideObject(std::string_view object, std::string_view extension) {
 
 // Whether an option turns on trigraph replacement, which happens before lines are spliced: `??/` at
 // the end of a line then splices it, and the scan of `__has_include` tests, which does not replace
-// trigraphs, would read the file differently from the compiler. The standard modes of GCC and Clang
-// before C++17, and every standard C mode, replace them.
+// trigraphs, would read a file that holds one differently from the compiler. The standard modes of
+// GCC and Clang before C++17, and every standard C mode, replace them.
 bool enablesTrigraphs(std::string_view argument) {
     if (argument == "-trigraphs" || argument == "--trigraphs" || argument == "-ftrigraphs" || argument == "-ansi" || argument == "/Zc:trigraphs"
         || argument == "-Zc:trigraphs") {
@@ -442,10 +444,7 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
         if (argument.empty()) {
             continue;
         }
-        if (enablesTrigraphs(argument)) {
-            bypass("trigraphs enabled", argument);
-            continue;
-        }
+        invocation.trigraphs = invocation.trigraphs || enablesTrigraphs(argument);
         // An option handed to the preprocessor unseen could define a macro or turn trigraphs on
         // where the scan of __has_include tests would not know it.
         if (argument == "-Xpreprocessor") {
@@ -762,10 +761,7 @@ Invocation parseMsvc(const std::vector<std::string>& arguments, bool clangCl = f
             bypass("unreadable response file", argument);
             continue;
         }
-        if (enablesTrigraphs(argument)) {
-            bypass("trigraphs enabled", argument);
-            continue;
-        }
+        invocation.trigraphs = invocation.trigraphs || enablesTrigraphs(argument);
         if (argument.front() != '/' && argument.front() != '-') {
             sources.push_back(argument);
             invocation.keyArguments.push_back(argument);

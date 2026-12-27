@@ -1235,6 +1235,9 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
         if (!info) {
             return refuse("unreadable dependency", file.generic_string());
         }
+        if (context.invocation.trigraphs && info->trigraphs) {
+            return refuse("trigraphs enabled, and a file holds one", file.generic_string());
+        }
         if (info->binary) {
             binaries.emplace_back(file, info->digest);
             continue;
