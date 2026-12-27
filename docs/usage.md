@@ -633,7 +633,8 @@ changes two values: the version in the address and that digest. `cppmcache_use_r
   `CPPMCACHE_DOWNLOAD_DIR` (a variable of CMake or of the environment) or the cache directory of the
   user, checked and extracted once for all build trees;
 - sets `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, and leaves one that is set;
-- goes on without a launcher, with one message, when the platform has no archive or it cannot be
+- goes on without a launcher, with one message, when the generator takes none (Visual Studio and
+  Xcode ignore it), when the platform has no archive or it cannot be
   downloaded; `REQUIRED` makes that an error. An archive whose digest differs is always an error.
 
 `CPPMCACHE_RELEASE_URL` names another place for the archives, such as a mirror: the digests still say

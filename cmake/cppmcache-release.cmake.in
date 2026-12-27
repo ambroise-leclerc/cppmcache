@@ -178,6 +178,16 @@ function(cppmcache_use_release)
         set(arg_PREFER_INSTALLED ON)
     endif()
 
+    # These generators ignore compiler launchers: nothing is downloaded for a build that would not use it.
+    if(CMAKE_GENERATOR MATCHES "^(Visual Studio|Xcode)")
+        set(problem "the ${CMAKE_GENERATOR} generator takes no compiler launcher (Ninja and the Makefiles do)")
+        if(arg_REQUIRED)
+            message(FATAL_ERROR "cppmcache: ${problem}")
+        endif()
+        message(STATUS "cppmcache: ${problem}; the build goes on without it")
+        return()
+    endif()
+
     set(executable "")
     set(problem "")
     if(CPPMCACHE_EXECUTABLE)

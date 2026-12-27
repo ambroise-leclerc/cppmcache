@@ -138,6 +138,18 @@ if(NOT status EQUAL 0 OR NOT launcher STREQUAL "other")
     message(FATAL_ERROR "the launcher of the user was not left:\n${output}")
 endif()
 
+# A generator that ignores compiler launchers, asked of the file alone: none may be installed here.
+file(WRITE "${WORK_DIR}/visual-studio.cmake"
+    "set(CMAKE_GENERATOR \"Visual Studio 17 2022\")\n"
+    "include(\"${WORK_DIR}/cppmcache-release.cmake\")\n"
+    "cppmcache_use_release()\n"
+    "if(DEFINED CMAKE_CXX_COMPILER_LAUNCHER)\n  message(FATAL_ERROR \"a launcher was set\")\nendif()\n")
+execute_process(COMMAND ${ENVIRONMENT} "${CMAKE_COMMAND}" -P "${WORK_DIR}/visual-studio.cmake"
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+if(NOT status EQUAL 0 OR NOT output MATCHES "takes no compiler launcher")
+    message(FATAL_ERROR "the Visual Studio generator must be told apart:\n${output}")
+endif()
+
 message(STATUS "3. no release to be reached: the build goes on, unless REQUIRED")
 configure(offline status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${url}/absent")
 file(READ "${WORK_DIR}/offline/launcher.txt" launcher)
