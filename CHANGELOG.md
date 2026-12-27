@@ -18,6 +18,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   `CPPMCACHE_BASEDIR` when it is not set.
 - New: `-std=c++14` and the other modes that replace trigraphs no longer keep a unit out of the cache
   unless a file it reads holds one.
+- Fixed: a first build with `-I<build directory>` no longer leaves out of the cache the units compiled
+  while Ninja creates its own files there.
 - New: a unit that reads a binary file with `#embed` is cached.
 - New: a unit that calls `__has_include` under another name, as those that include GoogleTest do, is
   cached.

@@ -2808,6 +2808,31 @@ int compileAndStore(Context& context) {
         precompiledPlaces.insert(comparablePath(candidate));
     }
     std::unordered_set<std::string> checkedDirectories;
+    // Whether what the working directory holds now is what it held before the compiler ran and files
+    // of Ninja's own: it creates them as the first compilations of a build end, which changes the date
+    // of the directory under the others.
+    std::optional<bool> onlyNinjaAppeared;
+    const auto          ninjaAccountsForTheDate = [&] {
+        if (!onlyNinjaAppeared) {
+            const std::array own{comparablePath(context.cwd / ".ninja_deps"), comparablePath(context.cwd / ".ninja_log")};
+            std::error_code  listing;
+            std::size_t      kept     = 0;
+            bool             appeared = false;
+            bool             other    = false;
+            for (fs::directory_iterator item{context.cwd, listing}; !listing && item != fs::directory_iterator{}; item.increment(listing)) {
+                const fs::path entry = comparablePath(item->path());
+                if (workingEntries->contains(entry)) {
+                    ++kept;
+                } else if (std::ranges::contains(own, entry)) {
+                    appeared = true;
+                } else {
+                    other = true;
+                }
+            }
+            onlyNinjaAppeared = !listing && !other && appeared && kept == workingEntries->size();
+        }
+        return *onlyNinjaAppeared;
+    };
     for (const auto& place : watched) {
         // Where a shadowing header would be and no file is now, none took part in the compilation: one
         // that the compiler read is in the dependency file, and would be missed there; one it did not
@@ -2854,6 +2879,9 @@ int compileAndStore(Context& context) {
             if (!workingEntries->contains(entryOnPath)) {
                 return uncacheable("input changed during the compilation", entryOnPath.generic_string());
             }
+            continue;
+        }
+        if (workingEntries && directory == workingDirectory && probe && ninjaAccountsForTheDate()) {
             continue;
         }
         if (!checkedDirectories.insert(directory.generic_string()).second) {

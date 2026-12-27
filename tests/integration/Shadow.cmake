@@ -474,6 +474,19 @@ if(NOT FAMILY STREQUAL "msvc")
     set(compile -std=c++23 -I. -MD -MF out/main.o.d -o out/main.o -c src/fleeting.cpp)
     file(WRITE "${wrapper}" "#!/bin/sh\ncase \" $* \" in *\" src/fleeting.cpp \"*) : > fleeting.h ;; esac\n\"${real_compiler}\" \"$@\" || exit $?\nrm -f fleeting.h\n")
     build(uncached 2)
+    # Ninja creates its files there while the first compilations of a build run: they account for the
+    # date of the directory, and nothing else then keeps the unit out.
+    file(REMOVE "${WORK_DIR}/.ninja_deps" "${WORK_DIR}/.ninja_log")
+    file(WRITE "${wrapper}" "#!/bin/sh\n\"${real_compiler}\" \"$@\" || exit $?\ncase \" $* \" in *\" src/fleeting.cpp \"*) : > .ninja_deps; : > .ninja_log ;; esac\n")
+    build(miss 1)
+    build(hit 1)
+    # A tested header that appears then still keeps the unit out.
+    file(REMOVE "${WORK_DIR}/.ninja_deps" "${WORK_DIR}/.ninja_log")
+    file(WRITE "${WORK_DIR}/src/fleeting.cpp"
+        "#include <cstdio>\n#if ${has_include}(\"fleeting.h\")\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\nint main() { std::printf(\"%d\\n\", VALUE + 4); }\n")
+    file(WRITE "${wrapper}" "#!/bin/sh\n\"${real_compiler}\" \"$@\" || exit $?\ncase \" $* \" in *\" src/fleeting.cpp \"*) : > .ninja_deps; : > fleeting.h ;; esac\n")
+    build(uncached 5)
+    file(REMOVE "${WORK_DIR}/fleeting.h" "${WORK_DIR}/.ninja_deps")
     set(COMPILER "${real_compiler}")
 
     message(STATUS "23. another job writes to a directory of the build that mirrors one of the sources")
