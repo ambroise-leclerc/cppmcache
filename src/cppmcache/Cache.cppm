@@ -2041,16 +2041,22 @@ bool recordsMacros(const Context& context) {
     });
 }
 
-// The macros of CPPMCACHE_IGNORE_MACROS that the command defines, if they can be left out of its key:
-// not where the compilation writes or reads something that holds macros.
-std::map<std::string, Digest> ignorableMacros(const Context& context) {
+// Whether the compilation writes or reads something that holds macros, which then stay in its key.
+bool holdsMacros(const Context& context) {
     const Invocation& invocation = context.invocation;
-    const bool        holds      = !invocation.moduleOutput.empty() || invocation.precompile || invocation.headerUnit || invocation.moduleOnly
-                       || invocation.writesPrecompiledHeader || invocation.createsMsvcPch || invocation.usesMsvcPch || invocation.sourceIsBmi
-                       || !invocation.unnamedModuleFiles.empty() || !invocation.includedPrecompiledHeaders.empty() || context.tidy()
-                       || std::ranges::any_of(context.modules.files, [](const auto& module) {
-                              return isHeaderUnitName(module.first);
-                          });
+    return !invocation.moduleOutput.empty() || invocation.precompile || invocation.headerUnit || invocation.moduleOnly || invocation.writesPrecompiledHeader
+           || invocation.createsMsvcPch || invocation.usesMsvcPch || invocation.sourceIsBmi || !invocation.unnamedModuleFiles.empty()
+           || !invocation.includedPrecompiledHeaders.empty() || context.tidy()
+           || std::ranges::any_of(context.modules.files,
+                                  [](const auto& module) {
+                                      return isHeaderUnitName(module.first);
+                                  })
+           || recordsMacros(context);
+}
+
+// The macros of CPPMCACHE_IGNORE_MACROS that the command defines, if they can be left out of its key.
+std::map<std::string, Digest> ignorableMacros(const Context& context) {
+    const Invocation&                  invocation = context.invocation;
     std::map<std::string, std::string> definitions;
     for (const auto& definition : invocation.macroDefinitions) {
         const std::string_view name = definedName(definition);
@@ -2059,7 +2065,7 @@ std::map<std::string, Digest> ignorableMacros(const Context& context) {
         }
     }
     std::map<std::string, Digest> result;
-    if (holds || recordsMacros(context)) {
+    if (holdsMacros(context)) {
         return result;
     }
     for (const auto& [name, definition] : definitions) {
@@ -2096,13 +2102,25 @@ KeyRecord keyRecord(const Context& context, const ManifestEntry& entry) {
 }
 
 // The object a record is filed under: relative where the path is relocatable, so that checkouts
-// share it as they share their entries.
-std::string recordName(const Context& context) {
+// share it as they share their entries. With `here`, by its absolute path: what this build directory
+// stored last, whatever another checkout stored since.
+std::string recordName(const Context& context, bool here = false) {
     const Invocation& invocation = context.invocation;
     const std::string output = !invocation.object.empty() ? invocation.object : !invocation.moduleOutput.empty() ? invocation.moduleOutput : invocation.source;
     // The scan of a unit and its compilation share the object, and nothing else.
-    const std::string scan = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
-    return digestOf(scan + context.storedPath(absoluteNormal(context.cwd, output).generic_string())).hash;
+    const std::string scan     = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
+    const std::string absolute = absoluteNormal(context.cwd, output).generic_string();
+    return digestOf(scan + (here ? absolute : context.storedPath(absolute))).hash;
+}
+
+// Whether the compilation writes a file that leads its readers to the sources by their absolute paths. A
+// Clang BMI records them, which its importers and the second phase of a two-phase compilation read: one
+// made in another checkout would lead them there. A precompiled header records them too, and Clang checks
+// them when it reads one.
+bool recordsSourcePaths(const Context& context) {
+    const Invocation& invocation = context.invocation;
+    return (context.kind == CompilerKind::clang && (!invocation.moduleOutput.empty() || invocation.precompile)) || invocation.writesPrecompiledHeader
+           || invocation.createsMsvcPch;
 }
 
 // Where the working directory of a compilation is filed for all directories: by the path of the
@@ -2203,8 +2221,39 @@ Reason entryDifference(const ManifestEntry& before, const ManifestEntry& after) 
     return {"the entry was evicted"};
 }
 
+// What to change in a command whose key holds the working directory, so that it no longer does: a prefix
+// map of the base directory, if debug information is all that records it. Nothing where that does not help.
+std::string directoryAdvice(const Context& context) {
+    const auto& arguments = context.invocation.keyArguments;
+    if (context.baseDirectory.empty() || msvcSyntax(context.kind) || recordsSourcePaths(context)) {
+        return {};
+    }
+    const std::string map    = std::format("-ffile-prefix-map={}=.", context.baseDirectory.generic_string());
+    auto              mapped = arguments;
+    mapped.push_back(map);
+    if (!embedsWorkingDirectory(context.kind, arguments, context.cwd) || embedsWorkingDirectory(context.kind, mapped, context.cwd)) {
+        return {};
+    }
+    return std::format("debug information records it, unless {} is given", map);
+}
+
+// What to set where the value of a macro, named with its option, holds a path. The value is not said.
+std::string macroAdvice(const Context& context, std::string_view option) {
+    if (option.size() < 3 || option[1] != 'D' || holdsMacros(context)) {
+        return {};
+    }
+    const std::string_view name = option.substr(2);
+    if (!ignorableName(name) || context.ignorable.contains(std::string{name})
+        || !std::ranges::any_of(context.invocation.macroDefinitions, [&](const std::string& definition) {
+               return definedName(definition) == name && holdsAbsolutePath(definition);
+           })) {
+        return {};
+    }
+    return std::format("it holds a path; CPPMCACHE_IGNORE_MACROS={} leaves it out of the units that do not use it", name);
+}
+
 // Why this compilation was not served: the first of the things that differ from what was last
-// stored for the same object.
+// stored for the same object, in this build directory if it stored one.
 Reason missReason(Context& context, const KeyRecord& current, const ManifestEntry& entry) {
     if (context.config.recache) {
         return {"compiled again on request (CPPMCACHE_RECACHE)"};
@@ -2212,7 +2261,10 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
     if (!context.unrestored.empty()) {
         return {"an output could not be restored", context.unrestored};
     }
-    const auto before = decodeRecord(context.store.lastGet(recordName(context)).value_or(""));
+    auto before = decodeRecord(context.store.lastGet(recordName(context, true)).value_or(""));
+    if (!before) {
+        before = decodeRecord(context.store.lastGet(recordName(context)).value_or(""));
+    }
     if (!before) {
         if (const auto directory = context.store.lastGet(elsewhereName(context, current)); directory && *directory != context.cwd.generic_string()) {
             return {"compiled from another directory", *directory};
@@ -2226,7 +2278,7 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
         return {"cppmcache changed the format of its keys"};
     }
     if (const auto option = firstDifference(before->options, current.options)) {
-        return {std::format("option {}: {}", option->first, option->second)};
+        return {std::format("option {}: {}", option->first, option->second), option->second == "value changed" ? macroAdvice(context, option->first) : ""};
     }
     if (const auto value = firstDifference(before->platform, current.platform)) {
         const std::string& name = value->first;
@@ -2234,7 +2286,7 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
             return {"the macros of CPPMCACHE_IGNORE_MACROS that the command defines changed"};
         }
         if (name == "cppmcache.cwd") {
-            return {"the working directory changed"};
+            return {"the working directory changed", directoryAdvice(context)};
         }
         if (name == "cppmcache.tidy") {
             return {"clang-tidy changed"};
@@ -2986,6 +3038,9 @@ int compileAndStore(Context& context) {
     }
     store.manifestPut(context.manifestKey, encodeManifest(entries));
     store.lastPut(recordName(context), encodeRecord(record));
+    if (const std::string here = recordName(context, true); here != recordName(context)) {
+        store.lastPut(here, encodeRecord(record));
+    }
     store.lastPut(elsewhereName(context, record), context.cwd.generic_string());
     context.phase("store");
     if (context.remote != nullptr && !context.config.remoteReadOnly) {
@@ -3599,12 +3654,7 @@ int runCompiler(const Config& environmentConfig, const std::vector<std::string>&
         context.platform.emplace_back("cppmcache.bmi-sources", "1");
     }
     // The working directory stays out of a relocatable key unless the outputs record it.
-    // A Clang BMI records the absolute paths of its sources, which its importers and the second
-    // phase of a two-phase compilation read: one made in another checkout would lead them there.
-    // A precompiled header records them too, and Clang checks them when it reads one.
-    const bool clangBmi = (context.kind == CompilerKind::clang && (!invocation.moduleOutput.empty() || invocation.precompile))
-                          || invocation.writesPrecompiledHeader || invocation.createsMsvcPch;
-    if (context.baseDirectory.empty() || clangBmi || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
+    if (context.baseDirectory.empty() || recordsSourcePaths(context) || embedsWorkingDirectory(context.kind, invocation.keyArguments, context.cwd)) {
         context.platform.emplace_back("cppmcache.cwd", context.cwd.generic_string());
     }
     if (!context.baseDirectory.empty()) {

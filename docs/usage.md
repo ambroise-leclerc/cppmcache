@@ -1076,7 +1076,12 @@ module, by its name; the set of headers or modules read; a header that could sha
 that could not be restored although the entry matched; or the entry was evicted. The log gives the name of the file or module concerned at the end of the `miss`
 line. A chain of misses has one root: hundreds of "the BMI of an imported module changed" lead to
 the one unit whose option changed. A cache that was just restored from another branch explains its
-misses against what that branch last stored.
+misses against what that branch last stored. Checkouts that share a cache are each compared with what they
+stored themselves, and with another's only for an object they never stored.
+
+Where something can be set against the reason, the log says it after the reason, and `cppmcache -s` below
+it: `-ffile-prefix-map=` for a working directory that only debug information records, and
+[`CPPMCACHE_IGNORE_MACROS`](#macros-that-change-with-every-commit) for a macro that holds a path.
 
 **Compiled from another directory.** Without `CPPMCACHE_BASEDIR`, a second build directory or
 checkout shares nothing, and has no entry of its own for its objects. When the same source was
