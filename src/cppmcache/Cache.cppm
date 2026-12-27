@@ -1892,14 +1892,17 @@ std::string elsewhereName(const Context& context, const KeyRecord& record) {
             platform += std::format("{}={}\n", name.starts_with("cppmcache.extra.") ? "cppmcache.extra" : name, value);
         }
     }
-    return digestOf(std::format("elsewhere:{}{}\n{}\n{}\n{}\n{}\n{}",
+    // The source by its place from the working directory: two files of one content are two sources.
+    const std::string source = absoluteNormal(context.cwd, context.invocation.source).lexically_relative(context.cwd).generic_string();
+    return digestOf(std::format("elsewhere:{}{}\n{}\n{}\n{}\n{}\n{}\n{}",
                                 scan,
                                 (relative.empty() ? absolute.filename() : relative).generic_string(),
                                 record.source,
                                 record.compiler,
                                 record.format,
                                 record.shape,
-                                platform))
+                                platform,
+                                source))
         .hash;
 }
 
