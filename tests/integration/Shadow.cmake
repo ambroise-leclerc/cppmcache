@@ -270,7 +270,7 @@ build(hit 1)
 file(WRITE "${WORK_DIR}/probe/flag.h" "")
 build(hit 2)
 
-message(STATUS "14. the operator under another name: what it tests cannot be followed, nothing is stored")
+message(STATUS "14. the operator under another name: its calls are followed, unless a macro gives the name")
 file(WRITE "${WORK_DIR}/src/alias.cpp"
     "#include <cstdio>\n#define HAS ${has_include}\n#if HAS(\"flag.h\")\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"
     "int main() { std::printf(\"%d\\n\", VALUE); }\n")
@@ -280,8 +280,24 @@ if(FAMILY STREQUAL "msvc")
 else()
     set(compile -std=c++23 -Iprobe -MD -MF out/main.o.d -o out/main.o -c src/alias.cpp)
 endif()
-build(uncached 1)
+build(miss 1)
+build(hit 1)
 file(WRITE "${WORK_DIR}/probe/flag.h" "")
+build(miss 2)
+build(hit 2)
+# Defined in one file and called in another, as GoogleTest does, with a fallback for old compilers.
+file(WRITE "${WORK_DIR}/probe/alias.h" "#ifdef ${has_include}\n#define HAS ${has_include}\n#else\n#define HAS(...) 0\n#endif\n")
+file(WRITE "${WORK_DIR}/src/alias.cpp"
+    "#include <cstdio>\n#include <alias.h>\n#if HAS(<later.h>)\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
+build(miss 1)
+build(hit 1)
+file(WRITE "${WORK_DIR}/probe/later.h" "")
+build(miss 2)
+file(WRITE "${WORK_DIR}/src/alias.cpp"
+    "#include <cstdio>\n#include <alias.h>\n#define JOIN(a, b) a ## b\n#if JOIN(H, AS)(<later.h>)\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
+build(uncached 2)
+file(WRITE "${WORK_DIR}/src/alias.cpp"
+    "#include <cstdio>\n#include <alias.h>\n#define NAME <later.h>\n#if HAS(NAME)\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
 build(uncached 2)
 
 message(STATUS "20. a textual header named like a BMI is scanned for its tests too")
@@ -313,15 +329,16 @@ if(NOT FAMILY STREQUAL "msvc")
     file(WRITE "${WORK_DIR}/probe/flag.h" "")
     build(uncached 2)
 
-    message(STATUS "15b. the operator renamed on the command line: nothing is stored")
+    message(STATUS "15b. the operator renamed on the command line: its calls are followed")
     file(WRITE "${WORK_DIR}/src/defined.cpp"
         "#include <cstdio>\n#if HAS(\"flag.h\")\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"
         "int main() { std::printf(\"%d\\n\", VALUE); }\n")
     file(REMOVE "${WORK_DIR}/probe/flag.h")
     set(compile -std=c++23 -DHAS=${has_include} -Iprobe -MD -MF out/main.o.d -o out/main.o -c src/defined.cpp)
-    build(uncached 1)
+    build(miss 1)
+    build(hit 1)
     file(WRITE "${WORK_DIR}/probe/flag.h" "")
-    build(uncached 2)
+    build(miss 2)
 
     message(STATUS "16. // inside an angle header name does not hide the test after it")
     file(WRITE "${WORK_DIR}/src/slashes.cpp"

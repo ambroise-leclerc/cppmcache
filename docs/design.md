@@ -210,9 +210,12 @@ object. ccache's direct mode has this limit; cppmcache checks for it.
   `__has_include(`, where `//` and `/*` are characters of the name. An unterminated comment or raw
   string counts as a test it cannot read. The operator named in a comment or a literal is text, and
   is ignored. A test whose name comes from a macro could look anywhere, and so could the operator
-  under another name (`#define HAS __has_include`, or `-DHAS=__has_include`, since macros defined
-  on the command line are read too): the operator is a test the scan can follow only when a call
-  follows it, or when `#ifdef`, `#ifndef` or `defined` only asks whether it exists. Trigraphs are
+  under a name that the scan cannot follow. A macro whose whole body is the operator
+  (`#define HAS __has_include`, as GoogleTest has, or `-DHAS=__has_include`, since macros defined on
+  the command line are read too) is followed: its calls, in any file read, test what their literal
+  operand names, and the files are read a second time for them, once per content and set of names.
+  Such a name called with a macro, or used without a call, is a test the scan cannot follow, as is the
+  operator itself then; `#ifdef`, `#ifndef` or `defined` only asks whether it exists. Trigraphs are
   not replaced: a compilation that enables them (`-trigraphs`, `/Zc:trigraphs`, or a standard mode
   of GCC or Clang that implies them, C++ before C++17 and every standard C) is not cached, since
   `??/` ending a line would splice it for the compiler and not for the scan.
