@@ -216,6 +216,12 @@ A release is a version tag; the `Release` workflow does the rest.
    binary of each archive through the modules integration test, runs the Linux ones on stock
    runners down to Ubuntu 22.04, then publishes the archives, `SHA256SUMS` and a build provenance attestation.
 
+A release candidate goes through the same steps, with `set(cppmcache_prerelease "rc.1")` next to
+`project()`, `1.0.0-rc.1` in `action.yml` and the tag `v1.0.0-rc.1`. It is published as a
+pre-release, which is never the "latest" one: `version: latest` and the links of the README do not
+lead to it. A workflow tries it by its tag, `ambroise-leclerc/cppmcache@v1.0.0-rc.1`. The release that
+follows sets `cppmcache_prerelease` back to an empty string.
+
 The action at the root of the repository (`action.yml`) installs those archives. CI exercises it
 against the latest release.
 

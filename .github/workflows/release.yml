@@ -1,11 +1,11 @@
 name: Release
 
 # Builds the binaries of a release, tests each package, and publishes them when a version tag is
-# pushed. On a pull request that touches the packaging, and on a manual run, everything but the
+# pushed, that of a release candidate (v1.0.0-rc.1) included. On a pull request that touches the packaging, and on a manual run, everything but the
 # publication runs: a dry run.
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"]
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -339,4 +339,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "cppmcache ${TAG#v}" --generate-notes --verify-tag
+          set -euo pipefail
+          options=(--title "cppmcache ${TAG#v}" --generate-notes --verify-tag)
+          case "$TAG" in
+            # A release candidate is never the latest release: neither the setup action with
+            # "version: latest" nor the links of the README lead to it.
+            *-rc.*) options+=(--prerelease --latest=false) ;;
+            # The notes start from the last release, and not from a candidate for this one.
+            *) options+=(--notes-start-tag "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)") ;;
+          esac
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" "${options[@]}"
