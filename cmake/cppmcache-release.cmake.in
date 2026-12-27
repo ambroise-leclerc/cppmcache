@@ -63,6 +63,28 @@ function(_cppmcache_download_dir result)
     set(${result} "${directory}" PARENT_SCOPE)
 endfunction()
 
+# Whether cppmcache `version` is that of this file or a later one. A release candidate comes before
+# the release it is a candidate for.
+function(_cppmcache_satisfies version result)
+    set(${result} FALSE PARENT_SCOPE)
+    set(pattern "^([0-9]+\\.[0-9]+\\.[0-9]+)(-rc\\.([0-9]+))?$")
+    if(NOT CPPMCACHE_RELEASE_VERSION MATCHES "${pattern}")
+        return()
+    endif()
+    set(wanted "${CMAKE_MATCH_1}")
+    set(wanted_candidate "${CMAKE_MATCH_3}")
+    if(NOT version MATCHES "${pattern}")
+        return()
+    endif()
+    set(found "${CMAKE_MATCH_1}")
+    set(found_candidate "${CMAKE_MATCH_3}")
+    if(found VERSION_GREATER wanted
+            OR (found VERSION_EQUAL wanted AND (found_candidate STREQUAL ""
+                OR (NOT wanted_candidate STREQUAL "" AND found_candidate GREATER_EQUAL wanted_candidate))))
+        set(${result} TRUE PARENT_SCOPE)
+    endif()
+endfunction()
+
 # An installed cppmcache of the version of this file or later.
 function(_cppmcache_installed result)
     set(${result} "" PARENT_SCOPE)
@@ -71,8 +93,11 @@ function(_cppmcache_installed result)
         return()
     endif()
     execute_process(COMMAND "${found}" --version OUTPUT_VARIABLE banner ERROR_QUIET RESULT_VARIABLE status)
-    if(status EQUAL 0 AND banner MATCHES "cppmcache version ([0-9]+\\.[0-9]+\\.[0-9]+)"
-            AND CMAKE_MATCH_1 VERSION_GREATER_EQUAL CPPMCACHE_RELEASE_VERSION)
+    if(NOT status EQUAL 0 OR NOT banner MATCHES "cppmcache version ([^ \r\n]+)")
+        return()
+    endif()
+    _cppmcache_satisfies("${CMAKE_MATCH_1}" enough)
+    if(enough)
         set(${result} "${found}" PARENT_SCOPE)
     endif()
 endfunction()
