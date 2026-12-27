@@ -49,15 +49,39 @@ std::vector<NamedDigest> namedOptions(std::span<const std::string> arguments, bo
     return options;
 }
 
+// The options whose value names a file or a directory, which differs from one directory to another
+// even when it is written relative to the working directory.
+bool namesAPath(std::string_view name) {
+    static constexpr std::array<std::string_view, 20> options{
+        "-I", "-isystem", "-iquote",     "-idirafter", "-include",   "-imacros",    "-isysroot",   "--sysroot",       "-iframework", "-F",
+        "-B", "/I",       "/external:I", "/FI",        "/reference", "/headerUnit", "--embed-dir", "-fmodule-mapper", "-fdeps-file", "-fdeps-target"};
+    // A prefix map is written `-ffile-prefix-map=<directory>=<name>`.
+    return std::ranges::contains(options, name) || name.ends_with("-prefix-map");
+}
+
+// Whether a value, such as that of a macro, holds an absolute path: `SRC="/home/a/src"`. A slash
+// alone does not make one, as in `RATIO=1/2`.
+bool holdsAbsolutePath(std::string_view value) {
+    if (const auto equals = value.find('='); equals != std::string_view::npos) {
+        value.remove_prefix(equals + 1);
+    }
+    while (!value.empty() && (value.front() == '"' || value.front() == '\'' || value.front() == '\\')) {
+        value.remove_prefix(1);
+    }
+    return value.starts_with('/') || (value.size() > 2 && value[1] == ':' && (value[2] == '/' || value[2] == '\\'));
+}
+
 // What a command says apart from where its files are: its options in order, with their values,
-// except what is written with a path, which differs from one directory to another.
+// except the paths.
 std::string commandShape(std::span<const std::string> arguments, bool msvc) {
     std::string shape;
     for (const auto& [name, value] : splitOptions(arguments, msvc)) {
         // `-B/usr/lib` keeps the path in its name.
-        shape += name.substr(0, name.find_first_of("/\\", 1));
+        // `/external:I` is a name, `-B/usr/lib` a name and a path.
+        const std::string bare = namesAPath(name) || !name.starts_with("-B") ? name : std::string{"-B"};
+        shape                 += bare;
         shape.push_back('\0');
-        shape += value.find_first_of("/\\") == std::string::npos ? value : std::string{"/"};
+        shape += namesAPath(bare) || holdsAbsolutePath(value) ? std::string{"/"} : value;
         shape.push_back('\0');
     }
     return shortDigest(shape);

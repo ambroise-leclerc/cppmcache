@@ -1884,13 +1884,22 @@ std::string elsewhereName(const Context& context, const KeyRecord& record) {
     const std::string scan   = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
     const fs::path    absolute = absoluteNormal(context.cwd, output);
     const fs::path    relative = absolute.lexically_relative(context.cwd);
-    return digestOf(std::format("elsewhere:{}{}\n{}\n{}\n{}\n{}",
+    // What else the key holds, the environment included, but not the working directory. A file of
+    // extra_files_to_hash is named by its path: its content alone is compared.
+    std::string platform;
+    for (const auto& [name, value] : record.platform) {
+        if (name != "cppmcache.cwd") {
+            platform += std::format("{}={}\n", name.starts_with("cppmcache.extra.") ? "cppmcache.extra" : name, value);
+        }
+    }
+    return digestOf(std::format("elsewhere:{}{}\n{}\n{}\n{}\n{}\n{}",
                                 scan,
                                 (relative.empty() ? absolute.filename() : relative).generic_string(),
                                 record.source,
                                 record.compiler,
                                 record.format,
-                                record.shape))
+                                record.shape,
+                                platform))
         .hash;
 }
 
