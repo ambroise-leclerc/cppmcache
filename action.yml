@@ -58,6 +58,12 @@ inputs:
       cache is complete, such as after the build step, instead of saving it at the end of a job that
       succeeded ("true" or "false"). This action then only restores; "save" still says which runs save.
     default: "false"
+  save-additions:
+    description: >-
+      Let a run that "save" does not allow keep what it compiled for the next runs of its branch or pull request:
+      the save action then saves only what the job added to the restored cache, and the setup action restores
+      it on top of that cache ("true" or "false"). It needs explicit-save.
+    default: "false"
   max-size:
     description: >-
       Size of the cache directory beyond which the entries used least recently are evicted
@@ -291,8 +297,15 @@ runs:
         CPPMCACHE_SETUP_SAVE: ${{ inputs.save }}
         CPPMCACHE_SETUP_COMPILER: ${{ inputs.compiler }}
         CPPMCACHE_SETUP_CACHE_KEY: ${{ inputs.cache-key }}
+        CPPMCACHE_SETUP_ADDITIONS: ${{ inputs.save-additions }}
+        CPPMCACHE_SETUP_EXPLICIT: ${{ inputs.explicit-save }}
+        CPPMCACHE_SETUP_RESTORE: ${{ inputs.restore }}
       run: |
         set -euo pipefail
+        if [ "$CPPMCACHE_SETUP_ADDITIONS" = "true" ] && [ "$CPPMCACHE_SETUP_EXPLICIT" != "true" ]; then
+          echo "::error::save-additions needs explicit-save: \"true\" and the save action after the build."
+          exit 1
+        fi
         # CXX may hold options after the compiler, as in "clang++ --target=…": the first word is the
         # program.
         read -r -a words <<< "${CPPMCACHE_SETUP_COMPILER:-${CXX:-}}"
@@ -333,7 +346,14 @@ runs:
             if [ "${GITHUB_REF:-}" = "refs/heads/${CPPMCACHE_SETUP_SAVE}" ]; then saves=true; else saves=false; fi ;;
         esac
         echo "Cache key ${key}, saved by this run: ${saves}"
+        # A run that saves everything has no additions, and one that restores nothing has no cache to add to. The
+        # word comes first: after the key, it would be taken for the most recent cache.
+        additions=""
+        if [ "$CPPMCACHE_SETUP_ADDITIONS" = "true" ] && [ "$saves" != "true" ] && [ "$CPPMCACHE_SETUP_RESTORE" != "false" ]; then
+          additions="cppmcache-additions-${key#cppmcache-}"
+        fi
         {
+          echo "additions=${additions}"
           echo "key=${key}"
           echo "saves=${saves}"
         } >> "$GITHUB_OUTPUT"
@@ -371,6 +391,29 @@ runs:
         key: ${{ steps.policy.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: ${{ steps.policy.outputs.key }}
 
+    # The list comes before the additions of earlier runs, which are thus saved again with those of this one: only
+    # the most recent entry is restored.
+    - name: Note what the restored cache holds
+      if: steps.policy.outputs.additions != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash "${GITHUB_ACTION_PATH}/setup/additions.sh" list "${RUNNER_TEMP}/cppmcache-cache" > "${RUNNER_TEMP}/cppmcache-restored.list"
+        rm -rf "${RUNNER_TEMP}/cppmcache-additions"
+
+    - name: Restore what earlier runs added
+      if: steps.policy.outputs.additions != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/cppmcache-additions
+        key: ${{ steps.policy.outputs.additions }}${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.policy.outputs.additions }}
+
+    - name: Add it to the restored cache
+      if: steps.policy.outputs.additions != ''
+      shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/setup/additions.sh" merge "${RUNNER_TEMP}/cppmcache-additions" "${RUNNER_TEMP}/cppmcache-cache"
+
     # What the save action needs, when it does the saving. It reads them from the environment: a step
     # cannot see the outputs of an earlier action whose id it was not given. Also without cppmcache: the
     # save action then finds that this run saves nothing, instead of nothing at all.
@@ -381,8 +424,10 @@ runs:
         CPPMCACHE_SETUP_KEY: ${{ steps.policy.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
         CPPMCACHE_SETUP_SAVES: ${{ steps.policy.outputs.saves }}
         CPPMCACHE_SETUP_RESTORED: ${{ steps.restore.outputs.cache-matched-key }}
+        CPPMCACHE_SETUP_ADDITIONS_KEY: ${{ steps.policy.outputs.additions != '' && format('{0}{1}-{2}', steps.policy.outputs.additions, github.run_id, github.run_attempt) || '' }}
       run: |
         {
+          echo "CPPMCACHE_SAVE_ADDITIONS_KEY=${CPPMCACHE_SETUP_ADDITIONS_KEY}"
           echo "CPPMCACHE_SAVE_KEY=${CPPMCACHE_SETUP_KEY}"
           echo "CPPMCACHE_SAVE_ALLOWED=${CPPMCACHE_SETUP_SAVES}"
           echo "CPPMCACHE_SAVE_RESTORED=${CPPMCACHE_SETUP_RESTORED}"

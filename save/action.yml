@@ -30,18 +30,28 @@ runs:
           exit 1
         fi
         save="${CPPMCACHE_SAVE_ALLOWED:-false}"
-        if [ "$save" != "true" ]; then
+        additions=false
+        if [ "$save" != "true" ] && [ -n "${CPPMCACHE_SAVE_ADDITIONS_KEY:-}" ]; then additions=true; fi
+        if [ "$save" != "true" ] && [ "$additions" != "true" ]; then
           echo "This run does not save the cache (input save of the setup action)."
-        elif [ "$CPPMCACHE_SAVE_SKIP_UNCHANGED" = "true" ] && [ -n "${CPPMCACHE_SAVE_RESTORED:-}" ]; then
+        elif [ "$CPPMCACHE_SAVE_SKIP_UNCHANGED" = "true" ] && { [ "$additions" = "true" ] || [ -n "${CPPMCACHE_SAVE_RESTORED:-}" ]; }; then
           # A run of hits only has nothing new, but the dates of use. The counters are those of the
           # job, as the setup action resets them; kept totals have misses, and are saved.
           stats="$(cppmcache --print-stats | tr -d '\r')"
           count() { printf '%s\n' "$stats" | awk -v name="$1" '$1 == name {print $2}'; }
           if [ "$(count miss)" = "0" ] && [ "$(count remote_hit)" = "0" ]; then
-            echo "Nothing was added to the cache restored from ${CPPMCACHE_SAVE_RESTORED}: not saved."
+            echo "Nothing was added to the restored cache${CPPMCACHE_SAVE_RESTORED:+, ${CPPMCACHE_SAVE_RESTORED}}: not saved."
             save=false
+            additions=false
           fi
         fi
+        if [ "$additions" = "true" ]; then
+          count="$(bash "${GITHUB_ACTION_PATH}/../setup/additions.sh" collect "${RUNNER_TEMP}/cppmcache-cache" \
+            "${RUNNER_TEMP}/cppmcache-restored.list" "${RUNNER_TEMP}/cppmcache-additions")"
+          echo "This run saves the ${count} files that the restored cache did not hold (input save-additions of the setup action)."
+          if [ "$count" = "0" ]; then additions=false; fi
+        fi
+        echo "additions=${additions}" >> "$GITHUB_OUTPUT"
         echo "save=${save}" >> "$GITHUB_OUTPUT"
 
     # The path must be spelled as the setup action spells it: actions/cache makes it part of the
@@ -52,3 +62,10 @@ runs:
       with:
         path: ${{ runner.temp }}/cppmcache-cache
         key: ${{ env.CPPMCACHE_SAVE_KEY }}
+
+    - name: Save what this run added
+      if: steps.check.outputs.additions == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/cppmcache-additions
+        key: ${{ env.CPPMCACHE_SAVE_ADDITIONS_KEY }}

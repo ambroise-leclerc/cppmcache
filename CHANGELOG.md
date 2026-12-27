@@ -23,6 +23,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   not use it from being shared between checkouts. The units that use it are compiled in each.
 - New: `CPPMCACHE_IGNORE_COMMENTS`, and `ignore_comments=` in front of the compiler: a header of which only comments
   changed, without moving a line, no longer makes its units miss. Off by default.
+- New: the input `save-additions` of the setup action, with which a pull request keeps what it compiled for its
+  next push without storing the whole cache again. Off by default.
 - New: `-std=c++14` and the other modes that replace trigraphs no longer keep a unit out of the cache
   unless a file it reads holds one.
 - Fixed: a first build with `-I<build directory>` no longer leaves out of the cache the units compiled

@@ -22,8 +22,8 @@ import urllib.parse
 import urllib.request
 
 # The key of the setup action: the platform, the compiler with the digest of its version, the
-# cache-key input, then the run that saved it. Anything else of the repository is left alone.
-KEY = re.compile(r"^(cppmcache-(?:Linux|Windows|macOS)-(?:X86|X64|ARM|ARM64)-"
+# cache-key input, then the run that saved it; "additions" first for what save-additions keeps. Anything else of the repository is left alone.
+KEY = re.compile(r"^(cppmcache-(?:additions-)?(?:Linux|Windows|macOS)-(?:X86|X64|ARM|ARM64)-"
                  r"(?:any-compiler|[A-Za-z0-9._+-]+-[0-9a-f]{12})-.*-)(\d+)-(\d+)$")
 
 
