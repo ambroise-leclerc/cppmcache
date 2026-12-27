@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Ambroise Leclerc
-"""Compares the build times of a CMake project without a cache, with ccache and with cppmcache.
+"""Compares the build times of a CMake project without a cache, with ccache, sccache and cppmcache.
 
 The project is copied twice into the work folder, as two checkouts, then built in rounds. In each
 round every launcher runs the same scenarios, one launcher after the other, so that a slow spell
@@ -11,12 +11,17 @@ of the machine falls on all of them rather than on one:
   2. warm: full build from an empty build folder, populated cache;
   3. edit: incremental build after a comment is appended to a file (--edit);
   4. revert: incremental build after reverting to the original file;
-  5. relocated: full build of the second checkout, populated cache;
-  6. remote-cold (cppmcache only): full build, empty local cache, empty remote cache;
-  7. remote-warm (cppmcache only): full build, empty local cache, remote cache populated by 6.
+  5. insert: incremental build after a comment line is inserted above the first line of that file,
+     which moves every other one;
+  6. relocated: full build of the second checkout, populated cache;
+  7. remote-cold (cppmcache only): full build, empty local cache, empty remote cache;
+  8. remote-warm (cppmcache only): full build, empty local cache, remote cache populated by 7.
+
+sccache is measured when --sccache names it. It runs a server, which is started before each round
+on a port of its own and stopped after it.
 
 The checkouts are <work>/trees/a and <work>/trees/b. CCACHE_BASEDIR and CPPMCACHE_BASEDIR are
-set to <work>/trees, so that the two checkouts can share entries; the dependencies fetched by CPM
+set to <work>/trees, and SCCACHE_BASEDIRS to the two checkouts, so that the two checkouts can share entries; the dependencies fetched by CPM
 are kept outside it, in <work>/cpm, as they would be in a user's home directory.
 
 The remote scenarios use the test server of Bazel's HTTP caching protocol in
@@ -82,6 +87,7 @@ SCENARIOS = [
     ("warm", "Clean build, populated cache"),
     ("edit", "Incremental build after a trailing comment in `{edit}`"),
     ("revert", "Incremental build after reverting that edit"),
+    ("insert", "Incremental build after a comment line inserted above the code of `{edit}`"),
     ("relocated", "Clean build of a second checkout, populated cache"),
     ("remote-cold", "Clean build, empty local and remote caches"),
     ("remote-warm", "Clean build, empty local cache, populated remote cache"),
@@ -91,7 +97,7 @@ SCENARIOS = [
 # another clean build; ccache is not measured against the test server, which speaks only Bazel's
 # protocol.
 APPLIES = {
-    "relocated": ("ccache", "cppmcache"),
+    "relocated": ("ccache", "sccache", "cppmcache"),
     "remote-cold": ("cppmcache",),
     "remote-warm": ("cppmcache",),
 }
@@ -136,6 +142,27 @@ def print_stats(tool: str, env: dict[str, str]) -> dict[str, int]:
         if value.strip().lstrip("-").isdigit():
             stats[name] = int(value)
     return stats
+
+
+def sccache_stats(report: dict) -> dict[str, int]:
+    """Hits, misses and uncached compilations of what `sccache --show-stats --stats-format=json` prints."""
+    stats = report["stats"]
+
+    def total(counter: str) -> int:
+        return sum(stats[counter]["counts"].values())
+
+    return {
+        "hits": total("cache_hits"),
+        "misses": total("cache_misses"),
+        # Neither the calls that compile nothing, such as a link, nor those that ask for no object.
+        "uncached": stats["non_cacheable_compilations"] + stats["requests_not_cacheable"],
+    }
+
+
+def free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
 
 
 def tool_version(tool: str) -> str:
@@ -344,29 +371,54 @@ class CacheServer:
 
 
 class Launcher:
-    """A launcher to compare: none, ccache or cppmcache."""
+    """A launcher to compare: none, ccache, sccache or cppmcache."""
 
-    def __init__(self, name: str, tool: str | None, work: Path, between_machines: bool = False) -> None:
+    def __init__(self, name: str, tool: str | None, work: Path, between_machines: bool = False, settings: list[str] | None = None) -> None:
         self.name = name
         self.tool = tool
         self.cache_dir = work / f"cache-{name}"
         self.env = dict(os.environ)
         # No user configuration may influence the measurement.
         for variable in list(self.env):
-            if variable.startswith(("CCACHE_", "CPPMCACHE_")):
+            if variable.startswith(("CCACHE_", "CPPMCACHE_", "SCCACHE_")):
                 del self.env[variable]
         if name == "ccache":
             self.env["CCACHE_DIR"] = str(self.cache_dir)
             self.env["CCACHE_CONFIGPATH"] = str(work / "ccache.conf")
             self.env["CCACHE_BASEDIR"] = str(work / "trees")
+        elif name == "sccache":
+            self.env["SCCACHE_DIR"] = str(self.cache_dir)
+            self.env["SCCACHE_CONF"] = str(work / "sccache.conf")
+            self.env["SCCACHE_BASEDIRS"] = os.pathsep.join(str(work / "trees" / tree) for tree in ("a", "b"))
+            self.env["SCCACHE_SERVER_PORT"] = str(free_port())
+            self.env["SCCACHE_IDLE_TIMEOUT"] = "0"
         elif name == "cppmcache":
             self.env["CPPMCACHE_DIR"] = str(self.cache_dir)
             self.env["CPPMCACHE_BASEDIR"] = str(work / "trees")
             if between_machines:
                 self.env["CPPMCACHE_COMPILERCHECK"] = "content"
+        for setting in settings or []:
+            variable, _, value = setting.partition("=")
+            self.env[variable] = value
 
     def reset_cache(self) -> None:
+        self.stop()
         shutil.rmtree(self.cache_dir, ignore_errors=True)
+        if self.name == "sccache":
+            # The server would keep a pipe open, and is not to be started by the first compilation.
+            subprocess.run([self.tool, "--start-server"], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True)
+
+    def stop(self) -> None:
+        if self.name == "sccache":  # fails when no server runs
+            subprocess.run([self.tool, "--stop-server"], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False)
+
+    def cache_bytes(self) -> int | None:
+        """Size of the files of the cache."""
+        if not self.tool:
+            return None
+        return sum(path.stat().st_size for path in self.cache_dir.rglob("*") if path.is_file())
 
     def zero_stats(self) -> None:
         if self.tool:
@@ -376,6 +428,9 @@ class Launcher:
         """Hits, misses and uncached compilations since the last reset to zero."""
         if not self.tool:
             return None
+        if self.name == "sccache":
+            return sccache_stats(json.loads(subprocess.run([self.tool, "--show-stats", "--stats-format=json"], env=self.env,
+                                                           capture_output=True, text=True, check=True).stdout))
         raw = print_stats(self.tool, self.env)
         if self.name == "ccache":
             uncacheable = sum(raw.get(name, 0) for name in CCACHE_UNCACHEABLE)
@@ -402,6 +457,8 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
     edited = checkouts[0] / args.edit
     original = edited.read_bytes()
     wanted = scenarios_for(launcher.name, args.skip_scenario)
+    if args.baseline_cold_only and launcher.name == "none":
+        wanted = ["cold"]
 
     def configure(checkout: Path) -> Path:
         # The build folder sits next to the sources in both checkouts, so that relative paths agree.
@@ -410,7 +467,7 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         command = ["cmake", "-S", str(checkout), "-B", str(build), "-G", "Ninja", f"-DCMAKE_BUILD_TYPE={args.build_type}"]
         if launcher.tool:
             command.append(f"-DCMAKE_CXX_COMPILER_LAUNCHER={launcher.tool}")
-        run(command + args.cmake_arg, env=launcher.env, log=log)
+        run(command + [argument.replace("{tree}", checkout.parent.as_posix()) for argument in args.cmake_arg], env=launcher.env, log=log)
         return build
 
     def timed_build(build: Path) -> dict:
@@ -418,6 +475,8 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         command = ["cmake", "--build", str(build)]
         if args.jobs:
             command += ["--parallel", str(args.jobs)]
+        if args.target:
+            command += ["--target", args.target]
         profile_log = work / "cppmcache-profile.log"
         env = launcher.env
         if args.profile and launcher.name == "cppmcache":
@@ -456,7 +515,11 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
 
     def first(record) -> None:
         build = configure(checkouts[0])
-        record("cold", timed_build(build))
+        measured = timed_build(build)
+        measured["cache_bytes"] = launcher.cache_bytes()
+        record("cold", measured)
+        if "warm" not in wanted:
+            return
         build = configure(checkouts[0])
         record("warm", timed_build(build))
         warm_build.append(build)
@@ -471,6 +534,15 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
         finally:
             edited.write_bytes(original)
         record("revert", timed_build(build))
+
+    def inserted(record) -> None:
+        # In the same build folder, whose objects are those of the original state.
+        try:
+            mark = b"\xef\xbb\xbf" if original.startswith(b"\xef\xbb\xbf") else b""
+            edited.write_bytes(mark + b"// cppmcache benchmark edit\n" + original[len(mark):])
+            record("insert", timed_build(warm_build[0]))
+        finally:
+            edited.write_bytes(original)
 
     def relocated(record) -> None:
         record("relocated", timed_build(configure(checkouts[1])))
@@ -528,6 +600,7 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
     try:
         if group(["cold", "warm"], first):
             group(["edit", "revert"], incremental)
+            group(["insert"], inserted)
             group(["relocated"], relocated)
             group(["remote-cold", "remote-warm"], remote)
         else:
@@ -535,6 +608,7 @@ def measure(launcher: Launcher, work: Path, args: argparse.Namespace) -> dict[st
                 results.setdefault(key, {"failed": True})
     finally:
         edited.write_bytes(original)
+        launcher.stop()
     return results
 
 
@@ -551,12 +625,29 @@ def summarise(runs: list[dict]) -> dict:
     summary["stats"] = stats[0] if all(item == stats[0] for item in stats) else None
     summary["stats_vary"] = summary["stats"] is None and stats[0] is not None
     summary["bmis"] = completed[0]["bmis"]
+    if completed[0].get("cache_bytes") is not None:
+        summary["cache_bytes"] = round(statistics.median(run["cache_bytes"] for run in completed))
     profiles = [run["profile"] for run in completed if run.get("profile")]
     if profiles:
         # The round of median time stands for the others.
         median_run = sorted(completed, key=lambda run: run["seconds"])[len(completed) // 2]
         summary["profile"] = median_run.get("profile") or profiles[0]
     return summary
+
+
+def combine(reports: list[dict]) -> dict:
+    """One report of the rounds of several, which measured the same thing on machines of one kind."""
+    merged = dict(reports[0], rounds=sum(report["rounds"] for report in reports))
+    for key in ("label", "platform", "edit", "sccache_version", "cppmcache_version", "ccache_version", "settings"):
+        if any(report.get(key) != reports[0].get(key) for report in reports):
+            raise ValueError(f"the reports to combine do not agree on {key}")
+    measured = [{name: set(cells) for name, cells in report["results"].items()} for report in reports]
+    if any(cells != measured[0] for cells in measured):
+        raise ValueError("the reports to combine do not have the same launchers and scenarios")
+    merged["results"] = {
+        name: {key: summarise([run for report in reports for run in report["results"][name][key]["runs"]]) for key in cells}
+        for name, cells in reports[0]["results"].items()}
+    return merged
 
 
 def cold_regression(report: dict) -> str | None:
@@ -623,7 +714,7 @@ def bmi_notes(report: dict) -> list[str]:
 def markdown(report: dict) -> str:
     names = list(report["results"])
     rounds = report["rounds"]
-    titles = {"none": "No cache", "ccache": "ccache", "cppmcache": "cppmcache"}
+    titles = {"none": "No cache", "ccache": "ccache", "sccache": "sccache", "cppmcache": "cppmcache"}
     lines = [
         f"### Compiler cache comparison: {report['label']}",
         "",
@@ -664,6 +755,13 @@ def markdown(report: dict) -> str:
         if remote.get("role") == "read":
             lines += ["The remote cache was populated by another machine, and this one published nothing.", ""]
             lines += reason_lines(report)
+    sizes = [f"{titles[name]} {report['results'][name]['cold']['cache_bytes'] / 2**20:.0f} MiB" for name in names
+             if report["results"][name].get("cold", {}).get("cache_bytes")]
+    if sizes:
+        lines += [f"Size of the cache after the first build: {', '.join(sizes)}.", ""]
+    if report.get("settings"):
+        lines += ["Settings of cppmcache besides its directory and base directory: "
+                  + ", ".join(f"`{setting}`" for setting in report["settings"]) + ".", ""]
     for note in bmi_notes(report):
         lines += [note, ""]
     lines += profile_lines(report)
@@ -711,13 +809,18 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True, help="work folder, emptied at the start")
     parser.add_argument("--cppmcache", required=True, help="cppmcache executable to measure")
     parser.add_argument("--ccache", default=shutil.which("ccache"), help="ccache executable (default: the one on the PATH)")
+    parser.add_argument("--sccache", help="sccache executable; without it, sccache is not measured")
+    parser.add_argument("--cppmcache-env", action="append", default=[], metavar="NAME=VALUE", help="setting of cppmcache, repeatable")
+    parser.add_argument("--target", help="target to build (default: all)")
+    parser.add_argument("--baseline-cold-only", action="store_true",
+                        help="build without a launcher only once a round, since every build of it compiles everything")
     parser.add_argument("--edit", required=True, help="source file to modify, relative to --source")
     parser.add_argument("--label", default="", help="report title (default: name of the source folder)")
     parser.add_argument("--platform", default="", help="compiler and system in a few words, for summary tables")
     parser.add_argument("--build-type", default="Release")
     parser.add_argument("--jobs", type=int, default=0, help="number of parallel jobs (default: Ninja's)")
     parser.add_argument("--runs", type=int, default=1, help="number of rounds of every scenario (default: 1)")
-    parser.add_argument("--cmake-arg", action="append", default=[], help="additional argument for cmake, repeatable")
+    parser.add_argument("--cmake-arg", action="append", default=[], help="additional argument for cmake, repeatable; {tree} stands for the directory that holds a checkout and its build")
     parser.add_argument("--skip", action="append", default=[], choices=["none", "ccache"], help="launcher not to measure")
     parser.add_argument("--skip-scenario", action="append", default=[], choices=[key for key, _ in SCENARIOS],
                         help="scenario not to measure, repeatable; cold and warm always run, the others need them")
@@ -742,6 +845,8 @@ def main() -> int:
     parser.add_argument("--output-json", type=Path)
     parser.add_argument("--output-markdown", type=Path)
     args = parser.parse_args()
+    if any("=" not in setting for setting in args.cppmcache_env):
+        parser.error("--cppmcache-env takes NAME=VALUE")
     if args.runs < 1:
         parser.error("--runs must be at least 1")
     if args.remote_url:
@@ -773,6 +878,7 @@ def main() -> int:
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     (work / "ccache.conf").write_text("")
+    (work / "sccache.conf").write_text("")
 
     # Two copies of the sources: the script modifies a file, all the launchers see the same paths,
     # and the second copy stands for another checkout of the same commit.
@@ -789,7 +895,9 @@ def main() -> int:
         launchers.append(Launcher("ccache", args.ccache, work))
     else:
         print("ccache not found: it is left out of the comparison", file=sys.stderr)
-    launchers.append(Launcher("cppmcache", cppmcache, work, between_machines=args.remote_role != "both"))
+    if args.sccache:
+        launchers.append(Launcher("sccache", str(Path(args.sccache).resolve()), work))
+    launchers.append(Launcher("cppmcache", cppmcache, work, between_machines=args.remote_role != "both", settings=args.cppmcache_env))
     launchers = [launcher for launcher in launchers if launcher.name not in args.skip]
 
     rounds: dict[str, dict[str, list[dict]]] = {launcher.name: {} for launcher in launchers}
@@ -803,7 +911,9 @@ def main() -> int:
         "label": args.label or args.source.resolve().name,
         "platform": args.platform,
         "ccache_version": tool_version(args.ccache) if args.ccache and "ccache" not in args.skip else None,
+        "sccache_version": tool_version(args.sccache) if args.sccache else None,
         "cppmcache_version": tool_version(cppmcache),
+        "settings": args.cppmcache_env,
         "edit": args.edit,
         "rounds": args.runs,
         "remote": {
@@ -825,8 +935,8 @@ def main() -> int:
         args.output_markdown.write_text(text, encoding="utf-8")
     if args.output_json:
         args.output_json.write_text(json.dumps(report, indent=2) + "\n")
-    # The comparison is only meaningful if the reference build and cppmcache itself work.
-    broken = [name for name in ("none", "cppmcache")
+    # The comparison is only meaningful if the reference build and cppmcache itself work, and sccache where it was asked for.
+    broken = [name for name in ("none", "sccache", "cppmcache")
               if any(result.get("failed") for result in report["results"].get(name, {}).values())]
     if broken:
         print(f"build failed with: {', '.join(broken)}", file=sys.stderr)

@@ -16,6 +16,7 @@ lowest and highest time. A difference that stays within those ranges is not sign
 | Clean build, populated cache | a fresh CI job, or a new build directory |
 | Incremental build after a trailing comment | an edit that changes no BMI with GCC |
 | Incremental build after reverting that edit | switching back to a branch already built |
+| Incremental build after a comment line inserted above the code | the same edit, which moves every line of a header |
 | Clean build of a second checkout | another working copy of the same commit; `CCACHE_BASEDIR` and `CPPMCACHE_BASEDIR` are set |
 | Clean build, empty local and remote caches | the first build with a remote cache: every result is uploaded |
 | Clean build, empty local cache, populated remote cache | a CI runner that only has the remote cache |
@@ -29,7 +30,8 @@ The Benchmark workflow (`.github/workflows/benchmark.yml`) runs these scenarios 
 of CI once a week, when it is started by hand, and on a pull request labelled `performance`; it
 is not part of CI, which it would hold up for half an hour. Started by hand with the input
 `mdux`, it also measures a clean build of MduX with Clang 23 and with MSVC, cold and warm only,
-which takes about an hour. There, `--check-cold` fails the job when the clean build with an
+which takes about an hour. With the input `webfront`, it compares cppmcache with sccache on WebFront, with GCC and
+with MSVC, each round on a runner of its own; `--combine` below joins their reports. In the benchmarks of cppmcache itself and of MduX, `--check-cold` fails the job when the clean build with an
 empty cache is slower through cppmcache than through ccache by more than the widest of the ranges,
 that of the build with no launcher included, and more than 2 % of ccache's median: three rounds on a
 shared runner understate its noise. A regression smaller than that noise is therefore not seen.
@@ -46,6 +48,9 @@ tools/publish_measurements.py --run <run id> --readme README.md --measurements d
 # From reports measured on a machine you name, into a block <!-- measurements:local:begin/end -->
 # that you add where the tables should go:
 tools/publish_measurements.py --block local --where "<machine>" --measurements docs/measurements.md gcc.json
+# Rounds of one comparison, each measured by a job of its own:
+tools/publish_measurements.py --combine --block webfront-gcc --where "<runners>" --measurements docs/measurements.md \
+    round-1.json round-2.json round-3.json
 # The block "mdux", and the chart of the README drawn from the same report:
 tools/publish_measurements.py --block mdux --where "<machine>" --measurements docs/measurements.md \
     --chart docs/images/rebuild mdux.json

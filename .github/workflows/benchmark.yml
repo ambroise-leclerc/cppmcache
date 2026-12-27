@@ -15,6 +15,11 @@ name: Benchmark
 # build of MduX takes 2½ minutes with Clang and 4½ with MSVC on a shared runner, so those jobs take
 # half an hour and an hour, and run only when asked for. They copy the parts of MduX's own CI that its build needs: a Vulkan
 # device (lavapipe), the pinned MedUI conformance contract, and the compiler of its runner image.
+#
+# Started by hand with "webfront" set, it also compares cppmcache with sccache on WebFront, a header-only
+# project without modules, with GCC and with MSVC (#204). Each of the three rounds has a runner of
+# its own, because a round compiles the project five times or so; tools/publish_measurements.py --combine
+# joins their reports.
 
 on:
   schedule:
@@ -30,6 +35,15 @@ on:
         description: MduX commit to measure
         type: string
         default: 2f614285795b78922209b633a9013ba771bb9a59
+      webfront:
+        description: Also compare with sccache on WebFront (hours of runners, in parallel)
+        type: choice
+        options: ["no", gcc, msvc, both]
+        default: "no"
+      webfront-ref:
+        description: WebFront commit to measure
+        type: string
+        default: 41b4af859f7ca468a3018df46449d0437c52ab43
   pull_request:
     types: [opened, synchronize, reopened, labeled]
 
@@ -48,6 +62,9 @@ env:
   # The same pinned CMake as CI (see ci.yml).
   CMAKE_VERSION: "4.3.6"
   CMAKE_SHA256: fba967b44c7b40f155f9492dacb5477aab8333699986e1e07a7d90803aba7219
+  SCCACHE_VERSION: "0.23.0"
+  SCCACHE_LINUX_SHA256: 14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb
+  SCCACHE_WINDOWS_SHA256: 46af930d69ee37e5a2153813d726b77597517c77a01d0744c56e2d19a4e7bc9d
 
 jobs:
   linux-gcc:
@@ -670,4 +687,162 @@ jobs:
         with:
           name: cache-comparison-mdux-msvc
           path: comparison-mdux-msvc.*
+          if-no-files-found: ignore
+
+  # WebFront: the scenarios of #204. The comments appended and inserted go to the header that every heavy
+  # unit includes. Debug information names the directory of the build, so that a second checkout can only
+  # share with -ffile-prefix-map; both tools are given it.
+  webfront-gcc:
+    name: Benchmark, WebFront, GCC 16.1, round ${{ matrix.round }}
+    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["gcc", "both"]'), inputs.webfront)
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
+    container: gcc:16.1.0
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout WebFront
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BareNative/WebFront
+          ref: ${{ inputs.webfront-ref }}
+          path: webfront
+          persist-credentials: false
+
+      - name: Install the pinned CMake and sccache, and Ninja
+        run: |
+          set -eu
+          apt-get update
+          apt-get install -y ninja-build python3 wget git
+          cd "$RUNNER_TEMP"
+          wget -q -O cmake.tar.gz "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_SHA256}  cmake.tar.gz" | sha256sum -c -
+          tar -xzf cmake.tar.gz -C /opt
+          ln -sf "/opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/cmake" /usr/local/bin/cmake
+          name="sccache-v${SCCACHE_VERSION}-x86_64-unknown-linux-musl"
+          wget -q -O sccache.tar.gz "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/${name}.tar.gz"
+          echo "${SCCACHE_LINUX_SHA256}  sccache.tar.gz" | sha256sum -c -
+          tar -xzf sccache.tar.gz -C /opt
+          ln -sf "/opt/${name}/sccache" /usr/local/bin/sccache
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCPPMCACHE_BUILD_TESTS=OFF
+          cmake --build build --target cppmcache
+
+      - name: Compare sccache and cppmcache on WebFront
+        shell: bash
+        env:
+          WEBFRONT_REF: ${{ inputs.webfront-ref }}
+        run: |
+          python3 tools/compare_caches.py \
+            --source webfront --work "${RUNNER_TEMP}/bench" --cppmcache build/cppmcache --sccache /usr/local/bin/sccache \
+            --skip ccache --baseline-cold-only --target tests \
+            --edit include/webfront/WebFront.hpp --cppmcache-env CPPMCACHE_IGNORE_COMMENTS=1 \
+            --skip-scenario revert --skip-scenario remote-cold --skip-scenario remote-warm \
+            --cmake-arg=-DWEBFRONT_ENABLE_TESTING=ON --cmake-arg=-DWEBFRONT_BUILD_EXAMPLES=OFF --cmake-arg=-DWEBFRONT_EMBED_CEF=OFF \
+            --cmake-arg=-DWEBFRONT_TEST_UNITY_BATCH=4 --cmake-arg=-DWEBFRONT_TEST_REPRODUCIBILITY=OFF \
+            --cmake-arg=-DENABLE_CACHE=OFF --cmake-arg=-DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            --cmake-arg=-DCMAKE_CXX_COMPILER=g++ "--cmake-arg=-DCMAKE_CXX_FLAGS=-ffile-prefix-map={tree}=." \
+            --build-type Debug --jobs 4 --runs 1 --profile --platform "WebFront, GCC 16.1" \
+            --label "WebFront at ${WEBFRONT_REF:0:8}, Debug, GCC 16.1" \
+            --output-json comparison-webfront-gcc.json --output-markdown comparison-webfront-gcc.md
+          { grep -m1 'model name' /proc/cpuinfo; cat comparison-webfront-gcc.md; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-webfront-gcc-${{ matrix.round }}
+          path: comparison-webfront-gcc.*
+          if-no-files-found: ignore
+
+  # With the options of WebFront's own pull requests: no optimisation, and no debug information, which MSVC
+  # writes by default for a Debug build to a file that no cache can keep. The options start with a dash:
+  # Git's bash takes what starts with a slash for a path.
+  webfront-msvc:
+    name: Benchmark, WebFront, MSVC, round ${{ matrix.round }}
+    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["msvc", "both"]'), inputs.webfront)
+    runs-on: windows-2025
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout WebFront
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BareNative/WebFront
+          ref: ${{ inputs.webfront-ref }}
+          path: webfront
+          persist-credentials: false
+
+      - name: Install pinned CMake
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2.2.0
+        with:
+          cmake-version: ${{ env.CMAKE_VERSION }}
+
+      - name: Install Ninja and the pinned sccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          choco install ninja --no-progress -y
+          cd "$RUNNER_TEMP"
+          name="sccache-v${SCCACHE_VERSION}-x86_64-pc-windows-msvc"
+          curl -fsSL --retry 5 -o sccache.tar.gz "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/${name}.tar.gz"
+          echo "${SCCACHE_WINDOWS_SHA256}  sccache.tar.gz" | sha256sum -c -
+          tar -xzf sccache.tar.gz
+          mv "$name" sccache
+
+      # Puts cl.exe and its environment (INCLUDE, LIB, PATH) in place for the following steps.
+      - name: Set up the MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      - name: Build cppmcache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl -DCPPMCACHE_BUILD_TESTS=OFF
+          cmake --build build --target cppmcache
+
+      - name: Compare sccache and cppmcache on WebFront
+        shell: bash
+        env:
+          WEBFRONT_REF: ${{ inputs.webfront-ref }}
+        run: |
+          compiler="MSVC $(cl 2>&1 | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)"
+          python tools/compare_caches.py \
+            --source webfront --work "${RUNNER_TEMP}/bench" --cppmcache build/cppmcache.exe --sccache "${RUNNER_TEMP}/sccache/sccache.exe" \
+            --skip ccache --baseline-cold-only --target tests \
+            --edit include/webfront/WebFront.hpp --cppmcache-env CPPMCACHE_IGNORE_COMMENTS=1 \
+            --skip-scenario revert --skip-scenario remote-cold --skip-scenario remote-warm \
+            --cmake-arg=-DWEBFRONT_ENABLE_TESTING=ON --cmake-arg=-DWEBFRONT_BUILD_EXAMPLES=OFF --cmake-arg=-DWEBFRONT_EMBED_CEF=OFF \
+            --cmake-arg=-DWEBFRONT_TEST_UNITY_BATCH=4 --cmake-arg=-DWEBFRONT_TEST_REPRODUCIBILITY=OFF \
+            --cmake-arg=-DENABLE_CACHE=OFF --cmake-arg=-DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            --cmake-arg=-DCMAKE_CXX_COMPILER=cl --cmake-arg=-DWEBFRONT_MSVC_ANALYZE=OFF \
+            "--cmake-arg=-DCMAKE_CXX_FLAGS_RELEASE=-Od -Ob0 -DNDEBUG -wd4702" \
+            --build-type Release --jobs 4 --runs 1 --profile --platform "WebFront, ${compiler}" \
+            --label "WebFront at ${WEBFRONT_REF:0:8}, /Od, ${compiler}" \
+            --output-json comparison-webfront-msvc.json --output-markdown comparison-webfront-msvc.md
+          cat comparison-webfront-msvc.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cache-comparison-webfront-msvc-${{ matrix.round }}
+          path: comparison-webfront-msvc.*
           if-no-files-found: ignore
