@@ -111,8 +111,22 @@ execute_process(COMMAND ${ENVIRONMENT} "CPPMCACHE_BASEDIR=${WORK_DIR}" "${CPPMCA
 if(shown MATCHES "CPPMCACHE_BASEDIR is not set")
     message(FATAL_ERROR "-s with a base directory:\n${shown}")
 endif()
+# The same names of options with another value is another command, and each command keeps its
+# directory: the second one stored does not hide the first.
+set(DIRECTORY "${WORK_DIR}")
+compile("option ${D}MODE: added\n" -DMODE=1 -DOTHER)
+compile("option ${D}MODE: value changed\n" -DMODE=2 -DOTHER)
+set(DIRECTORY "${WORK_DIR}/third")
+compile("compiled from another directory: " -DMODE=1 -DOTHER)
+file(REMOVE_RECURSE "${WORK_DIR}/fifth")
+file(COPY "${WORK_DIR}/unit.cpp" "${WORK_DIR}/value.h" DESTINATION "${WORK_DIR}/fifth")
+set(DIRECTORY "${WORK_DIR}/fifth")
+compile("no earlier entry for this object\n" -DMODE=3 -DOTHER)
 # Another source under the same names was never compiled, and neither were other options.
 set(DIRECTORY "${WORK_DIR}/third")
+file(REMOVE_RECURSE "${WORK_DIR}/sixth")
+file(COPY "${WORK_DIR}/unit.cpp" "${WORK_DIR}/value.h" DESTINATION "${WORK_DIR}/sixth")
+set(DIRECTORY "${WORK_DIR}/sixth")
 compile("no earlier entry for this object\n" -DOTHER -DMORE)
 file(REMOVE_RECURSE "${WORK_DIR}/fourth")
 file(COPY "${WORK_DIR}/value.h" DESTINATION "${WORK_DIR}/fourth")

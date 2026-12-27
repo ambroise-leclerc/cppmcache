@@ -1021,7 +1021,7 @@ misses against what that branch last stored.
 **Compiled from another directory.** Without `CPPMCACHE_BASEDIR`, a second build directory or
 checkout shares nothing, and has no entry of its own for its objects. When the same source was
 compiled into an object of the same name, from the working directory, by the same compiler with the
-same options, the reason says so and the log names that directory; `cppmcache -s` then adds a line
+same options and values (paths apart, which differ with the directory), the reason says so and the log names that directory; `cppmcache -s` then adds a line
 that names the variable. See [Sharing a cache between locations](#sharing-a-cache-between-locations).
 
 ## Reading the log
