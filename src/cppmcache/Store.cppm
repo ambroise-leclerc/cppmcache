@@ -909,8 +909,8 @@ HeaderProbes scanHeaderProbes(std::string_view raw, std::span<const std::string>
             if (!literal) {
                 if (spells(operands, operatorName) || spells(operands, nextName) || spells(operands, embedName)
                     || std::ranges::any_of(aliases, [&](const std::string& alias) {
-                        return spells(operands, alias);
-                    })) {
+                           return spells(operands, alias);
+                       })) {
                     probes.joins = true;
                     for (const auto& operand : operands) {
                         if (operand) {
