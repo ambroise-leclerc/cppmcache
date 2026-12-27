@@ -1202,8 +1202,9 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
   `.incbin` or `.include` directive of the assembler ([below](#incbin-and-include-in-the-assembler)), units that read a
   `__has_include` test whose header name comes from a macro, or that uses the operator under another
   name other than by calling it with a literal name (`#define HAS __has_include` then `HAS(<version>)`,
-  as GoogleTest does, is followed), or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
-  `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
+  as GoogleTest does, is followed), or spelt by token pasting, units that hold a trigraph (`??=`, `??/`…) when
+  trigraphs are enabled (`-trigraphs`, `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or
+  for C), options forwarded with
   `-Xpreprocessor`, units that depend on a binary file (one that holds a NUL byte) other than a BMI
   or the data of a [`#embed`](#data-read-with-embed) directive, and linking.
 - With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)). `/MP` is cached when the command has a single source, where it changes

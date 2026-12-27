@@ -423,6 +423,8 @@ struct FileInfo {
     // The names of its `#embed` directives, each written with its quotes or angle brackets. The data
     // they name is not preprocessed: it may hold anything.
     std::vector<std::string> embeds;
+    // It holds a trigraph, which the scan reads as written and a compiler may replace.
+    bool trigraphs = false;
     // It calls `__has_embed`, or embeds a name that a macro gives: what it looks for, and where, is
     // not known.
     bool untrackedEmbed = false;
@@ -949,6 +951,9 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
         info.digest = raw ? *raw : digestOf(content);
     }
     info.binary = content.contains('\0');
+    for (std::size_t at = content.find("??"); at != std::string_view::npos && !info.trigraphs; at = content.find("??", at + 1)) {
+        info.trigraphs = at + 2 < content.size() && std::string_view{"=(/)'<!>-"}.contains(content[at + 2]);
+    }
     if (info.binary) {
         // A BMI, or data for `#embed`, is not preprocessed, and tokenising megabytes of it would cost
         // more than the compilation it saves. A textual file with a stray NUL byte would be, and a
@@ -1714,6 +1719,9 @@ private:
         if (info.untrackedEmbed) {
             record += "\nt";
         }
+        if (info.trigraphs) {
+            record += "\ng";
+        }
         for (const auto& name : info.aliases) {
             record += "\na " + name;
         }
@@ -1755,6 +1763,8 @@ private:
                     info.pastePieces.emplace_back(text.substr(2));
                 } else if (text.starts_with("e ")) {
                     info.embeds.emplace_back(text.substr(2));
+                } else if (text == "g") {
+                    info.trigraphs = true;
                 } else if (text == "t") {
                     info.untrackedEmbed = true;
                 } else if (text.starts_with("a ")) {

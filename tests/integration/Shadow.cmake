@@ -504,7 +504,7 @@ if(NOT FAMILY STREQUAL "msvc")
     set(COMPILER "${real_compiler}")
     file(REMOVE "${WORK_DIR}/mirror/lib/part/w.h")
 
-    message(STATUS "18. trigraphs replaced before lines are spliced: nothing is stored")
+    message(STATUS "18. trigraphs replaced before lines are spliced: a unit that holds one is not stored")
     string(REPLACE "include" "??/\ninclude" trigraph "${has_include}")
     file(WRITE "${WORK_DIR}/src/trigraph.cpp"
         "#include <cstdio>\n#if ${trigraph}(\"flag.h\")\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"
@@ -517,6 +517,12 @@ if(NOT FAMILY STREQUAL "msvc")
     build(uncached 1)
     file(WRITE "${WORK_DIR}/probe/flag.h" "")
     build(uncached 2)
+
+    # The mode alone keeps nothing out: a unit without a trigraph reads the same either way.
+    file(WRITE "${WORK_DIR}/src/trigraph.cpp" "#include <cstdio>\nint main() { std::printf(\"%d\\n\", 3); }\n")
+    set(compile -std=c++14 -Iprobe -MD -MF out/main.o.d -o out/main.o -c src/trigraph.cpp)
+    build(miss 3)
+    build(hit 3)
 endif()
 
 message(STATUS "header shadowing integration test (${FAMILY}) passed")

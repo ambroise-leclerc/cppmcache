@@ -216,9 +216,10 @@ object. ccache's direct mode has this limit; cppmcache checks for it.
   operand names, and the files are read a second time for them, once per content and set of names.
   Such a name called with a macro, or used without a call, is a test the scan cannot follow, as is the
   operator itself then; `#ifdef`, `#ifndef` or `defined` only asks whether it exists. Trigraphs are
-  not replaced: a compilation that enables them (`-trigraphs`, `/Zc:trigraphs`, or a standard mode
-  of GCC or Clang that implies them, C++ before C++17 and every standard C) is not cached, since
-  `??/` ending a line would splice it for the compiler and not for the scan.
+  not replaced by the scan: where a compilation enables them (`-trigraphs`, `/Zc:trigraphs`, or a
+  standard mode of GCC or Clang that implies them, C++ before C++17 and every standard C), a unit is
+  not stored if a file it reads holds one, since `??/` ending a line would splice it for the compiler
+  and not for the scan. Without one, both read the same.
 - **Pasted operators.** `##` can build the operator from tokens written apart, possibly in different
   files: `JOIN(__has_, include)`. Pasting joins whole tokens, so the scan records, in macro bodies
   and `#if` conditions, the tokens that are parts of the operator's name, and whether a paste of a
