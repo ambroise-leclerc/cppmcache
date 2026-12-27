@@ -313,12 +313,34 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned CMake
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2.2.0
+        with:
+          cmake-version: ${{ env.CMAKE_VERSION }}
+
       - name: Download packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: package-*
           path: dist
           merge-multiple: true
+
+      # The CMake file that a project pins with one digest, checked by configuring with it as this
+      # machine would: the archive is taken from `dist` in place of the release page.
+      - name: Write and check the CMake file of the release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cmake -DVERSION="${TAG#v}" -DDIST="$PWD/dist" -DOUTPUT="$PWD/dist/cppmcache-release.cmake" -P tools/release_cmake.cmake
+          printf 'include("%s/dist/cppmcache-release.cmake")\ncppmcache_use_release(REQUIRED PREFER_INSTALLED OFF)\nexecute_process(COMMAND "${CPPMCACHE_EXECUTABLE}" --version COMMAND_ERROR_IS_FATAL ANY)\n' \
+            "$PWD" > "$RUNNER_TEMP/check.cmake"
+          cmake -DCPPMCACHE_RELEASE_URL="file://$PWD/dist" -DCPPMCACHE_DOWNLOAD_DIR="$RUNNER_TEMP/releases" -P "$RUNNER_TEMP/check.cmake"
 
       - name: Write checksums
         working-directory: dist
@@ -348,4 +370,6 @@ jobs:
             # The notes start from the last release, and not from a candidate for this one.
             *) options+=(--notes-start-tag "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)") ;;
           esac
+          digest="$(sha256sum dist/cppmcache-release.cmake | cut -d' ' -f1)"
+          options+=(--notes "SHA-256 of \`cppmcache-release.cmake\`, for \`EXPECTED_HASH\`: \`${digest}\`")
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" "${options[@]}"

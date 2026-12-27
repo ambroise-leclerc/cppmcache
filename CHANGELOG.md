@@ -22,6 +22,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   while Ninja creates its own files there.
 - With CMake 4.5 and GCC, `std` is compiled outside the launcher again: the documentation says so and
   gives the workaround. cppmcache now configures with CMake 4.5, without its tests.
+- New: each release carries `cppmcache-release.cmake`, whose `cppmcache_use_release()` downloads the
+  released binary from a project that pins one digest.
 - New: a unit that reads a binary file with `#embed` is cached.
 - New: a unit that calls `__has_include` under another name, as those that include GoogleTest do, is
   cached.
