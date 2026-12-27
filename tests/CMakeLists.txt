@@ -326,6 +326,8 @@ add_test(NAME integration.release-file
         -DCPPMCACHE=$<TARGET_FILE:cppmcache>
         -DCOMPILER=${CMAKE_CXX_COMPILER}
         -DGENERATOR=${CMAKE_GENERATOR}
+        -DRUN_STD=$<STREQUAL:${CMAKE_CXX_COMPILER_ID},GNU>
+        -DLINK_FLAGS=${CMAKE_EXE_LINKER_FLAGS}
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-release-file
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/ReleaseFile.cmake)
 set_tests_properties(integration.release-file PROPERTIES LABELS "integration;release" SKIP_RETURN_CODE 77)

@@ -8,6 +8,10 @@
 #        ${CMAKE_BINARY_DIR}/cppmcache-release.cmake EXPECTED_HASH SHA256=<digest of this file>)
 #   include(${CMAKE_BINARY_DIR}/cppmcache-release.cmake)
 #   cppmcache_use_release()
+#
+# Or, without a change to the project, with a copy of this file:
+#
+#   cmake -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=/path/to/cppmcache-release.cmake ...
 
 # find_program(NO_CACHE) is the newest of what this file asks of CMake.
 if(CMAKE_VERSION VERSION_LESS "3.21")
@@ -172,22 +176,71 @@ function(_cppmcache_downloaded result problem)
     set(${result} "${home}/${executable}" PARENT_SCOPE)
 endfunction()
 
-#[[
-cppmcache_use_release([REQUIRED] [PREFER_INSTALLED ON|OFF])
+# What depends on the compiler, once project() has found it: the workaround for `std` with GCC, and the
+# scans. It sets variables of the caller.
+function(_cppmcache_apply)
+    get_property(executable GLOBAL PROPERTY _CPPMCACHE_EXECUTABLE)
+    if(NOT executable)
+        return()
+    endif()
+    get_property(basedir GLOBAL PROPERTY _CPPMCACHE_BASEDIR)
+    get_property(scans GLOBAL PROPERTY _CPPMCACHE_SCANS)
+    set(command "\"${executable}\"")
+    get_property(given GLOBAL PROPERTY _CPPMCACHE_BASEDIR SET)
+    if(given)
+        string(APPEND command " \"basedir=${basedir}\"")
+    endif()
+    # CMake up to 4.2, and 4.5, compile the `std` module of GCC without the compiler launcher.
+    # RULE_LAUNCH_COMPILE reaches it, and cppmcache named twice in a row runs once.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND (CMAKE_VERSION VERSION_LESS "4.3" OR CMAKE_VERSION VERSION_GREATER_EQUAL "4.5"))
+        get_property(rule GLOBAL PROPERTY RULE_LAUNCH_COMPILE)
+        # The rule reaches C as well, whose launcher may be one of the project.
+        get_property(c_kept GLOBAL PROPERTY _CPPMCACHE_C_KEPT)
+        if(NOT rule AND NOT c_kept)
+            set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE "${command}")
+        endif()
+    endif()
+    if(scans AND CMAKE_CXX_SCANDEP_SOURCE AND NOT CMAKE_CXX_SCANDEP_SOURCE MATCHES "cppmcache"
+            AND (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|MSVC)$"
+                 OR (CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")))
+        set(CMAKE_CXX_SCANDEP_SOURCE "${command} ${CMAKE_CXX_SCANDEP_SOURCE}" PARENT_SCOPE)
+    endif()
+endfunction()
 
-Sets CMAKE_C_COMPILER_LAUNCHER and CMAKE_CXX_COMPILER_LAUNCHER to cppmcache, unless one is set
-already. Call it before the targets are declared. It takes CPPMCACHE_EXECUTABLE when that names one,
-else an installed cppmcache of at least this version (PREFER_INSTALLED, on by default), else the
-archive of this release for the host, kept in CPPMCACHE_DOWNLOAD_DIR or in the cache directory of the
-user. When there is none, the build goes on without a launcher; REQUIRED makes that an error.
+#[[
+cppmcache_use_release([REQUIRED] [PREFER_INSTALLED ON|OFF] [BASEDIR <directory>|OFF] [SCANS ON|OFF])
+
+Makes cppmcache the compiler launcher of C and C++, unless one is set already. Call it before the
+targets are declared.
+
+The program is CPPMCACHE_EXECUTABLE when that names one, else an installed cppmcache of at least this
+version (PREFER_INSTALLED, on by default), else the archive of this release for the host, kept in
+CPPMCACHE_DOWNLOAD_DIR or in the cache directory of the user. When there is none, the build goes on
+without a launcher; REQUIRED makes that an error.
+
+BASEDIR is the directory under which paths are made relative, so that build directories and checkouts
+share the cache: the source directory by default, unless the variable CPPMCACHE_BASEDIR is in the
+environment, and OFF for none. SCANS runs the dependency scans of modules through cppmcache too. With
+GCC and a CMake that compiles `std` without the launcher, RULE_LAUNCH_COMPILE is set.
+
+Each argument has a variable of the same name after CPPMCACHE_, such as CPPMCACHE_SCANS, which is all
+there is to set when the file is given by CMAKE_PROJECT_TOP_LEVEL_INCLUDES.
 ]]
 function(cppmcache_use_release)
-    cmake_parse_arguments(PARSE_ARGV 0 arg "REQUIRED" "PREFER_INSTALLED" "")
+    cmake_parse_arguments(PARSE_ARGV 0 arg "REQUIRED" "PREFER_INSTALLED;BASEDIR;SCANS" "")
     if(arg_UNPARSED_ARGUMENTS OR arg_KEYWORDS_MISSING_VALUES)
         message(FATAL_ERROR "cppmcache_use_release: unknown argument ${arg_UNPARSED_ARGUMENTS} ${arg_KEYWORDS_MISSING_VALUES}")
     endif()
+    foreach(name PREFER_INSTALLED BASEDIR SCANS)
+        if(NOT DEFINED arg_${name} AND DEFINED CPPMCACHE_${name})
+            set(arg_${name} "${CPPMCACHE_${name}}")
+        endif()
+    endforeach()
     if(NOT DEFINED arg_PREFER_INSTALLED)
         set(arg_PREFER_INSTALLED ON)
+    endif()
+    if(NOT DEFINED arg_BASEDIR AND NOT DEFINED ENV{CPPMCACHE_BASEDIR})
+        set(arg_BASEDIR "${CMAKE_SOURCE_DIR}")
     endif()
 
     # These generators ignore compiler launchers: nothing is downloaded for a build that would not use it.
@@ -217,7 +270,7 @@ function(cppmcache_use_release)
         _cppmcache_downloaded(executable problem)
     endif()
     if(NOT executable)
-        if(arg_REQUIRED)
+        if(arg_REQUIRED OR CPPMCACHE_REQUIRED)
             message(FATAL_ERROR "cppmcache: ${problem}")
         endif()
         message(STATUS "cppmcache: ${problem}; the build goes on without it")
@@ -225,13 +278,54 @@ function(cppmcache_use_release)
     endif()
 
     set(CPPMCACHE_EXECUTABLE "${executable}" PARENT_SCOPE)
+    set(launcher "${executable}")
+    if(DEFINED arg_BASEDIR)
+        # An empty value sets aside the one of the environment, which OFF asks for.
+        if(NOT arg_BASEDIR)
+            set(arg_BASEDIR "")
+        endif()
+        list(APPEND launcher "basedir=${arg_BASEDIR}")
+    endif()
     foreach(language C CXX)
-        set(launcher CMAKE_${language}_COMPILER_LAUNCHER)
-        if(DEFINED ${launcher} OR DEFINED ENV{${launcher}})
-            message(STATUS "cppmcache: ${launcher} is set already and is left as it is")
+        set(variable CMAKE_${language}_COMPILER_LAUNCHER)
+        if(DEFINED ${variable} OR DEFINED ENV{${variable}})
+            message(STATUS "cppmcache: ${variable} is set already and is left as it is")
+            set(${language}_kept TRUE)
         else()
-            set(${launcher} "${executable}" PARENT_SCOPE)
+            set(${variable} "${launcher}" PARENT_SCOPE)
         endif()
     endforeach()
     message(STATUS "cppmcache: ${executable}")
+    # A project that brought its own launcher keeps its rules as they are.
+    if(CXX_kept)
+        return()
+    endif()
+
+    set_property(GLOBAL PROPERTY _CPPMCACHE_EXECUTABLE "${executable}")
+    if(DEFINED arg_BASEDIR)
+        set_property(GLOBAL PROPERTY _CPPMCACHE_BASEDIR "${arg_BASEDIR}")
+    endif()
+    set_property(GLOBAL PROPERTY _CPPMCACHE_SCANS "${arg_SCANS}")
+    set_property(GLOBAL PROPERTY _CPPMCACHE_C_KEPT "${C_kept}")
+    if(CMAKE_CXX_COMPILER_LOADED)
+        _cppmcache_apply()
+        if(DEFINED CMAKE_CXX_SCANDEP_SOURCE)
+            set(CMAKE_CXX_SCANDEP_SOURCE "${CMAKE_CXX_SCANDEP_SOURCE}" PARENT_SCOPE)
+        endif()
+    else()
+        # Before project(): the rest is done at its end.
+        set(hook "${CMAKE_BINARY_DIR}/CMakeFiles/cppmcache-release-project.cmake")
+        file(WRITE "${hook}" "_cppmcache_apply()\n")
+        set(CMAKE_PROJECT_INCLUDE ${CMAKE_PROJECT_INCLUDE} "${hook}" PARENT_SCOPE)
+    endif()
 endfunction()
+
+# Given by CMAKE_PROJECT_TOP_LEVEL_INCLUDES, the file is all a project gets: it is applied at once.
+foreach(_cppmcache_include IN LISTS CMAKE_PROJECT_TOP_LEVEL_INCLUDES)
+    # A path, or the name of a module that CMAKE_MODULE_PATH leads to.
+    get_filename_component(_cppmcache_path "${_cppmcache_include}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    get_filename_component(_cppmcache_module "${CMAKE_CURRENT_LIST_FILE}" NAME_WLE)
+    if(_cppmcache_path STREQUAL CMAKE_CURRENT_LIST_FILE OR _cppmcache_include STREQUAL _cppmcache_module)
+        cppmcache_use_release()
+    endif()
+endforeach()

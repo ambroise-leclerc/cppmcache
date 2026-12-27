@@ -622,7 +622,7 @@ file(DOWNLOAD https://github.com/ambroise-leclerc/cppmcache/releases/download/v<
      ${CMAKE_BINARY_DIR}/cppmcache-release.cmake
      EXPECTED_HASH SHA256=<digest from the release notes>)
 include(${CMAKE_BINARY_DIR}/cppmcache-release.cmake)
-cppmcache_use_release([REQUIRED] [PREFER_INSTALLED ON|OFF])
+cppmcache_use_release([REQUIRED] [PREFER_INSTALLED ON|OFF] [BASEDIR <directory>|OFF] [SCANS ON|OFF])
 ```
 
 The digest pins the file, and the file holds the digests of the four archives, so that an update
@@ -632,10 +632,25 @@ changes two values: the version in the address and that digest. `cppmcache_use_r
   that version (`PREFER_INSTALLED`, on by default); else the archive of the host, downloaded into
   `CPPMCACHE_DOWNLOAD_DIR` (a variable of CMake or of the environment) or the cache directory of the
   user, checked and extracted once for all build trees;
-- sets `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, and leaves one that is set;
+- sets `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, and leaves one that is set, in
+  which case nothing below is done either;
+- gives the launcher [`basedir=`](#settings-of-one-compilation), the source directory by default, so
+  that build directories inside it and other checkouts share the cache with no environment variable
+  (left out when `CPPMCACHE_BASEDIR` is in the environment; `BASEDIR OFF` gives an empty one, which sets
+  the environment aside);
+- with GCC and a CMake that compiles `std` without the launcher (up to 4.2, and 4.5), sets
+  [`RULE_LAUNCH_COMPILE`](#caching-the-std-module-with-gcc), unless it is set or a C launcher of the
+  project is left, which that rule would reach too;
+- with `SCANS ON`, runs the [dependency scans](#scans-for-module-dependencies) of modules through cppmcache: measure
+  first;
 - goes on without a launcher, with one message, when the generator takes none (Visual Studio and
   Xcode ignore it), when the platform has no archive or it cannot be
   downloaded; `REQUIRED` makes that an error. An archive whose digest differs is always an error.
+
+Without a change to the project, a copy of the file is enough, given with
+`-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=<path>`: it applies itself, and the variables
+`CPPMCACHE_PREFER_INSTALLED`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_SCANS` and `CPPMCACHE_REQUIRED` stand for
+the arguments. It needs CMake 3.29 or later.
 
 `CPPMCACHE_RELEASE_URL` names another place for the archives, such as a mirror: the digests still say
 which files are accepted. A build that must not reach the network can also keep a copy of the file
@@ -1141,8 +1156,9 @@ is used, by a warning on the standard error.
   `CPPMCACHE_INSTALL`, `CPPMCACHE_REMOTE` (build the client of the remote cache, `ON` or `OFF`: not the
   URL, which only the environment variable of the same name gives), `CPPMCACHE_TLS`.
 - The asset `cppmcache-release.cmake` of a release, its function `cppmcache_use_release()` with its
-  arguments, and the variables `CPPMCACHE_EXECUTABLE`, `CPPMCACHE_DOWNLOAD_DIR` and
-  `CPPMCACHE_RELEASE_URL`.
+  arguments, and the variables `CPPMCACHE_EXECUTABLE`, `CPPMCACHE_DOWNLOAD_DIR`,
+  `CPPMCACHE_RELEASE_URL`, `CPPMCACHE_PREFER_INSTALLED`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_SCANS` and
+  `CPPMCACHE_REQUIRED`.
 - `cmake/CppmcacheScan.cmake`, its place in the repository included, and the variable
   `CPPMCACHE_EXECUTABLE` that it reads.
 

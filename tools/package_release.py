@@ -3,8 +3,8 @@
 # Copyright (C) 2026 Ambroise Leclerc
 """Packages a cppmcache binary for a release and tests the package.
 
-The archive is named cppmcache-<version>-<platform> and holds bin/cppmcache, the licence and the
-README. It is then unpacked elsewhere, and the unpacked binary compiles the modules project of the
+The archive is named cppmcache-<version>-<platform> and holds bin/cppmcache,
+cmake/CppmcacheScan.cmake, the licence and the README. It is then unpacked elsewhere, and the unpacked binary compiles the modules project of the
 integration tests through the given compiler, runs the remote cache test over https, and reaches a
 public https server with the system's roots (tools/check_tls.py): what is published is what was
 tested.
@@ -57,6 +57,8 @@ def main() -> int:
         staging = Path(staging_root) / name
         (staging / "bin").mkdir(parents=True)
         shutil.copy2(binary, staging / "bin" / binary.name)
+        (staging / "cmake").mkdir()
+        shutil.copy2(ROOT / "cmake" / "CppmcacheScan.cmake", staging / "cmake" / "CppmcacheScan.cmake")
         for document in ("LICENSE", "README.md"):
             shutil.copy2(ROOT / document, staging / document)
         files = sorted(path for path in staging.rglob("*") if path.is_file())

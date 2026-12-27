@@ -23,7 +23,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - With CMake 4.5 and GCC, `std` is compiled outside the launcher again: the documentation says so and
   gives the workaround. cppmcache now configures with CMake 4.5, without its tests.
 - New: each release carries `cppmcache-release.cmake`, whose `cppmcache_use_release()` downloads the
-  released binary from a project that pins one digest.
+  released binary from a project that pins one digest, and sets up the base directory, `std` with GCC
+  and, when asked, the scans. The archives now hold `cmake/CppmcacheScan.cmake`.
 - New: a unit that reads a binary file with `#embed` is cached.
 - New: a unit that calls `__has_include` under another name, as those that include GoogleTest do, is
   cached.

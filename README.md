@@ -77,7 +77,8 @@ cppmcache_use_release()     # after project(), before the targets
 ```
 
 It takes an installed `cppmcache` of at least that version, else downloads the archive of the host
-once for all build trees. Releases from the one after 0.8.0 have the file
+once for all build trees. It also sets up what a CMake build needs beyond the launcher: the base
+directory, `std` with GCC, and the scans when asked (`SCANS ON`). Releases from the one after 0.8.0 have the file
 ([details](docs/usage.md#from-the-cmake-files-of-a-project)).
 
 ### On your machine
