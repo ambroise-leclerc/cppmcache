@@ -441,14 +441,9 @@ jobs:
       # The figures of docs/measurements.md, "The time of a hit": kept in view, so that a regression shows.
       - name: Time the hit of a unit with a few hundred headers
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download v0.8.0 --repo ambroise-leclerc/cppmcache --pattern '*windows-x86_64.zip' --dir "$RUNNER_TEMP/old"
-          (cd "$RUNNER_TEMP/old" && cmake -E tar xf ./*.zip)
-          python tools/measure_hit.py --compiler cl 0.8.0="$RUNNER_TEMP/old/cppmcache-0.8.0-windows-x86_64/bin/cppmcache.exe" this=build/cppmcache.exe | tee -a "$GITHUB_STEP_SUMMARY"
-          powershell -Command 'Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled; (Get-CimInstance Win32_Processor).Name'
+          python tools/measure_hit.py --compiler cl build/cppmcache.exe | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A root that an administrator installed in the Windows store must be trusted by https.
       - name: Check which roots https trusts

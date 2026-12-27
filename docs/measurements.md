@@ -612,6 +612,16 @@ head of the pull requests under this one, "after" the change of the issue.
 | before | 13030 | 6980 | 4546 | 4514 | 1491 | 1476 |
 | after | 9690 | 3370 | 626 | 601 | 271 | 256 |
 
+The same unit on the `windows-2025` runner of the CI (Intel Xeon Platinum 8573C, real-time protection
+off, MSVC 19.52), where "before" is the released 0.8.0 binary:
+
+| | miss | of which `shadows` | first hit | of which `match` | later hits | of which `match` |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.8.0 | 6703 | 1254 | 1170 | 1162 | 160 | 152 |
+| after | 6399 | 1027 | 87 | 79 | 32 | 24 |
+
+The CI times the unit at every run and writes the table in the summary of the job.
+
 **What the `match` phase did.** For this unit it asked about some 45000 places where a header could shadow
 another at the first hit, 19000 at the later ones, and about 560 dependencies, with three questions to the
 system for each file that exists. A question is now one call, a directory asked about often is listed
