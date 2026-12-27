@@ -537,6 +537,48 @@ phase still takes. CMake 4.3 passes that BMI through the cache.
   writing of the file, which no decompressor shortens, and it would add a dependency and compress less. With one processor it
   could win some of the 50 ms above, once per build.
 
+## Against sccache, on a project without modules
+
+Measured on 2026-12-27 on an Intel Core i7-8700 (6 cores, 12 threads) in WSL 2 (Ubuntu 26.10, 8 GB, ext4), for
+[#204](https://github.com/ambroise-leclerc/cppmcache/issues/204), which found the warm build of
+[WebFront](https://github.com/BareNative/WebFront) 17 to 55 % slower through cppmcache 0.8.0 than through sccache.
+WebFront is at `96cecd3e`, built with GCC 16.1 and `-g`, without module scans. **Eight units of its tests**, not the
+whole build, are compiled by their own commands one after the other: one group of a unity build, whose compilation takes
+100 s, and seven units that take 3 to 53 s. sccache is the released 0.23.0; the settings are the defaults, with the base
+directory of each tool set. "Now" is the pull requests of #204, based on `65a72af`.
+
+A cell is the mean time of a hit over the eight units, in milliseconds, the last row excepted, which is the time of all:
+
+| | cppmcache 0.8.0 | cppmcache now | sccache 0.23.0 |
+|---|---:|---:|---:|
+| First hit after the entry was made | 238 (227–290) | 42 (42–45) | not measured apart |
+| Later hits | 36–38 | 36–39 | 34–47 |
+| Later hits of the eight units, six at a time | 107–128 | 101–122 | 119–142 |
+
+The first row is what cppmcache logs, which leaves out the start of the process: the median and the range of three
+rounds, each from a copy of the cache as the compilations left it. The others are the ranges of five rounds of the three
+tools in turn, from the start of the launcher to its end; the first round of cppmcache, which holds first hits, is left out
+of the second row.
+
+**The gap was the first hit**, which is what a rebuild after `ninja -t clean` consists of. Up to 0.8.0, an entry did not
+say where a header could come to shadow another, and the first hit worked those places out again: its `match` phase
+took 210 to 266 ms on average, and 500 ms for the unity group. They are now filed when the entry is stored
+([#216](https://github.com/ambroise-leclerc/cppmcache/pull/216)), and that phase takes 23 to 24 ms.
+
+**The target** is that a hit, the first included, costs no more than sccache's within the noise of the machine. It is met
+here for later hits. The first one takes some milliseconds more than a later one, and was not compared with sccache's.
+
+Two more things of that issue, on the units that compile in less than 15 s, each compiled once, then built again:
+
+| Change | cppmcache now |
+|---|---|
+| Another checkout, with `-ffile-prefix-map=<checkout>=.` and no list of macros, though three of them hold a path of it | 6 hits of 6 |
+| A comment appended to `WebFront.hpp`, then one reworded on its first line, with `CPPMCACHE_IGNORE_COMMENTS` | 6 hits of 6, twice |
+| The same without the setting | 5 hits, and a miss of the unit that reads that header |
+
+**What this does not say.** Nothing about MSVC, a remote cache, the cache of GitHub Actions or a whole build; the rounds of
+a virtual machine on a desktop spread by a third. The cost of a miss was not compared.
+
 ## Compression of the local cache
 
 Measured on 2026-12-16 on an AMD Ryzen 9 3900X (Linux, GCC 16.1, CMake 4.2.3, Ninja), on ext4 (one
