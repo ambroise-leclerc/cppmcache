@@ -354,8 +354,8 @@ export CPPMCACHE_BASEDIR=$PWD        # the directory that holds both the sources
   executable; `CPPMCACHE_COMPILERCHECK=content` uses its content instead.
 
 Measured on this repository, built by CMake from one directory and then from another with the same
-cache: 37 misses, then 37 hits. Every such measurement so far used two directories of one machine;
-sharing between two machines through a remote cache has not been measured yet.
+cache: 37 misses, then 37 hits. Between two machines, one filling a remote cache and the other
+reading it, 25 misses became 25 hits ([measurements](measurements.md#between-two-machines)).
 
 ### GCC, checkouts and the version of CMake
 
