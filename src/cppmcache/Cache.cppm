@@ -202,6 +202,12 @@ namespace cppmcache {
 constexpr std::string_view formatVersion      = "10";
 constexpr std::size_t      maxManifestEntries = 32;
 
+#ifdef _WIN32
+constexpr bool onWindows = true;
+#else
+constexpr bool onWindows = false;
+#endif
+
 // Environment variables that influence the compiler's output.
 constexpr std::array<const char*, 18> hashedEnvironment{"CPATH",
                                                         "C_INCLUDE_PATH",
@@ -324,8 +330,8 @@ struct Context {
     Digest                    commandDigest{};
     std::vector<NameValue>    platform{};
     std::string               manifestKey{};
-    // The macros of CPPMCACHE_IGNORE_MACROS that the command defines, where they can be left out of
-    // the key, with the digest of their definitions.
+    // The macros that the command defines and that can be left out of its key, with the digest of their
+    // definitions: those of CPPMCACHE_IGNORE_MACROS, and those that hold a path of the project.
     std::map<std::string, Digest> ignorable{};
     // The output that a matching entry holds and that could not be written, which makes the call a miss.
     std::string unrestored{};
@@ -1979,7 +1985,8 @@ void upload(Context& context, const std::vector<ManifestEntry>& localEntries, co
 }
 
 // Records in the entry those of the macros left out of the key that the unit uses: named in a file it
-// read, or in the definition of another macro, and all of them where that cannot be told.
+// read, or in the definition of another macro, and all of them where that cannot be told. One that the
+// user did not list is also used where the words of those files could be pasted into its name.
 bool recordUsedMacros(Context& context, ManifestEntry& entry) {
     if (context.ignorable.empty()) {
         return true;
@@ -1990,7 +1997,17 @@ bool recordUsedMacros(Context& context, ManifestEntry& entry) {
     for (const auto& dependency : entry.dependencies) {
         files.push_back(absoluteNormal(context.cwd, dependency.path));
     }
-    std::vector<std::string> contents;
+    std::vector<std::string> pasted;  // those that nobody said are never built out of pieces
+    std::vector<std::string> listed;
+    KeyHasher                names;
+    names.field("cppmcache-macro-uses-1");
+    for (const auto& [name, definition] : context.ignorable) {
+        const bool stated = std::ranges::contains(context.config.ignoreMacros, name);
+        (stated ? listed : pasted).push_back(name);
+        names.field(stated ? "listed" : "pasted").field(name);
+    }
+    const std::string                            asked = names.finishHex();
+    std::map<std::string, MacroUse, std::less<>> uses;
     for (const auto& file : files) {
         const auto info = context.store.fileInfo(file);
         if (!info) {
@@ -1999,25 +2016,40 @@ bool recordUsedMacros(Context& context, ManifestEntry& entry) {
         const std::string extension = file.extension().string();
         // A precompiled header holds macros that no scan sees.
         all = all || extension == ".gch" || extension == ".pch";
-        if (info->binary) {
+        if (all || info->binary) {
             continue;
         }
-        auto content = readFile(file);
+        const std::string key = KeyHasher{}.field(asked).field(info->digest.hash).finishHex();
+        if (const auto known = context.store.searchPathGet(key)) {
+            if (std::map<std::string, MacroUse, std::less<>> read; addMacroUses(*known, read)) {
+                addMacroUses(*known, uses);
+                continue;
+            }
+        }
+        const auto content = readFile(file);
         if (!content) {
             return false;
         }
-        contents.push_back(std::move(*content));
+        const std::string described = describeMacroUses(*content, pasted, listed);
+        addMacroUses(described, uses);
+        if (digestOf(*content) == info->digest) {
+            context.store.searchPathPut(key, described);
+        }
     }
     for (const auto& [name, definition] : context.ignorable) {
-        const bool used = all
-                          || std::ranges::any_of(context.invocation.macroDefinitions,
-                                                 [&](const std::string& other) {
-                                                     return definedName(other) != name && mentionsMacro(other, name);
-                                                 })
-                          || std::ranges::any_of(contents, [&](const std::string& content) {
-                                 return mentionsMacro(content, name);
-                             });
-        if (used) {
+        auto& [mentioned, pieces] = uses[name];
+        for (const auto& other : context.invocation.macroDefinitions) {
+            if (definedName(other) == name) {
+                continue;
+            }
+            mentioned        = mentioned || mentionsMacro(other, name);
+            std::string line = other;
+            if (const auto separator = line.find_first_of("=#"); separator != std::string::npos) {
+                line[separator] = ' ';
+            }
+            collectPieces("#define " + line, name, pieces);
+        }
+        if (all || mentioned || (std::ranges::contains(pasted, name) && spelledByPieces(name, pieces))) {
             entry.usedMacros.emplace_back(name, definition);
         }
     }
@@ -2054,13 +2086,26 @@ bool holdsMacros(const Context& context) {
            || recordsMacros(context);
 }
 
-// The macros of CPPMCACHE_IGNORE_MACROS that the command defines, if they can be left out of its key.
+// The macros of the command that can be left out of its key: those of CPPMCACHE_IGNORE_MACROS and, when
+// paths are made relative, those that hold a path under the base directory. Such a path cannot be rewritten
+// as those of `-I` are, since it is part of the program, but most units never use it.
 std::map<std::string, Digest> ignorableMacros(const Context& context) {
     const Invocation&                  invocation = context.invocation;
     std::map<std::string, std::string> definitions;
+    std::set<std::string_view>         names{context.config.ignoreMacros.begin(), context.config.ignoreMacros.end()};
+    // Where the command also undefines macros, the order of its options counts, and the key keeps it.
+    const bool undefines = std::ranges::any_of(invocation.keyArguments, [](const std::string& argument) {
+        return argument.starts_with("-U") || argument.starts_with("/U") || argument.starts_with("--undefine-macro");
+    });
+    for (const auto& definition : invocation.macroDefinitions) {
+        if (!undefines && ignorableName(definedName(definition)) && holdsPathUnder(definition, context.baseDirectory.generic_string(), onWindows)) {
+            names.insert(definedName(definition));
+        }
+    }
+    // Every definition of such a name leaves the key, and the last one counts: the digest is that of all.
     for (const auto& definition : invocation.macroDefinitions) {
         const std::string_view name = definedName(definition);
-        if (std::ranges::contains(context.config.ignoreMacros, name)) {
+        if (names.contains(name)) {
             definitions[std::string{name}] += definition + '\n';
         }
     }
@@ -2283,7 +2328,7 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
     if (const auto value = firstDifference(before->platform, current.platform)) {
         const std::string& name = value->first;
         if (name == "cppmcache.ignorable") {
-            return {"the macros of CPPMCACHE_IGNORE_MACROS that the command defines changed"};
+            return {"the macros that can be left out of the key changed"};
         }
         if (name == "cppmcache.cwd") {
             return {"the working directory changed", directoryAdvice(context)};
@@ -3670,14 +3715,15 @@ int runCompiler(const Config& environmentConfig, const std::vector<std::string>&
         context.platform.emplace_back("cppmcache.extra." + context.storedPath(absoluteNormal(context.cwd, file).generic_string()), info->digest.hash);
     }
 
-    // The listed macros leave the command: an entry holds those its unit uses (usedMacros). The names
+    // Those macros leave the command: an entry holds those its unit uses (usedMacros). The names
     // that left it stay in the key.
     context.ignorable = ignorableMacros(context);
     std::vector<std::string> ignored;
     std::string              ignoredNames;
     for (const auto& [name, definition] : context.ignorable) {
         ignored.push_back(name);
-        ignoredNames += name + ',';
+        // One that nobody named is sought more strictly: an entry made with the list does not say what it needs.
+        ignoredNames += name + (std::ranges::contains(context.config.ignoreMacros, name) ? "," : "?,");
     }
     if (!ignored.empty()) {
         context.platform.emplace_back("cppmcache.ignorable", ignoredNames);

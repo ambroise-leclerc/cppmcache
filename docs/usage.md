@@ -374,7 +374,14 @@ export CPPMCACHE_BASEDIR=$PWD        # the directory that holds both the sources
   rewritten relative to the working directory, in the key **and in the command the compiler is run
   with**, so its outputs do not record the location either. Diagnostics then show relative paths.
 - Paths outside it, such as system headers, stay absolute: they must be the same wherever the cache
-  is shared. Paths inside macro definitions are never rewritten.
+  is shared.
+- A path in a macro definition, `-DDATA_DIR="$PWD/data"`, is part of the program and is not rewritten: a
+  unit that uses such a macro is compiled in each checkout. One that does not use it is shared, as if
+  [`CPPMCACHE_IGNORE_MACROS`](#macros-that-change-with-every-commit) named it, and with the same exceptions.
+  Nobody has said how the code uses the name, so it is also taken to be used where the files read could paste
+  it together: from words of three letters or more anywhere, comments included (`DATA` and `DIR` in any header
+  are enough), and from shorter ones in the body of a macro or in one call. A command that also undefines a
+  macro (`-U`) keeps them all in the key.
 - The working directory leaves the key, unless the object records it: with debug information, and
   no `-fdebug-prefix-map=` or `-ffile-prefix-map=` whose old directory contains the working
   directory, nor a relative `-fdebug-compilation-dir=` (Clang); and with the
