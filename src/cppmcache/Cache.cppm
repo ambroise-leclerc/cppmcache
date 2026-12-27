@@ -2883,9 +2883,10 @@ std::string openRemote(const Config& config, std::optional<RemoteCache>& remote)
 }
 
 // Entry point of the "launcher" mode. `commandLine` = [key=value…] compiler arguments…
-int runCompiler(const Config& config, const std::vector<std::string>& commandLine) {
-    std::size_t              first = 0;
-    std::vector<std::string> extraFiles;
+int runCompiler(const Config& environmentConfig, const std::vector<std::string>& commandLine) {
+    std::size_t                        first = 0;
+    std::vector<std::string>           extraFiles;
+    std::map<std::string, std::string> overrides;
     while (first < commandLine.size()) {
         // cppmcache named again, as when both CMAKE_CXX_COMPILER_LAUNCHER and RULE_LAUNCH_COMPILE
         // name it: the second one is skipped rather than taken for an unknown compiler.
@@ -2908,6 +2909,16 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
                     extraFiles.emplace_back(part.begin(), part.end());
                 }
             }
+        } else if (std::ranges::contains(commandSettings, setting->first)) {
+            overrides.insert_or_assign(setting->first, setting->second);
+        } else {
+            // A setting that would be dropped in silence is believed to be in effect.
+            std::string known{"extra_files_to_hash"};
+            for (const std::string_view key : commandSettings) {
+                known += std::format(", {}", key);
+            }
+            std::println(std::cerr, "cppmcache: unknown setting {} (the settings of a command are {})", setting->first, known);
+            return 2;
         }
         ++first;
     }
@@ -2916,6 +2927,8 @@ int runCompiler(const Config& config, const std::vector<std::string>& commandLin
         return 1;
     }
     std::vector<std::string> original{commandLine.begin() + static_cast<std::ptrdiff_t>(first), commandLine.end()};
+    // The command wins over the environment.
+    const Config config = overrides.empty() ? environmentConfig : loadConfig(overrides);
     // A link to cppmcache named as the compiler, as `cppmcache /links/g++` finds it: the compiler is
     // the one behind it. Compiled through the link, the key would identify cppmcache.
     Store store{config.directory};

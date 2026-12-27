@@ -319,6 +319,33 @@ a module unit records its definitions, so its importers can miss when it is comp
 value: keep the macro off the units that provide modules. Reserved names (`_X…`, `…__…`) and `NDEBUG`
 cannot be listed.
 
+## Settings of one compilation
+
+A setting can be written in front of the compiler, `key=value`, as with ccache. It is how a
+`CMakeLists.txt` gives one to cppmcache, since it cannot set a variable of the environment for the
+compilations of a build:
+
+```cmake
+set(CMAKE_CXX_COMPILER_LAUNCHER cppmcache "basedir=${CMAKE_SOURCE_DIR}")
+```
+
+| Key                   | Stands for                                                                  |
+|-----------------------|-----------------------------------------------------------------------------|
+| `basedir`             | `CPPMCACHE_BASEDIR` ([sharing between locations](#sharing-a-cache-between-locations)) |
+| `compilercheck`       | `CPPMCACHE_COMPILERCHECK`                                                   |
+| `disable`             | `CPPMCACHE_DISABLE`                                                         |
+| `ignore_macros`       | `CPPMCACHE_IGNORE_MACROS` ([macros](#macros-that-change-with-every-commit)) |
+| `log`                 | `CPPMCACHE_LOG`                                                             |
+| `recache`             | `CPPMCACHE_RECACHE`                                                         |
+| `extra_files_to_hash` | files added to the key, separated by `:` (`;` on Windows); no variable      |
+
+- A value is read as that of the variable, and the command wins over the environment. An empty value,
+  `basedir=`, leaves the variable out.
+- Any other key stops the call with exit code 2 and a message that names it: a setting that is
+  accepted and ignored would be believed to be in effect.
+- `--show-config` shows the settings of the environment only, since it is not a compilation. With a
+  log, a value that cannot be read is said there, as for a variable.
+
 ## Sharing a cache between locations
 
 By default the working directory and every absolute path of a command are part of its key, so two
@@ -1042,10 +1069,12 @@ is used, by a warning on the standard error.
   `run [options] -- <command> [arguments...]` with its options `--input`, `--input-list`, `--output`,
   `--env` and `--check`. A program whose name starts with `cppmcache` is cppmcache; under any other
   name it [stands for the compiler](#under-the-name-of-the-compiler) of that name.
+- The [keys of the settings](#settings-of-one-compilation) that stand in front of a compiler, and what
+  their values mean.
 - What `run` [puts in the key and restores](#commands-other-than-compilations): what is declared, and
   nothing that is guessed.
 - The exit codes: that of the compiler or of the command when cppmcache runs it or passes it through;
-  2 for an option that does not exist and for a `run` that is not well formed; 127 when cppmcache
+  2 for an option or a setting of a command that does not exist and for a `run` that is not well formed; 127 when cppmcache
   stands for a compiler that the `PATH` does not hold; 1 for a cleanup that another process is doing,
   for a `run --check` that finds a difference and for an error of cppmcache's own. A build that the
   compiler alone would pass is never made to fail by the cache.

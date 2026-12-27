@@ -50,7 +50,7 @@ export namespace cppmcache {
 struct SettingReport {
     std::string name;
     std::string value;    // the value in effect, credentials masked
-    std::string source;   // "environment", "default", or the variable a default derives from
+    std::string source;   // "environment", "command", "default", or the variable a default derives from
     std::string problem;  // not empty: the value cannot be read, and is ignored
 };
 
@@ -166,15 +166,45 @@ std::string maskedUrl(std::string_view url) {
     return masked + std::string{rest};
 }
 
-Config loadConfig() {
-    Config config;
-    // Records a setting. `problem` is the reason the environment's value is ignored, and `effect` what
-    // is done instead.
-    const auto note = [&](std::string name, std::string value, bool fromEnvironment, std::string problem = {}) {
-        config.settings.push_back({std::move(name), std::move(value), fromEnvironment ? "environment" : "default", std::move(problem)});
+// The settings that a command may give in front of the compiler, `basedir=<directory>` for
+// CPPMCACHE_BASEDIR: those that make sense for one compilation. `extra_files_to_hash`, which has no
+// variable, is read where the command is.
+inline constexpr std::array<std::string_view, 6> commandSettings{"basedir", "compilercheck", "disable", "ignore_macros", "log", "recache"};
+
+// The variable that a setting of a command stands for: its name in capitals, after `CPPMCACHE_`.
+std::string settingVariable(std::string_view key) {
+    std::string name{"CPPMCACHE_"};
+    for (const char c : key) {
+        name.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    }
+    return name;
+}
+
+// `overrides` holds the settings of the command, by their key: each replaces its variable, and an
+// empty one leaves the variable unset.
+Config loadConfig(const std::map<std::string, std::string>& overrides = {}) {
+    Config     config;
+    const auto given = [&](std::string_view name) -> const std::string* {
+        for (const auto& [key, value] : overrides) {
+            if (settingVariable(key) == name) {
+                return &value;
+            }
+        }
+        return nullptr;
+    };
+    const auto setting = [&](const char* name) -> std::optional<std::string> {
+        if (const std::string* value = given(name)) {
+            return value->empty() ? std::nullopt : std::optional{*value};
+        }
+        return environment(name);
+    };
+    // Records a setting. `problem` is the reason its value is ignored, and what is done instead.
+    const auto note = [&](std::string name, std::string value, bool set, std::string problem = {}) {
+        std::string source = given(name) ? "command" : set ? "environment" : "default";
+        config.settings.push_back({std::move(name), std::move(value), std::move(source), std::move(problem)});
     };
     const auto toggle = [&](const char* name) {
-        const auto value = environment(name);
+        const auto value = setting(name);
         const bool on    = value && isSwitchOn(*value);
         note(name, value ? std::format("{}{}", on ? "on" : "off", on ? "" : std::format(" ({})", *value)) : "off", value.has_value());
         return on;
@@ -220,7 +250,7 @@ Config loadConfig() {
         note("CPPMCACHE_MAXSIZE", std::format("{} bytes", config.maxSize), false);
     }
 
-    if (const auto log = environment("CPPMCACHE_LOG")) {
+    if (const auto log = setting("CPPMCACHE_LOG")) {
         config.log = *log;
     }
     note("CPPMCACHE_LOG", config.log.string(), !config.log.empty());
@@ -228,7 +258,7 @@ Config loadConfig() {
     config.recache     = toggle("CPPMCACHE_RECACHE");
     config.verifyBlobs = toggle("CPPMCACHE_VERIFY");
 
-    if (const auto base = environment("CPPMCACHE_BASEDIR")) {
+    if (const auto base = setting("CPPMCACHE_BASEDIR")) {
         // Only an absolute path can be a base: a relative one would depend on the working directory.
         if (const fs::path path{*base}; path.is_absolute()) {
             config.baseDirectory = path.lexically_normal();
@@ -239,7 +269,7 @@ Config loadConfig() {
     } else {
         note("CPPMCACHE_BASEDIR", "", false);
     }
-    if (const auto check = environment("CPPMCACHE_COMPILERCHECK")) {
+    if (const auto check = setting("CPPMCACHE_COMPILERCHECK")) {
         config.compilerCheckContent = *check == "content";
         note("CPPMCACHE_COMPILERCHECK",
              config.compilerCheckContent ? "content" : "mtime",
@@ -294,7 +324,7 @@ Config loadConfig() {
         note("CPPMCACHE_REMOTE_COMPRESSION", "none", false);
     }
     {
-        std::string list = environment("CPPMCACHE_IGNORE_MACROS").value_or("");
+        std::string list = setting("CPPMCACHE_IGNORE_MACROS").value_or("");
         std::string refused;
         std::ranges::replace(list, ';', ',');
         std::ranges::replace(list, ' ', ',');
