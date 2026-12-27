@@ -960,6 +960,8 @@ constexpr std::string_view hasIncludeName     = "__has_"
                                                 "include";
 constexpr std::string_view hasIncludeNextName = "__has_"
                                                 "include_next";
+constexpr std::string_view hasEmbedName       = "__has_"
+                                                "embed";
 
 // An `#embed` directive: the name it gives, with its quotes or angle brackets, and the directory of
 // the file that holds it.
@@ -1202,13 +1204,12 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
     };
     std::vector<Embed>                       embeds;
     std::vector<std::pair<fs::path, Digest>> binaries;  // accepted if a `#embed` names them
-    std::set<fs::path>                       read;      // every file of `scanned`, as `embeddedFiles` compares them
+    std::set<fs::path>                       read;      // every dependency, as `embeddedFiles` compares them
     for (const auto& file : scanned) {
         const auto info = context.store.fileInfo(file);
         if (!info) {
             return refuse("unreadable dependency", file.generic_string());
         }
-        read.insert(comparablePath(file.lexically_normal()));
         if (info->binary) {
             binaries.emplace_back(file, info->digest);
             continue;
@@ -1236,6 +1237,10 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
                 pieces.push_back(piece);
             }
         }
+    }
+    // Every dependency, whatever its name: data may be called like a BMI.
+    for (const auto& dependency : entry.dependencies) {
+        read.insert(comparablePath(absoluteNormal(context.cwd, dependency.path)));
     }
     const auto [embedded, embedPlaces] = embeddedFiles(context, embeds, read);
     for (const auto& [file, digest] : binaries) {
@@ -1290,6 +1295,9 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
     // spell it end to end.
     if (!joins.empty() && (spelledByPieces(hasIncludeName, pieces) || spelledByPieces(hasIncludeNextName, pieces))) {
         return refuse("__has_include may be built by token pasting", joins);
+    }
+    if (!joins.empty() && spelledByPieces(hasEmbedName, pieces)) {
+        return refuse("__has_embed may be built by token pasting", joins);
     }
     std::vector<std::string> present;
     std::error_code          error;

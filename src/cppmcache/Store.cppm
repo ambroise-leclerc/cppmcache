@@ -740,8 +740,12 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
     };
     // A part of the operator's name, other than the operator itself: what a paste could join to
     // others to spell it. Pasting joins whole tokens, so only tokens that are such parts matter.
-    const auto piece = [&](std::string_view name) {
-        if (!name.empty() && name != operatorName && name != nextName && nextName.contains(name) && !std::ranges::contains(probes.pieces, name)) {
+    // `__has_embed`, split so that scanning this file finds nothing. A paste can build it too.
+    constexpr std::string_view embedName = "__has_"
+                                           "embed";
+    const auto                 piece     = [&](std::string_view name) {
+        const bool part = (nextName.contains(name) && name != operatorName && name != nextName) || (embedName.contains(name) && name != embedName);
+        if (!name.empty() && part && !std::ranges::contains(probes.pieces, name)) {
             probes.pieces.emplace_back(name);
         }
     };
@@ -882,7 +886,7 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
                 return operand.has_value();
             });
             if (!literal) {
-                if (spells(operands, operatorName) || spells(operands, nextName)) {
+                if (spells(operands, operatorName) || spells(operands, nextName) || spells(operands, embedName)) {
                     probes.joins = true;
                     for (const auto& operand : operands) {
                         if (operand) {
@@ -899,7 +903,9 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
             if (std::ranges::contains(timeMacroNames, spelt)) {
                 probes.timeMacros = true;
             }
-            if (spelt == operatorName || spelt == nextName) {
+            if (spelt == embedName) {
+                probes.untrackedEmbed = true;
+            } else if (spelt == operatorName || spelt == nextName) {
                 probes.computed = true;
             } else {
                 piece(spelt);

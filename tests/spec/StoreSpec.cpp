@@ -362,6 +362,9 @@ const speclab::Register embedNames{"Storage: the names of #embed directives are 
                                                      checks.expect(first->untrackedEmbed && scanHeaderProbes("#if __has_embed(\"a\")\n#endif\n").untrackedEmbed
                                                                        && !scanHeaderProbes("#ifdef __has_embed\n#endif\n").untrackedEmbed,
                                                                    "a name given by a macro, and a call of __has_embed, are told from a question about it");
+                                                     checks.expect(scanHeaderProbes("#define J(a, b) a ## b\n#if J(__has_, embed)(\"a\")\n#endif\n").joins
+                                                                       && scanHeaderProbes("#define E __has_ ## embed\n").untrackedEmbed,
+                                                                   "a pasted __has_embed is seen");
                                                      checks.raise();
                                                  })
                                            .Execute();
