@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Ambroise Leclerc
+
+# Integration test of cppmcache-release.cmake, the CMake file published with each release: it is made
+# from an archive of the binary of this build, and a project configures with it from a directory in
+# place of the release page.
+#
+#   cmake -DSOURCE_DIR=<repository> -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DGENERATOR=<generator>
+#         -DWORK_DIR=<directory> -P ReleaseFile.cmake
+#
+# Skipped (77) on a platform that has no release.
+
+foreach(required SOURCE_DIR CPPMCACHE COMPILER GENERATOR WORK_DIR)
+    if(NOT DEFINED ${required})
+        message(FATAL_ERROR "${required} must be defined")
+    endif()
+endforeach()
+
+file(REMOVE_RECURSE "${WORK_DIR}")
+cmake_host_system_information(RESULT processor QUERY OS_PLATFORM)
+string(TOLOWER "${processor}" processor)
+set(extension tar.gz)
+set(exe "")
+if(CMAKE_HOST_WIN32 AND processor MATCHES "^(amd64|x86_64)$")
+    set(platform windows-x86_64)
+    set(extension zip)
+    set(exe .exe)
+elseif(CMAKE_HOST_APPLE AND processor MATCHES "^(arm64|aarch64)$")
+    set(platform macos-arm64)
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND processor MATCHES "^(amd64|x86_64)$")
+    set(platform linux-x86_64)
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND processor MATCHES "^(arm64|aarch64)$")
+    set(platform linux-aarch64)
+else()
+    message(STATUS "no release for this platform: skipped")
+    cmake_language(EXIT 77)
+endif()
+
+execute_process(COMMAND "${CPPMCACHE}" --version OUTPUT_VARIABLE banner)
+if(NOT banner MATCHES "cppmcache version ([0-9.]+)")
+    message(FATAL_ERROR "no version in '${banner}'")
+endif()
+set(version "${CMAKE_MATCH_1}")
+
+# The archive, laid out as tools/package_release.py lays it out.
+set(name "cppmcache-${version}-${platform}")
+file(COPY "${CPPMCACHE}" DESTINATION "${WORK_DIR}/staging/${name}/bin" USE_SOURCE_PERMISSIONS)
+file(MAKE_DIRECTORY "${WORK_DIR}/dist")
+if(extension STREQUAL "zip")
+    set(format --format=zip)
+    set(compression "")
+else()
+    set(format "")
+    set(compression z)
+endif()
+execute_process(COMMAND ${CMAKE_COMMAND} -E tar c${compression}f "${WORK_DIR}/dist/${name}.${extension}" ${format} "${name}"
+    WORKING_DIRECTORY "${WORK_DIR}/staging" RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "the archive cannot be made")
+endif()
+set(url "file://${WORK_DIR}/dist")
+if(CMAKE_HOST_WIN32)
+    set(url "file:///${WORK_DIR}/dist")
+endif()
+execute_process(COMMAND ${CMAKE_COMMAND} -DVERSION=${version} -DDIST=${WORK_DIR}/dist -DURL=${url}
+        -DOUTPUT=${WORK_DIR}/cppmcache-release.cmake -DPARTIAL=ON -P "${SOURCE_DIR}/tools/release_cmake.cmake"
+    RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "the CMake file of the release cannot be made")
+endif()
+
+file(WRITE "${WORK_DIR}/project/CMakeLists.txt"
+    "cmake_minimum_required(VERSION 4.0.3)\n"
+    "project(consumer LANGUAGES CXX)\n"
+    "include(\"${WORK_DIR}/cppmcache-release.cmake\")\n"
+    "cppmcache_use_release(PREFER_INSTALLED OFF \${USE})\n"
+    "file(WRITE \"\${CMAKE_BINARY_DIR}/launcher.txt\" \"\${CMAKE_CXX_COMPILER_LAUNCHER}\")\n"
+    "add_executable(app main.cpp)\n")
+file(WRITE "${WORK_DIR}/project/main.cpp" "int main() { return 0; }\n")
+
+set(ENVIRONMENT ${CMAKE_COMMAND} -E env "CPPMCACHE_DIR=${WORK_DIR}/cache" --unset=CPPMCACHE_DISABLE
+    --unset=CPPMCACHE_RECACHE --unset=CPPMCACHE_REMOTE --unset=CPPMCACHE_LOG --unset=CPPMCACHE_BASEDIR
+    --unset=CPPMCACHE_DOWNLOAD_DIR --unset=CMAKE_C_COMPILER_LAUNCHER --unset=CMAKE_CXX_COMPILER_LAUNCHER)
+
+function(configure build result output)
+    execute_process(COMMAND ${ENVIRONMENT} "${CMAKE_COMMAND}" -S "${WORK_DIR}/project" -B "${WORK_DIR}/${build}"
+            -G "${GENERATOR}" "-DCMAKE_CXX_COMPILER=${COMPILER}" -DCMAKE_BUILD_TYPE=Release ${ARGN}
+        RESULT_VARIABLE status OUTPUT_VARIABLE printed ERROR_VARIABLE printed)
+    set(${result} "${status}" PARENT_SCOPE)
+    set(${output} "${printed}" PARENT_SCOPE)
+endfunction()
+
+message(STATUS "1. two build trees: one download, and both compile through it")
+set(downloads 0)
+foreach(build one two)
+    configure(${build} status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/downloads")
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "the configuration failed:\n${output}")
+    endif()
+    if(output MATCHES "downloading")
+        math(EXPR downloads "${downloads} + 1")
+    endif()
+    file(READ "${WORK_DIR}/${build}/launcher.txt" launcher)
+    if(NOT launcher MATCHES "downloads/${name}-[0-9a-f]+/${name}/bin/cppmcache${exe}$")
+        message(FATAL_ERROR "the launcher is '${launcher}':\n${output}")
+    endif()
+    execute_process(COMMAND ${ENVIRONMENT} "${CMAKE_COMMAND}" --build "${WORK_DIR}/${build}"
+        RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "the build failed:\n${output}")
+    endif()
+endforeach()
+if(NOT downloads EQUAL 1)
+    message(FATAL_ERROR "one download expected, ${downloads} made")
+endif()
+execute_process(COMMAND ${ENVIRONMENT} "${CPPMCACHE}" -s OUTPUT_VARIABLE stats)
+if(NOT stats MATCHES "Misses \\(compiled, then stored\\) +[1-9]")
+    message(FATAL_ERROR "nothing was compiled through the launcher:\n${stats}")
+endif()
+
+message(STATUS "2. a launcher already set is left")
+configure(set status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/downloads" "-DCMAKE_CXX_COMPILER_LAUNCHER=other")
+file(READ "${WORK_DIR}/set/launcher.txt" launcher)
+if(NOT status EQUAL 0 OR NOT launcher STREQUAL "other")
+    message(FATAL_ERROR "the launcher of the user was not left:\n${output}")
+endif()
+
+message(STATUS "3. no release to be reached: the build goes on, unless REQUIRED")
+configure(offline status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${url}/absent")
+file(READ "${WORK_DIR}/offline/launcher.txt" launcher)
+if(NOT status EQUAL 0 OR NOT launcher STREQUAL "" OR NOT output MATCHES "goes on without it")
+    message(FATAL_ERROR "a missing release must not fail the configuration:\n${output}")
+endif()
+configure(required status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${url}/absent" -DUSE=REQUIRED)
+if(status EQUAL 0)
+    message(FATAL_ERROR "REQUIRED must fail the configuration:\n${output}")
+endif()
+
+message(STATUS "4. an archive that is not the one of the digest is refused")
+file(COPY "${WORK_DIR}/dist/${name}.${extension}" DESTINATION "${WORK_DIR}/altered")
+file(APPEND "${WORK_DIR}/altered/${name}.${extension}" "altered")
+string(REPLACE "/dist" "/altered" altered "${url}")
+configure(altered status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${altered}")
+if(status EQUAL 0 OR NOT output MATCHES "nothing of it is run")
+    message(FATAL_ERROR "an altered archive must stop the configuration:\n${output}")
+endif()
+message(STATUS "release file integration test passed")

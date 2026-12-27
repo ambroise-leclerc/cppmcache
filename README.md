@@ -63,6 +63,23 @@ Installs a released binary, checks it, and keeps the cache between runs:
 - run: cppmcache -s
 ```
 
+### From the CMake files of a project
+
+Each release carries `cppmcache-release.cmake`, which holds the digests of its own archives: a project
+pins it with the one digest that the release notes give, and needs nothing installed.
+
+```cmake
+file(DOWNLOAD https://github.com/ambroise-leclerc/cppmcache/releases/download/v<version>/cppmcache-release.cmake
+     ${CMAKE_BINARY_DIR}/cppmcache-release.cmake
+     EXPECTED_HASH SHA256=<digest from the release notes>)
+include(${CMAKE_BINARY_DIR}/cppmcache-release.cmake)
+cppmcache_use_release()     # after project(), before the targets
+```
+
+It takes an installed `cppmcache` of at least that version, else downloads the archive of the host
+once for all build trees. Releases from the one after 0.8.0 have the file
+([details](docs/usage.md#from-the-cmake-files-of-a-project)).
+
 ### On your machine
 
 Download the archive of your platform from the

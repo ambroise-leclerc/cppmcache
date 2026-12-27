@@ -612,6 +612,34 @@ written with `import std;`, the importing project must open CMake's gate for it,
 `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` before its own `project()` call (up to CMake 4.4: 4.5 has no
 gate).
 
+## From the CMake files of a project
+
+`cppmcache-release.cmake`, an asset of each release after 0.8.0, downloads the binary of that release
+and makes it the compiler launcher:
+
+```cmake
+file(DOWNLOAD https://github.com/ambroise-leclerc/cppmcache/releases/download/v<version>/cppmcache-release.cmake
+     ${CMAKE_BINARY_DIR}/cppmcache-release.cmake
+     EXPECTED_HASH SHA256=<digest from the release notes>)
+include(${CMAKE_BINARY_DIR}/cppmcache-release.cmake)
+cppmcache_use_release([REQUIRED] [PREFER_INSTALLED ON|OFF])
+```
+
+The digest pins the file, and the file holds the digests of the four archives, so that an update
+changes two values: the version in the address and that digest. `cppmcache_use_release()`:
+
+- takes `CPPMCACHE_EXECUTABLE` when it names a program; else an installed `cppmcache` of at least
+  that version (`PREFER_INSTALLED`, on by default); else the archive of the host, downloaded into
+  `CPPMCACHE_DOWNLOAD_DIR` (a variable of CMake or of the environment) or the cache directory of the
+  user, checked and extracted once for all build trees;
+- sets `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`, and leaves one that is set;
+- goes on without a launcher, with one message, when the platform has no archive or it cannot be
+  downloaded; `REQUIRED` makes that an error. An archive whose digest differs is always an error.
+
+`CPPMCACHE_RELEASE_URL` names another place for the archives, such as a mirror: the digests still say
+which files are accepted. A build that must not reach the network can also keep a copy of the file
+in the repository and set `CPPMCACHE_EXECUTABLE`.
+
 ## Caching the `std` module with GCC
 
 With Clang and MSVC, CMake builds the `std` module in a target of its own, which uses the compiler
@@ -1111,6 +1139,9 @@ is used, by a warning on the standard error.
 - `cppmcache_enable()`, and the CMake options of a cppmcache that is imported: `CPPMCACHE_BUILD_TESTS`,
   `CPPMCACHE_INSTALL`, `CPPMCACHE_REMOTE` (build the client of the remote cache, `ON` or `OFF`: not the
   URL, which only the environment variable of the same name gives), `CPPMCACHE_TLS`.
+- The asset `cppmcache-release.cmake` of a release, its function `cppmcache_use_release()` with its
+  arguments, and the variables `CPPMCACHE_EXECUTABLE`, `CPPMCACHE_DOWNLOAD_DIR` and
+  `CPPMCACHE_RELEASE_URL`.
 - `cmake/CppmcacheScan.cmake`, its place in the repository included, and the variable
   `CPPMCACHE_EXECUTABLE` that it reads.
 

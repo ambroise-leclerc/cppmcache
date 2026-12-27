@@ -319,6 +319,17 @@ if(NOT relocation_family STREQUAL "msvc")
     set_tests_properties(integration.embed PROPERTIES LABELS "integration;shadow" SKIP_RETURN_CODE 77)
 endif()
 
+# cppmcache-release.cmake, the CMake file of a release, made from the binary of this build.
+add_test(NAME integration.release-file
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DGENERATOR=${CMAKE_GENERATOR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-release-file
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/ReleaseFile.cmake)
+set_tests_properties(integration.release-file PROPERTIES LABELS "integration;release" SKIP_RETURN_CODE 77)
+
 # `import std;` through CMake: `std` is a hit from an empty build directory.
 if(relocation_family STREQUAL "gcc" AND CMAKE_GENERATOR MATCHES "Ninja")
     add_test(NAME integration.std-module
