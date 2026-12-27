@@ -241,6 +241,12 @@ The name an include directive used is not known, so every directory containing t
 hypothesis; the check is conservative. If the compiler does not report its search path, the result
 of a compilation is not stored at all: an entry that cannot be checked must not exist.
 
+The places are tens of thousands for a unit with a few hundred headers. They depend on contents only,
+so they are filed as a memo when the entry is stored or first matched, and a later hit asks the system
+about them without working them out. On Windows, where each question is dear, a directory asked about
+often is listed once: a name it does not hold is absent without a question, and a name it does hold is
+asked about.
+
 ## Early cutoff and source locations
 
 Every compiler records in a BMI where each declaration is, and an edit that moves a declaration

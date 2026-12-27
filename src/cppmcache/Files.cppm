@@ -56,6 +56,29 @@ std::int64_t currentFileTime() {
 PathState pathState(const std::string& path) {
     PathState state;
 #ifdef _WIN32
+    // One query answers for a plain file or directory, without opening it: std::filesystem makes one
+    // for each of the three answers, and opens the file for some. Links, long paths and errors other
+    // than "not there" are left to it.
+    if (path.size() < MAX_PATH - 12) {
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (::GetFileAttributesExW(fs::path{path}.c_str(), GetFileExInfoStandard, &data) != 0) {
+            if ((data.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) == 0) {
+                if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                    state.kind = PathState::Kind::directory;
+                    return state;
+                }
+                // The date on the scale of fs::file_time_type, which counts the same ticks of 100 ns.
+                const std::uint64_t ticks = (std::uint64_t{data.ftLastWriteTime.dwHighDateTime} << 32U) | data.ftLastWriteTime.dwLowDateTime;
+                state.kind                = PathState::Kind::regular;
+                state.size                = (std::uint64_t{data.nFileSizeHigh} << 32U) | data.nFileSizeLow;
+                state.modified            = static_cast<std::int64_t>(ticks * 100U);
+                return state;
+            }
+        } else if (const auto problem = ::GetLastError(); problem == ERROR_FILE_NOT_FOUND || problem == ERROR_PATH_NOT_FOUND) {
+            state.kind = PathState::Kind::absent;
+            return state;
+        }
+    }
     std::error_code error;
     const auto      status = fs::status(path, error);
     if (status.type() == fs::file_type::not_found) {
@@ -86,6 +109,97 @@ PathState pathState(const std::string& path) {
 #endif
     return state;
 }
+
+// pathState() for a series of questions about many names in few directories, which the places where a
+// header could shadow another are. On Windows, where each question is dear and dearer with a virus
+// scanner, a directory asked about often is listed once, and the names it does not hold are absent
+// without a further question. A name it does hold is still asked about. Elsewhere, pathState() itself.
+class Listings {
+public:
+    PathState state(const std::string& path) {
+#ifdef _WIN32
+        const auto separator = path.find_last_of("/\\");
+        // What a listing does not answer: a name that another spelling reaches (a short name, a trailing
+        // dot or space), and one whose case is folded by the table of the volume.
+        if (separator != std::string::npos && separator > 0 && separator + 1 < path.size()) {
+            const std::string_view name = std::string_view{path}.substr(separator + 1);
+            if (std::ranges::all_of(name,
+                                    [](char c) {
+                                        return c > 0x20 && c < 0x7f && c != '~';
+                                    })
+                && name.back() != '.') {
+                Directory& directory = directories_[path.substr(0, separator)];
+                if (!directory.names && !directory.unlisted && ++directory.asked > questionsBeforeListing) {
+                    list(path.substr(0, separator), directory);
+                }
+                if (directory.names && !directory.names->contains(folded(name))) {
+                    return PathState{.kind = PathState::Kind::absent};
+                }
+            }
+        }
+#endif
+        return pathState(path);
+    }
+
+#ifdef _WIN32
+private:
+    static constexpr int questionsBeforeListing = 3;
+    struct Directory {
+        int                                            asked    = 0;
+        bool                                           unlisted = false;  // it could not be listed
+        std::optional<std::unordered_set<std::string>> names;             // folded
+    };
+
+    static std::string folded(std::string_view name) {
+        std::string lower{name};
+        for (char& c : lower) {
+            c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+        }
+        return lower;
+    }
+
+    static void list(const std::string& path, Directory& directory) {
+        const fs::path   pattern = fs::path{path + "/"} / "*";
+        WIN32_FIND_DATAW found{};
+        const HANDLE     search = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (search == INVALID_HANDLE_VALUE) {
+            // A directory that is not there holds no name.
+            if (const auto problem = ::GetLastError(); problem == ERROR_PATH_NOT_FOUND) {
+                directory.names.emplace();
+            } else {
+                directory.unlisted = true;
+            }
+            return;
+        }
+        std::unordered_set<std::string> names;
+        bool                            beyondAscii = false;
+        do {
+            // The volume may take a name beyond ASCII for one in ASCII (the long s for s): such a
+            // directory is not answered from its listing.
+            const std::wstring_view wide{found.cFileName};
+            if (std::ranges::any_of(wide, [](wchar_t c) {
+                    return c >= 0x80;
+                })) {
+                beyondAscii = true;
+                break;
+            }
+            std::string narrow;
+            std::ranges::transform(wide, std::back_inserter(narrow), [](wchar_t c) {
+                return static_cast<char>(c);
+            });
+            names.insert(folded(narrow));
+        } while (::FindNextFileW(search, &found) != 0);
+        if (!beyondAscii && ::GetLastError() == ERROR_NO_MORE_FILES) {
+            directory.names = std::move(names);
+        } else {
+            directory.unlisted = true;
+        }
+        ::FindClose(search);
+    }
+
+    std::unordered_map<std::string, Directory> directories_;
+#endif
+};
 
 // Creates `destination`, which must not exist, as a clone of `source`: a copy that shares the
 // source's data until either file is written, so that nothing is copied now. A hard link would

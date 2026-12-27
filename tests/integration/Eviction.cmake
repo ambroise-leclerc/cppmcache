@@ -67,6 +67,14 @@ if(NOT misses EQUAL units OR NOT evicted EQUAL 0)
     message(FATAL_ERROR "${misses} miss(es) and ${evicted} eviction(s), ${units} and 0 expected")
 endif()
 
+# The memos under inputs/ only spare a hit some work and are the first to go: they are left out of
+# what the build needs, so that the limit cannot be met by removing them alone.
+file(GLOB_RECURSE memos "${WORK_DIR}/cache/inputs/*")
+foreach(memo IN LISTS memos)
+    file(SIZE "${memo}" size)
+    math(EXPR needed "${needed} - ${size}")
+endforeach()
+
 # A limit of 85 % of that: the eviction goes down to nine tenths of it, about three quarters of the
 # build, 9 units of 12.
 math(EXPR limit "${needed} * 85 / 100")

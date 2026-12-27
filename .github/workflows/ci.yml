@@ -438,6 +438,13 @@ jobs:
           cut -f1,2,3,5 build/tests/integration-remote-plain/cppmcache.log | head -20 || true
           grep -o 'remote=[0-9.]*' build/tests/integration-remote-plain/cppmcache.log | head -30 | tr '\n' ' '
 
+      # The figures of docs/measurements.md, "The time of a hit": kept in view, so that a regression shows.
+      - name: Time the hit of a unit with a few hundred headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/measure_hit.py --compiler cl build/cppmcache.exe | tee -a "$GITHUB_STEP_SUMMARY"
+
       # A root that an administrator installed in the Windows store must be trusted by https.
       - name: Check which roots https trusts
         shell: bash

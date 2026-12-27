@@ -1449,9 +1449,27 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
             projectDirectories.push_back(directory);
         }
     }
+    // The candidates beside the headers are tens of thousands: they are joined as text, which is what
+    // `directory / name` gives for a normal directory and a name below it, at a fraction of the cost.
+    const auto withSeparator = [](const fs::path& directory) {
+        std::string text = directory.generic_string();
+        if (!text.empty() && text.back() != '/') {
+            text += '/';
+        }
+        return text;
+    };
+    std::vector<std::string> orderedText;
+    for (const auto& directory : ordered) {
+        orderedText.push_back(withSeparator(directory));
+    }
+    std::vector<std::string> includerText;
+    for (const auto& directory : includerDirectories) {
+        includerText.push_back(withSeparator(directory));
+    }
     std::set<std::string> candidates;
     for (const auto& file : files) {
-        bool foundUnderSearchPath = false;
+        const std::string fileText             = file.generic_string();
+        bool              foundUnderSearchPath = false;
         for (std::size_t k = 0; k < ordered.size(); ++k) {
             const auto name = under(file, ordered[k]);
             if (!name) {
@@ -1460,16 +1478,14 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
             foundUnderSearchPath = true;
             // `name` lies strictly under a directory, so it holds no `.` or `..`: joined to a normal
             // directory, it gives a normal path.
-            for (std::size_t i = 0; i < k; ++i) {
-                if (const fs::path candidate = ordered[i] / *name; candidate != file) {
-                    candidates.insert(candidate.generic_string());
+            const std::string nameText = name->generic_string();
+            const auto        add      = [&](const std::string& directory) {
+                if (std::string candidate = directory + nameText; candidate != fileText) {
+                    candidates.insert(std::move(candidate));
                 }
-            }
-            for (const auto& directory : includerDirectories) {
-                if (const fs::path candidate = directory / *name; candidate != file) {
-                    candidates.insert(candidate.generic_string());
-                }
-            }
+            };
+            std::ranges::for_each(orderedText | std::views::take(k), add);
+            std::ranges::for_each(includerText, add);
         }
         // A name containing `..` can resolve outside every search directory. Consider its
         // spelling relative to each project directory, including directories of includers.

@@ -598,3 +598,32 @@ Before the frames, a decompression of this BMI took 30 ms out of a restoration o
 frames it takes 5 ms out of 17 ms (measured outside cppmcache, against 11.5 ms to write the file
 alone). zstd's assembly decoder, which the build leaves out, and the faster levels `--fast=1` to
 `--fast=7` changed these times by less than 10 ms, and the faster levels compress less.
+\n\n### On Windows
+
+Measured on 2026-12-27 for [#197](https://github.com/ambroise-leclerc/cppmcache/issues/197) with
+[`tools/measure_hit.py`](../tools/measure_hit.py): one unit that includes 260 headers in 26 directories,
+half of them given with `-external:I`, the standard library as headers and `windows.h`, compiled by MSVC
+19.52 on an Intel Core i7-8700, Windows 11, NTFS, with Microsoft Defender's real-time protection on. Times
+are in milliseconds: the miss, the first hit, and the median of the eight that follow. "Before" is the
+head of the pull requests under this one, "after" the change of the issue.
+
+| | miss | of which `shadows` | first hit | of which `match` | later hits | of which `match` |
+|---|---:|---:|---:|---:|---:|---:|
+| before | 13030 | 6980 | 4546 | 4514 | 1491 | 1476 |
+| after | 9690 | 3370 | 626 | 601 | 271 | 256 |
+
+The same unit on the `windows-2025` runner of the CI (Intel Xeon Platinum 8573C, real-time protection
+off, MSVC 19.52), where "before" is the released 0.8.0 binary:
+
+| | miss | of which `shadows` | first hit | of which `match` | later hits | of which `match` |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.8.0 | 6703 | 1254 | 1170 | 1162 | 160 | 152 |
+| after | 6399 | 1027 | 87 | 79 | 32 | 24 |
+
+The CI times the unit at every run and writes the table in the summary of the job.
+
+**What the `match` phase did.** For this unit it asked about some 45000 places where a header could shadow
+another at the first hit, 19000 at the later ones, and about 560 dependencies, with three questions to the
+system for each file that exists. A question is now one call, a directory asked about often is listed
+once, and the places worked out at the miss are kept.
+
