@@ -62,6 +62,11 @@ void usage() {
     std::println("  cppmcache -V | --version        shows the version");
     std::println("  cppmcache -h | --help           shows this text");
     std::println("");
+    std::println("Settings of one compilation, in front of the compiler (they win over the environment):");
+    std::println("  basedir=, compilercheck=, disable=, ignore_macros=, log=, recache=");
+    std::println("                                  as the variable of the same name after CPPMCACHE_");
+    std::println("  extra_files_to_hash=            files added to the key, separated as in the PATH");
+    std::println("");
     std::println("Environment:");
     std::println("  CPPMCACHE_DIR                   cache directory");
     std::println("  CPPMCACHE_MAXSIZE               size beyond which the least recently used entries are evicted");

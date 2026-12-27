@@ -298,15 +298,17 @@ expandResponseFiles(const std::vector<std::string>& arguments, const fs::path& c
     return expanded;
 }
 
-// `key=value` placed before the compiler, as ccache accepts (e.g. extra_files_to_hash=a:b).
+// `key=value` placed before the compiler, as ccache accepts (e.g. extra_files_to_hash=a:b). Any word
+// of that shape is one, so that a misspelt key, `BASEDIR=` or `ignore-macros=`, is said to be unknown
+// rather than launched as a compiler: a compiler is not named that way, and a path holds a separator.
 std::optional<std::pair<std::string, std::string>> parseSetting(std::string_view argument) {
     const auto equals = argument.find('=');
-    if (equals == std::string_view::npos || equals == 0) {
+    if (equals == std::string_view::npos || equals == 0 || argument.front() == '-') {
         return std::nullopt;
     }
     const std::string_view key        = argument.substr(0, equals);
     const bool             identifier = std::ranges::all_of(key, [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
     });
     if (!identifier) {
         return std::nullopt;

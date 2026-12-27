@@ -51,7 +51,8 @@ def keys(file, block):
 stable = section("Stable interfaces").split("**Not stable.**")[0]
 
 # The options, of cppmcache itself and of `run`.
-help_text = run("--help").stdout.split("Environment:")[0]
+help_text_all = run("--help").stdout
+help_text = help_text_all.split("Settings of one compilation")[0]
 option = r"(?<![\w-])--?[A-Za-z][a-z-]*"
 command_line = stable[stable.index("- The command line:"):stable.index("- What `run`")]
 same("options", re.findall(option, help_text), re.findall(option, command_line))
@@ -63,6 +64,14 @@ for name in re.findall(option, command_line):
         sys.exit(f"Interfaces.py: cppmcache {name} exits with {status}")
 if run("--no-such-option").returncode != 2 or run("run", "--no-such-option").returncode != 2:
     sys.exit("Interfaces.py: an option that does not exist does not exit with 2")
+
+# The settings of a command, in front of a compiler: --help and the documentation name the same keys,
+# and another one is refused.
+table = section("Settings of one compilation")
+help_settings = help_text_all.split("Settings of one compilation")[1].split("Environment:")[0]
+same("settings of a command", re.findall(r"\b([a-z_]+)=", help_settings), re.findall(r"^\| `([a-z_]+)`", table, re.MULTILINE))
+if run("no_such_setting=1", cppmcache, "--version").returncode != 2:
+    sys.exit("Interfaces.py: a setting that does not exist does not exit with 2")
 
 # The names of --print-stats. The cache is empty: there is no reason among them.
 statistics = section("Reading the statistics").split("| Name")[1]

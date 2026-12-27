@@ -40,6 +40,9 @@ const speclab::Register cacheSettings{"Arguments: ccache-style key=value setting
                                                                       "setting recognised");
                                                         checks.expect(!parseSetting("/usr/bin/g++"), "a compiler is not a setting");
                                                         checks.expect(!parseSetting("-DX=1"), "a compiler option is not a cache setting");
+                                                        checks.expect(!parseSetting("./tools=1/g++"), "a path is not a setting");
+                                                        checks.expect(parseSetting("BASEDIR=/src") && parseSetting("ignore-macros=A"),
+                                                                      "a misspelt key is a setting, which is then unknown");
                                                         checks.raise();
                                                     })
                                               .Execute();
