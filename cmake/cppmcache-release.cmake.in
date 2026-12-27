@@ -319,8 +319,10 @@ endfunction()
 
 # Given by CMAKE_PROJECT_TOP_LEVEL_INCLUDES, the file is all a project gets: it is applied at once.
 foreach(_cppmcache_include IN LISTS CMAKE_PROJECT_TOP_LEVEL_INCLUDES)
-    get_filename_component(_cppmcache_include "${_cppmcache_include}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
-    if(_cppmcache_include STREQUAL CMAKE_CURRENT_LIST_FILE)
+    # A path, or the name of a module that CMAKE_MODULE_PATH leads to.
+    get_filename_component(_cppmcache_path "${_cppmcache_include}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+    get_filename_component(_cppmcache_module "${CMAKE_CURRENT_LIST_FILE}" NAME_WLE)
+    if(_cppmcache_path STREQUAL CMAKE_CURRENT_LIST_FILE OR _cppmcache_include STREQUAL _cppmcache_module)
         cppmcache_use_release()
     endif()
 endforeach()
