@@ -445,7 +445,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download v0.8.0 --repo "$GITHUB_REPOSITORY" --pattern '*windows-x86_64.zip' --dir "$RUNNER_TEMP/old"
+          gh release download v0.8.0 --repo ambroise-leclerc/cppmcache --pattern '*windows-x86_64.zip' --dir "$RUNNER_TEMP/old"
           (cd "$RUNNER_TEMP/old" && unzip -q ./*.zip)
           python tools/measure_hit.py --compiler cl 0.8.0="$RUNNER_TEMP/old/cppmcache-0.8.0-windows-x86_64/bin/cppmcache.exe" this=build/cppmcache.exe | tee -a "$GITHUB_STEP_SUMMARY"
           powershell -Command 'Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled; (Get-CimInstance Win32_Processor).Name'

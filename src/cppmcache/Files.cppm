@@ -172,20 +172,24 @@ private:
             return;
         }
         std::unordered_set<std::string> names;
+        bool                            beyondAscii = false;
         do {
-            // A name beyond ASCII is matched by no name a listing answers for.
+            // The volume may take a name beyond ASCII for one in ASCII (the long s for s): such a
+            // directory is not answered from its listing.
             const std::wstring_view wide{found.cFileName};
-            if (std::ranges::all_of(wide, [](wchar_t c) {
-                    return c < 0x80;
+            if (std::ranges::any_of(wide, [](wchar_t c) {
+                    return c >= 0x80;
                 })) {
-                std::string narrow;
-                std::ranges::transform(wide, std::back_inserter(narrow), [](wchar_t c) {
-                    return static_cast<char>(c);
-                });
-                names.insert(folded(narrow));
+                beyondAscii = true;
+                break;
             }
+            std::string narrow;
+            std::ranges::transform(wide, std::back_inserter(narrow), [](wchar_t c) {
+                return static_cast<char>(c);
+            });
+            names.insert(folded(narrow));
         } while (::FindNextFileW(search, &found) != 0);
-        if (::GetLastError() == ERROR_NO_MORE_FILES) {
+        if (!beyondAscii && ::GetLastError() == ERROR_NO_MORE_FILES) {
             directory.names = std::move(names);
         } else {
             directory.unlisted = true;

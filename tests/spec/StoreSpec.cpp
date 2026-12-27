@@ -1194,6 +1194,13 @@ const speclab::Register listings{
                       for (int i = 0; i < 6; ++i) {
                           checks.expect(asked.state(std::format("{}/absent/{}.h", base, i)).kind == PathState::Kind::absent, "a directory that is not there");
                       }
+                      // A name beyond ASCII in a directory, which a volume could take for one in ASCII.
+                      std::ofstream{sandbox.root / "include" / fs::path{u8"\u017f.h"}, std::ios::binary} << "\n";
+                      Listings again;
+                      for (const std::string_view name : {"x.h", "y.h", "z.h", "s.h", "s.h", "Present.h"}) {
+                          const auto path = std::format("{}/{}", base, name);
+                          checks.expect(again.state(path).kind == pathState(path).kind, path);
+                      }
                       const auto state = pathState(std::format("{}/Present.h", base));
                       checks.expect(state.kind == PathState::Kind::regular && state.size == 9, "size");
 #ifdef _WIN32
