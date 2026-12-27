@@ -16,6 +16,7 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - A miss of a source already compiled from another directory is counted as
   `compiled from another directory`, not as `no earlier entry for this object`, and `-s` names
   `CPPMCACHE_BASEDIR` when it is not set.
+- New: a unit that reads a binary file with `#embed` is cached.
 
 ## 0.8.0
 

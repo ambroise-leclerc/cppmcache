@@ -961,6 +961,66 @@ constexpr std::string_view hasIncludeName     = "__has_"
 constexpr std::string_view hasIncludeNextName = "__has_"
                                                 "include_next";
 
+// An `#embed` directive: the name it gives, with its quotes or angle brackets, and the directory of
+// the file that holds it.
+struct Embed {
+    fs::path    directory;
+    std::string written;
+};
+
+// The directories of `--embed-dir`, in the order of the command.
+std::vector<fs::path> embedDirectories(const Context& context) {
+    constexpr std::string_view option    = "--embed-dir";
+    const auto&                arguments = context.invocation.keyArguments;
+    std::vector<fs::path>      directories;
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        if (arguments[i].starts_with(std::string{option} + "=")) {
+            directories.push_back(absoluteNormal(context.cwd, arguments[i].substr(option.size() + 1)));
+        } else if (arguments[i] == option && i + 1 < arguments.size()) {
+            directories.push_back(absoluteNormal(context.cwd, arguments[++i]));
+        }
+    }
+    return directories;
+}
+
+// The files among `dependencies` that the directives of `embeds` name, and the places searched before
+// each, where a file would be read in its stead. A quoted name is looked for beside the file of the
+// directive, then in the directories of --embed-dir; a name in angle brackets in those alone.
+std::pair<std::set<fs::path>, std::vector<std::string>>
+embeddedFiles(const Context& context, std::span<const Embed> embeds, const std::set<fs::path>& dependencies) {
+    const std::vector<fs::path> directories = embedDirectories(context);
+    std::set<fs::path>          found;
+    std::vector<std::string>    earlier;
+    for (const auto& embed : embeds) {
+        if (embed.written.size() < 3) {
+            continue;
+        }
+        const fs::path        name{embed.written.substr(1, embed.written.size() - 2)};
+        std::vector<fs::path> places;
+        if (name.is_absolute()) {
+            places.push_back(name.lexically_normal());
+        } else {
+            if (embed.written.front() == '"') {
+                places.push_back((embed.directory / name).lexically_normal());
+            }
+            for (const auto& directory : directories) {
+                places.push_back((directory / name).lexically_normal());
+            }
+        }
+        const auto read = std::ranges::find_if(places, [&](const fs::path& place) {
+            return dependencies.contains(comparablePath(place));
+        });
+        if (read == places.end()) {
+            continue;
+        }
+        found.insert(comparablePath(*read));
+        for (auto place = places.begin(); place != read; ++place) {
+            earlier.push_back(place->generic_string());
+        }
+    }
+    return {std::move(found), std::move(earlier)};
+}
+
 // Whether `name` is a concatenation of `pieces`, each used any number of times.
 bool spelledByPieces(std::string_view name, const std::vector<std::string>& pieces) {
     std::vector<bool> reachable(name.size() + 1, false);
@@ -1089,13 +1149,21 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             }
         }
     };
+    std::vector<Embed>    embeds;
+    std::vector<fs::path> binaries;  // accepted if a `#embed` names them: they are then data
+    std::set<fs::path>    read;      // every file of `scanned`, as `embeddedFiles` compares them
     for (const auto& file : scanned) {
         const auto info = context.store.fileInfo(file);
         if (!info) {
             return refuse("unreadable dependency", file.generic_string());
         }
+        read.insert(comparablePath(file.lexically_normal()));
         if (info->binary) {
-            return refuse("binary dependency that is not a BMI", file.generic_string());
+            binaries.push_back(file);
+            continue;
+        }
+        for (const auto& written : info->embeds) {
+            embeds.push_back({file.parent_path(), written});
         }
         if (info->computedProbe) {
             return refuse("__has_include with a computed operand", file.generic_string());
@@ -1113,6 +1181,12 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             if (!std::ranges::contains(pieces, piece)) {
                 pieces.push_back(piece);
             }
+        }
+    }
+    const auto [embedded, embedPlaces] = embeddedFiles(context, embeds, read);
+    for (const auto& file : binaries) {
+        if (!embedded.contains(comparablePath(file.lexically_normal()))) {
+            return refuse("binary dependency that is not a BMI", file.generic_string());
         }
     }
     // A macro defined on the command line is read like a `#define` line of a file.
@@ -1170,6 +1244,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
         }
         candidates.push_back(candidate.generic_string());
     }
+    std::ranges::copy(embedPlaces, std::back_inserter(candidates));
     for (const auto& candidate : candidates) {
         if (watched != nullptr) {
             watched->emplace_back(candidate);

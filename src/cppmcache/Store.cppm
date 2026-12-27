@@ -420,6 +420,9 @@ struct FileInfo {
     std::vector<std::string> pastePieces;
     bool                     pasteJoin = false;
     bool                     binary    = false;  // the content holds a NUL byte, as a BMI does and a textual header does not
+    // The names of its `#embed` directives, each written with its quotes or angle brackets. The data
+    // they name is not preprocessed: it may hold anything.
+    std::vector<std::string> embeds;
     // The content has the assembler read another file (`.incbin`, `.include`), which no compiler
     // names in its dependency report.
     bool assemblerReads = false;
@@ -432,6 +435,7 @@ struct HeaderProbes {
     bool                     computed = false;
     bool                     joins    = false;
     std::vector<std::string> pieces;
+    std::vector<std::string> embeds;                  // see FileInfo::embeds
     bool                     timeMacros     = false;  // see FileInfo::timeMacros
     bool                     assemblerReads = false;  // see FileInfo::assemblerReads
 };
@@ -775,6 +779,12 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
         const bool             directive = !line.empty() && is(line[0], "#");
         const std::string_view name      = directive && line.size() > 1 && line[1].kind == Kind::identifier ? line[1].text : std::string_view{};
 
+        // `#embed "name"` or `#embed <name>`. A name given by a macro is not followed: the data it
+        // brings is then a binary file that no directive accounts for.
+        if (name == "embed" && line.size() > 2 && line[2].kind == Kind::headerName && !std::ranges::contains(probes.embeds, line[2].text)) {
+            probes.embeds.emplace_back(line[2].text);
+        }
+
         for (std::size_t k = 0; k < line.size(); ++k) {
             if (line[k].kind == Kind::identifier && timeMacroPiece(line[k].text)) {
                 probes.timeMacros = true;
@@ -906,6 +916,7 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
     info.quotedProbes   = std::move(probes.quoted);
     info.pasteJoin      = probes.joins;
     info.pastePieces    = std::move(probes.pieces);
+    info.embeds         = std::move(probes.embeds);
     info.timeMacros     = probes.timeMacros;
     info.assemblerReads = probes.assemblerReads;
     return info;
@@ -1624,11 +1635,12 @@ private:
     }
 
     // Record: 64 hexadecimal digits, a space, the time-macro flag, a space, the digest's size, a
-    // space, then the computed-probe, paste-join, binary and assembler flags; then one line per probed header
-    // name, prefixed with "n ", one per name tested in quotes, prefixed with "q ", and one per paste
-    // piece, prefixed with "p ".
+    // space, then the computed-probe, paste-join, binary and assembler flags and a `1` that dates the
+    // record from when `#embed` names were kept; then one line per probed header name, prefixed with
+    // "n ", one per name tested in quotes, prefixed with "q ", one per paste piece, prefixed with "p ",
+    // and one per `#embed` name, prefixed with "e ".
     void writeMemo(const fs::path& memo, const FileInfo& info) {
-        std::string record = std::format("{} {} {} {}{}{}{}",
+        std::string record = std::format("{} {} {} {}{}{}{}1",
                                          info.digest.hash,
                                          info.timeMacros ? '1' : '0',
                                          info.digest.size,
@@ -1645,6 +1657,9 @@ private:
         for (const auto& name : info.pastePieces) {
             record += "\np " + name;
         }
+        for (const auto& name : info.embeds) {
+            record += "\ne " + name;
+        }
         writeAtomic(memo, record);
     }
 
@@ -1660,7 +1675,7 @@ private:
         const std::string_view digits     = first.substr(67);
         const auto [sizeEnd, sizeError]   = std::from_chars(digits.data(), digits.data() + digits.size(), digestSize);
         const std::string_view rest       = digits.substr(static_cast<std::size_t>(sizeEnd - digits.data()));
-        if (sizeError != std::errc{} || rest.size() != 5 || rest[0] != ' ' || !std::ranges::all_of(rest.substr(1), [](char flag) {
+        if (sizeError != std::errc{} || rest.size() != 6 || rest[0] != ' ' || !std::ranges::all_of(rest.substr(1), [](char flag) {
                 return flag == '0' || flag == '1';
             })) {
             return std::nullopt;
@@ -1681,6 +1696,8 @@ private:
                     info.quotedProbes.emplace_back(text.substr(2));
                 } else if (text.starts_with("p ")) {
                     info.pastePieces.emplace_back(text.substr(2));
+                } else if (text.starts_with("e ")) {
+                    info.embeds.emplace_back(text.substr(2));
                 }
             }
         }

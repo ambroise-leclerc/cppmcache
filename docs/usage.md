@@ -253,6 +253,17 @@ Passed through: the options that write or read a file other than those (`--fix`,
 script, such as the one of Python's package, or that runs with `LD_PRELOAD` or `DYLD_INSERT_LIBRARIES`, and a compilation by MSVC or clang-cl. An analysis whose
 configuration has `ExtraArgs` runs and is not stored.
 
+## Data read with `#embed`
+
+A unit that reads a file with `#embed` is cached like any other, whatever the file holds: it is not
+preprocessed, so its digest says all there is to say. The directive has to name it as written,
+`#embed "shader.spv"` or `#embed <shader.spv>`. A file is also looked for where one of the same name
+would be read in its stead (beside the file of the directive for a quoted name, then in the
+directories of `--embed-dir`), so that a file which appears there is seen.
+
+A binary file that no such directive accounts for keeps its unit out of the cache: a textual header
+with a stray NUL byte, whose `__has_include` tests would go unseen, or data whose name a macro gives.
+
 ## Commands other than compilations
 
 Code generators, shader compilers and asset converters run again in every fresh build directory. When
@@ -1190,8 +1201,8 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
   another name (GoogleTest does: [#193](https://github.com/ambroise-leclerc/cppmcache/issues/193)) or
   spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
-  `-Xpreprocessor`, units that depend on a binary file other than a BMI, such as data read with
-  `#embed`, and linking.
+  `-Xpreprocessor`, units that depend on a binary file (one that holds a NUL byte) other than a BMI
+  or the data of a [`#embed`](#data-read-with-embed) directive, and linking.
 - With MSVC, `/Zi` and `/ZI` are not cached ([below](#msvc-debug-builds)). `/MP` is cached when the command has a single source, where it changes
   nothing; a command with several sources is passed through. A `/sourceDependencies` report the
   command asks for is read like the one cppmcache asks for otherwise, and written on a hit, with
