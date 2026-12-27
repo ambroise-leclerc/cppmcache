@@ -8,13 +8,18 @@
 #   cmake -DSOURCE_DIR=<repository> -DCPPMCACHE=<exe> -DCOMPILER=<compiler> -DGENERATOR=<generator>
 #         -DWORK_DIR=<directory> -P ReleaseFile.cmake
 #
-# Skipped (77) on a platform that has no release.
+# Skipped (77) on a platform that has no release, and with a generator that takes no compiler launcher.
 
 foreach(required SOURCE_DIR CPPMCACHE COMPILER GENERATOR WORK_DIR)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "${required} must be defined")
     endif()
 endforeach()
+
+if(GENERATOR MATCHES "^(Visual Studio|Xcode)")
+    message(STATUS "the ${GENERATOR} generator takes no compiler launcher: skipped")
+    cmake_language(EXIT 77)
+endif()
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 cmake_host_system_information(RESULT processor QUERY OS_PLATFORM)
