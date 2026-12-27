@@ -423,6 +423,8 @@ struct FileInfo {
     // The names of its `#embed` directives, each written with its quotes or angle brackets. The data
     // they name is not preprocessed: it may hold anything.
     std::vector<std::string> embeds;
+    // It calls `__has_embed`, whose answer depends on files that no dependency file names.
+    bool testsEmbed = false;
     // The content has the assembler read another file (`.incbin`, `.include`), which no compiler
     // names in its dependency report.
     bool assemblerReads = false;
@@ -436,6 +438,7 @@ struct HeaderProbes {
     bool                     joins    = false;
     std::vector<std::string> pieces;
     std::vector<std::string> embeds;                  // see FileInfo::embeds
+    bool                     testsEmbed     = false;  // see FileInfo::testsEmbed
     bool                     timeMacros     = false;  // see FileInfo::timeMacros
     bool                     assemblerReads = false;  // see FileInfo::assemblerReads
 };
@@ -786,6 +789,16 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
         }
 
         for (std::size_t k = 0; k < line.size(); ++k) {
+            // `#ifdef __has_embed` only asks whether the operator exists.
+            if (line[k].kind == Kind::identifier && line[k].text == "__has_embed") {
+                const bool asked = (k == 2
+                                    && (name == "ifdef" || name == "ifndef" || name == "elifdef" || name == "elifndef" || name == "define" || name == "undef"))
+                                   || (k >= 1 && is(line[k - 1], "defined")) || (k >= 2 && is(line[k - 1], "(") && is(line[k - 2], "defined"));
+                probes.testsEmbed = probes.testsEmbed || !asked;
+            }
+        }
+
+        for (std::size_t k = 0; k < line.size(); ++k) {
             if (line[k].kind == Kind::identifier && timeMacroPiece(line[k].text)) {
                 probes.timeMacros = true;
             }
@@ -917,6 +930,7 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
     info.pasteJoin      = probes.joins;
     info.pastePieces    = std::move(probes.pieces);
     info.embeds         = std::move(probes.embeds);
+    info.testsEmbed     = probes.testsEmbed;
     info.timeMacros     = probes.timeMacros;
     info.assemblerReads = probes.assemblerReads;
     return info;
@@ -1660,6 +1674,9 @@ private:
         for (const auto& name : info.embeds) {
             record += "\ne " + name;
         }
+        if (info.testsEmbed) {
+            record += "\nt";
+        }
         writeAtomic(memo, record);
     }
 
@@ -1698,6 +1715,8 @@ private:
                     info.pastePieces.emplace_back(text.substr(2));
                 } else if (text.starts_with("e ")) {
                     info.embeds.emplace_back(text.substr(2));
+                } else if (text == "t") {
+                    info.testsEmbed = true;
                 }
             }
         }

@@ -359,6 +359,9 @@ const speclab::Register embedNames{"Storage: the names of #embed directives are 
                                                      Checks                         checks;
                                                      checks.expect(first && first->embeds == expected, "scanned");
                                                      checks.expect(memo && memo->embeds == expected, "memoised");
+                                                     checks.expect(!first->testsEmbed && scanHeaderProbes("#if __has_embed(\"a\")\n#endif\n").testsEmbed
+                                                                       && !scanHeaderProbes("#ifdef __has_embed\n#endif\n").testsEmbed,
+                                                                   "a call of __has_embed is told from a question about it");
                                                      checks.raise();
                                                  })
                                            .Execute();

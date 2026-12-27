@@ -81,6 +81,18 @@ build(uncached)
 file(WRITE "${WORK_DIR}/src/unit.cpp" "#define NAME \"b.bin\"\nextern const unsigned char data[];\nconst unsigned char data[] = {\n#embed NAME\n};\n")
 build(uncached)
 
+# A header that an inactive directive also names is still read as a header: what it tests is seen.
+file(WRITE "${WORK_DIR}/src/unit.cpp" "#include \"Probing.h\"\n#if 0\n#embed \"Probing.h\"\n#endif\nint unit() { return probed(); }\n")
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/Probing.h" DESTINATION "${WORK_DIR}/src")
+build(miss)
+build(hit)
+file(WRITE "${WORK_DIR}/src/appears.h" "\n")
+build(miss)
+
+# Whether a file can be embedded depends on files that no dependency file names.
+file(WRITE "${WORK_DIR}/src/unit.cpp" "#if __has_embed(\"optional.bin\")\nint unit() { return 1; }\n#else\nint unit() { return 0; }\n#endif\n")
+build(uncached)
+
 message(STATUS "3. a quoted name found through --embed-dir: a file beside the source would be embedded instead")
 configure_file("${WORK_DIR}/one.bin" "${WORK_DIR}/second/d.bin" COPYONLY)
 unit("#embed \"d.bin\"")
