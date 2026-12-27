@@ -543,16 +543,21 @@ def cold_regression(report: dict) -> str | None:
 
     A missing measurement is a reason too: the check cannot pass without being made.
 
-    It is slower when its median exceeds ccache's by more than the wider of the two ranges, and by
-    more than 2 % of ccache's median: a smaller difference is within what the rounds spread, and a
-    few rounds on a shared runner understate that spread."""
+    It is slower when its median exceeds ccache's by more than the widest of the ranges, that of the
+    build with no launcher included, and by more than 2 % of ccache's median: a smaller difference is
+    within what the rounds spread, and a few rounds on a shared runner understate that spread. The
+    build with no launcher counts because it shows the noise of the machine alone."""
     results = report["results"]
     ccache, cppmcache = results.get("ccache", {}).get("cold"), results.get("cppmcache", {}).get("cold")
     if not ccache or ccache.get("failed"):
         return "no clean build with an empty cache through ccache to compare with"
     if not cppmcache or cppmcache.get("failed"):
         return "no clean build with an empty cache through cppmcache"
-    tolerance = max(ccache["max"] - ccache["min"], cppmcache["max"] - cppmcache["min"], 0.02 * ccache["median"])
+    measured = [ccache, cppmcache]
+    none = results.get("none", {}).get("cold")
+    if none and not none.get("failed"):
+        measured.append(none)
+    tolerance = max(0.02 * ccache["median"], *(cold["max"] - cold["min"] for cold in measured))
     excess = cppmcache["median"] - ccache["median"]
     if excess <= tolerance:
         return None

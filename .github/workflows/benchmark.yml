@@ -3,7 +3,7 @@ name: Benchmark
 # Builds this repository with no launcher, with ccache and with cppmcache, three rounds of every
 # scenario, on each platform, and publishes the table with the median and range of each cell.
 # --check-cold fails a job if a clean build with an empty cache is slower through cppmcache than
-# through ccache, beyond the spread of the rounds and 2 % of the time. --profile adds where
+# through ccache, beyond the spread of the rounds, with or without a launcher, and 2 % of the time. --profile adds where
 # cppmcache's own time went, which is how the Windows hits are profiled.
 # tools/publish_measurements.py copies these reports into the README.
 #

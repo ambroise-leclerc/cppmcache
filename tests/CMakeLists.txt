@@ -337,6 +337,13 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(integration.prune-action PROPERTIES LABELS "integration;action")
 endif()
 
+# What `tools/compare_caches.py --check-cold` calls a regression, on reports of the Benchmark workflow.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME integration.check-cold
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/CheckCold.py ${PROJECT_SOURCE_DIR}/tools)
+    set_tests_properties(integration.check-cold PROPERTIES LABELS "integration;tools")
+endif()
+
 # What the setup action tries again when it downloads, against a server that fails as told.
 if(Python3_Interpreter_FOUND AND NOT CMAKE_HOST_WIN32)
     add_test(NAME integration.download
