@@ -20,6 +20,7 @@ add_executable(cppmcache_spec
     spec/HashSpec.cpp
     spec/ExplainSpec.cpp
     spec/MacrosSpec.cpp
+    spec/CommentsSpec.cpp
     spec/ProtoSpec.cpp
     spec/DriverSpec.cpp
     spec/TidySpec.cpp
@@ -286,6 +287,16 @@ add_test(NAME integration.ignore-macros
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-ignore-macros
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/IgnoreMacros.cmake)
 set_tests_properties(integration.ignore-macros PROPERTIES LABELS "integration;robustness")
+
+# CPPMCACHE_IGNORE_COMMENTS: a header whose comments alone changed, no line moving, is a hit.
+add_test(NAME integration.ignore-comments
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-ignore-comments
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/IgnoreComments.cmake)
+set_tests_properties(integration.ignore-comments PROPERTIES LABELS "integration;robustness")
 
 # A miss says what changed since the last entry of its object.
 add_test(NAME integration.explain

@@ -8,6 +8,7 @@ export module cppmcache.cache;
 
 import std;
 import cppmcache.args;
+import cppmcache.comments;
 import cppmcache.driver;
 import cppmcache.explain;
 import cppmcache.files;
@@ -23,6 +24,8 @@ import cppmcache.tidy;
 
 namespace fs = std::filesystem;
 
+using namespace std::string_view_literals;
+
 export namespace cppmcache {
 
 // A manifest entry describes a set of inputs already encountered for a given manifest key.
@@ -32,7 +35,10 @@ struct ManifestEntry {
         Digest      digest;
         // Known only through an imported BMI, which records its path: the compiler reads it there
         // without any search, so that nothing can shadow it, and tests nothing in it.
-        bool        recordedByBmi                                    = false;
+        bool recordedByBmi = false;
+        // The digest of its code without the comments that end a line, where CPPMCACHE_IGNORE_COMMENTS is
+        // set and the unit allows it: a header with this digest is as good as the one read.
+        std::string code{};
         friend bool operator==(const Dependency&, const Dependency&) = default;
     };
     struct Import {
@@ -74,6 +80,9 @@ std::string encodeManifest(const std::vector<ManifestEntry>& entries) {
             item.bytes(1, dependency.path);
             item.message(2, encodeDigest(dependency.digest));
             item.varint(3, dependency.recordedByBmi ? 1 : 0);
+            if (!dependency.code.empty()) {
+                item.bytes(4, dependency.code);
+            }
             writer.message(1, item.take());
         }
         for (const auto& import : entry.imports) {
@@ -156,6 +165,7 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
                 continue;
             }
             std::string text;
+            std::string code;
             Digest      digest;
             bool        flag = false;
             ProtoReader item{field->data};
@@ -170,6 +180,8 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
                     }
                 } else if (part->number == 3 && part->wire == 0) {
                     flag = part->value != 0;
+                } else if (part->number == 4 && part->wire == 2) {
+                    code = part->data;
                 }
             }
             valid = valid && item.ok();
@@ -178,7 +190,7 @@ std::vector<ManifestEntry> decodeManifest(std::string_view encoded) {
             } else if (field->number == 8) {
                 entry.configurations.emplace_back(std::move(text), std::move(digest));
             } else if (field->number == 1) {
-                entry.dependencies.push_back({std::move(text), std::move(digest), flag});
+                entry.dependencies.push_back({std::move(text), std::move(digest), flag, std::move(code)});
             } else if (field->number == 2) {
                 entry.imports.push_back({std::move(text), std::move(digest), flag});
             }
@@ -333,6 +345,8 @@ struct Context {
     // The macros that the command defines and that can be left out of its key, with the digest of their
     // definitions: those of CPPMCACHE_IGNORE_MACROS, and those that hold a path of the project.
     std::map<std::string, Digest> ignorable{};
+    // CPPMCACHE_IGNORE_COMMENTS is set, and nothing in the command has the comments of a header matter.
+    bool codeOnly = false;
     // The output that a matching entry holds and that could not be written, which makes the call a miss.
     std::string unrestored{};
     // Where the time of the call went, phase by phase, for the log.
@@ -1533,6 +1547,9 @@ std::string placesKey(Context& context, const ManifestEntry& entry) {
 std::optional<std::string> stateKey(const Context& context, const ManifestEntry& entry, std::string_view places) {
     KeyHasher key;
     key.field("cppmcache-state-1").field(places);
+    if (context.codeOnly) {
+        key.field("code");
+    }
     for (const auto& dependency : entry.dependencies) {
         // As the digest is asked for: `..` after a symbolic link is taken for what it is written as.
         const PathState state = pathState(dependency.path.contains("..") ? absoluteNormal(context.cwd, dependency.path).string() : dependency.path);
@@ -1653,6 +1670,36 @@ void rememberState(Context& context, const ManifestEntry& entry, std::string_vie
     }
 }
 
+// The digest of the code of a header, without the comments that end a line. Empty if they cannot be told
+// from the code, or if the file is no longer the one `info` describes.
+std::string codeDigest(Context& context, const fs::path& header, const FileInfo& info) {
+    if (info.binary) {
+        return {};
+    }
+    const std::string key = digestOf("cppmcache-code-1\n" + info.digest.hash).hash;
+    if (auto known = context.store.searchPathGet(key)) {
+        return *known == "none" ? std::string{} : *known;
+    }
+    const auto content = readFile(header);
+    if (!content || digestOf(*content) != info.digest) {
+        return {};
+    }
+    const auto        code   = withoutTrailingComments(*content);
+    const std::string digest = code ? digestOf(*code).hash : std::string{};
+    context.store.searchPathPut(key, digest.empty() ? "none" : digest);
+    return digest;
+}
+
+// Whether a file is the one an entry was made with, or, where that is allowed, has the same code.
+bool sameInput(Context& context, const ManifestEntry::Dependency& dependency) {
+    const fs::path file = absoluteNormal(context.cwd, dependency.path);
+    const auto     info = context.store.fileInfo(file);
+    if (!info) {
+        return false;
+    }
+    return info->digest == dependency.digest || (context.codeOnly && !dependency.code.empty() && codeDigest(context, file, *info) == dependency.code);
+}
+
 // Files the places that presentShadows() worked out, if the contents it read are those of the entry. Not for
 // a command that may use a precompiled header: the compiler picks one in a directory at such a place, which
 // presentShadows() refuses.
@@ -1660,8 +1707,7 @@ void rememberPlaces(Context& context, const ManifestEntry& entry, const std::str
     const auto source = context.store.fileInfo(context.sourceAbsolute);
     if (!source || source->digest != context.sourceDigest || !precompiledHeaderCandidates(context).empty()
         || !std::ranges::all_of(entry.dependencies, [&](const auto& dependency) {
-               const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
-               return info && info->digest == dependency.digest;
+               return sameInput(context, dependency);
            })) {
         return;
     }
@@ -1697,8 +1743,7 @@ bool entryMatches(Context& context, const ManifestEntry& entry) {
     // Once the files were found in this state, they are not looked at one by one.
     const bool same = context.store.inputsGet(*state).has_value();
     for (const auto& dependency : same ? std::span<const ManifestEntry::Dependency>{} : std::span{entry.dependencies}) {
-        const auto info = context.store.fileInfo(absoluteNormal(context.cwd, dependency.path));
-        if (!info || info->digest != dependency.digest) {
+        if (!sameInput(context, dependency)) {
             return false;
         }
     }
@@ -2073,17 +2118,95 @@ bool recordsMacros(const Context& context) {
     });
 }
 
-// Whether the compilation writes or reads something that holds macros, which then stay in its key.
-bool holdsMacros(const Context& context) {
+// Whether the compilation writes or reads a file that holds what other units declare, or is an analysis.
+bool sharesDeclarations(const Context& context) {
     const Invocation& invocation = context.invocation;
     return !invocation.moduleOutput.empty() || invocation.precompile || invocation.headerUnit || invocation.moduleOnly || invocation.writesPrecompiledHeader
            || invocation.createsMsvcPch || invocation.usesMsvcPch || invocation.sourceIsBmi || !invocation.unnamedModuleFiles.empty()
-           || !invocation.includedPrecompiledHeaders.empty() || context.tidy()
-           || std::ranges::any_of(context.modules.files,
-                                  [](const auto& module) {
-                                      return isHeaderUnitName(module.first);
-                                  })
-           || recordsMacros(context);
+           || !invocation.includedPrecompiledHeaders.empty() || context.tidy() || std::ranges::any_of(context.modules.files, [](const auto& module) {
+                  return isHeaderUnitName(module.first);
+              });
+}
+
+// Whether the compilation writes or reads something that holds macros, which then stay in its key.
+bool holdsMacros(const Context& context) {
+    return sharesDeclarations(context) || recordsMacros(context);
+}
+
+// Whether the comments of a header can change nothing in the outputs, as long as no token moves. They do
+// where a digest of the file is recorded (CodeView, the DWARF of Clang), where a coverage mapping or a
+// warning looks at them, in a file that other compilers read, and where an option hands the text to
+// something else. withoutTrailingComments() reads C++14 and later.
+bool commentsLeaveNoTrace(const Context& context) {
+    const auto& arguments = context.invocation.keyArguments;
+    // A precompiled header may stand in for a header named by -include, and is refused once one of the
+    // headers it was made from changes.
+    if (sharesDeclarations(context) || !context.invocation.forcedIncludes.empty() || context.invocation.scan != Scan::none || context.invocation.trigraphs
+        || (context.kind != CompilerKind::gcc && (requestsDebugInformation(arguments) || recordsMacros(context)))) {
+        return false;
+    }
+    const std::string extension = fs::path{context.invocation.source}.extension().string();
+    if (extension == ".c" || extension == ".i" || extension == ".ii") {
+        return false;
+    }
+    constexpr std::array refused{"-C"sv,
+                                 "/TC"sv,
+                                 "/Tc"sv,
+                                 "/analyze"sv,
+                                 "-analyze"sv,
+                                 "-gcodeview"sv,
+                                 "-fcoverage"sv,
+                                 "-fplugin"sv,
+                                 "-Xclang"sv,
+                                 "-mllvm"sv,
+                                 "-ansi"sv,
+                                 "-Wdocumentation"sv,
+                                 "-Weverything"sv,
+                                 "-Wimplicit-fallthrough=1"sv,
+                                 "-Wtrailing-whitespace"sv,
+                                 "-Wleading-whitespace"sv};
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const std::string& argument = arguments[i];
+        const auto         begins   = [&](std::string_view prefix) {
+            return argument.starts_with(prefix);
+        };
+        // `-x c++` is what some build tools write for any source.
+        if (std::ranges::any_of(refused, begins) || (begins("-x") && (argument != "-x" || i + 1 == arguments.size() || arguments[i + 1] != "c++"))) {
+            return false;
+        }
+        for (const std::string_view prefix : {"-std=", "--std="}) {
+            if (argument.starts_with(prefix)) {
+                const std::string_view standard = std::string_view{argument}.substr(prefix.size());
+                const auto             cxx      = standard.find("++");
+                if (cxx == std::string_view::npos || std::ranges::contains(std::array<std::string_view, 4>{"98", "03", "0x", "11"}, standard.substr(cxx + 2))) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// Whether a compiler said something beyond the name of the source, which MSVC always prints: a diagnostic
+// could quote a comment.
+bool saidSomething(CompilerKind kind, std::string_view output, std::string_view errors) {
+    if (!msvcSyntax(kind)) {
+        return !output.empty() || !errors.empty();
+    }
+    // Every message has a code, `C4100:` or `D9002 :`, in any language; clang-cl writes `warning:`.
+    for (const std::string_view text : {output, errors}) {
+        if (text.contains("warning:")) {
+            return true;
+        }
+        for (std::size_t at = 0; at + 6 < text.size(); ++at) {
+            if (text[at] == ' ' && (text[at + 1] == 'C' || text[at + 1] == 'D') && std::ranges::all_of(text.substr(at + 2, 4), [](char c) {
+                    return c >= '0' && c <= '9';
+                })) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // The macros of the command that can be left out of its key: those of CPPMCACHE_IGNORE_MACROS and, when
@@ -3052,6 +3175,19 @@ int compileAndStore(Context& context) {
         }
     }
 
+    const bool precompiled = std::ranges::any_of(entry.dependencies, [](const auto& dependency) {
+        return dependency.path.ends_with(".gch") || dependency.path.ends_with(".pch");
+    });
+    if (context.codeOnly && entry.provides.empty() && !precompiled && !saidSomething(context.kind, standardOutput, standardError)) {
+        for (auto& dependency : entry.dependencies) {
+            const fs::path file = absoluteNormal(context.cwd, dependency.path);
+            const auto     info = store.fileInfo(file);
+            if (info && info->digest == dependency.digest && !dependency.recordedByBmi) {
+                dependency.code = codeDigest(context, file, *info);
+            }
+        }
+    }
+
     // Before the manifest changes: the entry last stored for this object is read from it.
     const KeyRecord record = keyRecord(context, entry);
     const Reason    missed = missReason(context, record, entry);
@@ -3718,6 +3854,7 @@ int runCompiler(const Config& environmentConfig, const std::vector<std::string>&
     // Those macros leave the command: an entry holds those its unit uses (usedMacros). The names
     // that left it stay in the key.
     context.ignorable = ignorableMacros(context);
+    context.codeOnly  = config.ignoreComments && commentsLeaveNoTrace(context);
     std::vector<std::string> ignored;
     std::string              ignoredNames;
     for (const auto& [name, definition] : context.ignorable) {

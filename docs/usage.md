@@ -333,6 +333,36 @@ a module unit records its definitions, so its importers can miss when it is comp
 value: keep the macro off the units that provide modules. Reserved names (`_X…`, `…__…`) and `NDEBUG`
 cannot be listed.
 
+## Headers of which only comments changed
+
+An edit to the comments of a header used everywhere compiles everything again. With
+
+```sh
+export CPPMCACHE_IGNORE_COMMENTS=1
+```
+
+a unit still hits when the only differences in the headers it reads are comments that nothing follows on
+their last line, and empty lines at the end of a file. A comment may be reworded, removed, or added beside
+code or in place of an empty line. The object restored is the one the compiler would have written: **an edit
+that moves a line of code is a miss**, since `__LINE__`, `std::source_location` and debug information record
+the lines.
+
+It is off by default because it trusts cppmcache to tell comments from code, where a digest trusts nothing.
+It changes nothing in these cases, where comments matter or could:
+
+- the source itself: any edit of it is a miss;
+- with Clang, `-g`, and with MSVC and clang-cl, `/Z7` and `/Zi`: the debug information holds a digest of each
+  file. That of GCC holds none;
+- a unit that provides a module, or writes or uses a precompiled header or a header unit, and any command
+  with `-include`, which may use one;
+- C, and C++ before C++14;
+- a coverage mapping, `-Wdocumentation`, `-Weverything`, `-Wimplicit-fallthrough=1`, `-Wtrailing-whitespace`,
+  `-Wleading-whitespace`, `/analyze`, `-Xclang`, `-mllvm` and plug-ins;
+- a unit whose compilation printed a warning, which may quote a comment;
+- a comment that holds `fall`, as `// fall through` silences a warning, `/*`, or characters beyond ASCII: it
+  counts as code;
+- a header with a trigraph, a line spliced inside a word, or an apostrophe left open in text that `#if` skips.
+
 ## Settings of one compilation
 
 A setting can be written in front of the compiler, `key=value`, as with ccache. It is how a
@@ -348,6 +378,7 @@ set(CMAKE_CXX_COMPILER_LAUNCHER cppmcache "basedir=${CMAKE_SOURCE_DIR}")
 | `basedir`             | `CPPMCACHE_BASEDIR` ([sharing between locations](#sharing-a-cache-between-locations)) |
 | `compilercheck`       | `CPPMCACHE_COMPILERCHECK`                                                   |
 | `disable`             | `CPPMCACHE_DISABLE`                                                         |
+| `ignore_comments`     | `CPPMCACHE_IGNORE_COMMENTS` ([comments](#headers-of-which-only-comments-changed)) |
 | `ignore_macros`       | `CPPMCACHE_IGNORE_MACROS` ([macros](#macros-that-change-with-every-commit)) |
 | `log`                 | `CPPMCACHE_LOG`                                                             |
 | `recache`             | `CPPMCACHE_RECACHE`                                                         |
