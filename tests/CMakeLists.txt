@@ -158,6 +158,16 @@ add_test(NAME integration.unusable-cache
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Unusable.cmake)
 set_tests_properties(integration.unusable-cache PROPERTIES LABELS "integration;robustness")
 
+# Outputs whose path or name is close to the longest that the system takes.
+add_test(NAME integration.long-path
+    COMMAND ${CMAKE_COMMAND}
+        -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+        -DCOMPILER=${CMAKE_CXX_COMPILER}
+        -DFAMILY=${relocation_family}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-long-path
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/LongPath.cmake)
+set_tests_properties(integration.long-path PROPERTIES LABELS "integration;robustness")
+
 # The assembler's directives that read a file no dependency report names, with the compilers of GNU's
 # command line.
 if(NOT relocation_family STREQUAL "msvc" AND NOT CMAKE_HOST_WIN32)

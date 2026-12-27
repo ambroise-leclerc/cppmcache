@@ -93,8 +93,7 @@ struct SetAside {
             return true;
         }
         static std::mt19937_64 random{std::random_device{}()};
-        fs::path               aside = path;
-        aside                       += std::format(".cppmcache-{:016x}", random());
+        const fs::path         aside = siblingPath(path, std::format(".cppmcache-{:016x}", random()));
         fs::rename(path, aside, error);
         if (error) {
             return false;

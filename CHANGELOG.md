@@ -35,6 +35,12 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   upgrade compiles everything again: they were stored without watching what `#embed` and `__has_embed`
   look for.
 
+- Fixed: on Windows, an object whose path has 227 characters or more was compiled at every build, because
+  the temporary file of its restoration did not fit in the 260 that the system allows. Elsewhere, so was
+  one whose name has more than 222 bytes.
+- An output that a hit could not write gives its own reason, `an output could not be restored`, with its
+  path. It was reported as `the entry was evicted`.
+
 ## 0.8.0
 
 - New: `cppmcache run` caches a command whose inputs and outputs are declared. Such calls are counted

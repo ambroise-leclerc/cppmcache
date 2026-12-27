@@ -1072,8 +1072,8 @@ differs is its reason: no earlier entry for the object; the same source compiled
 directory (below); the compiler; an option added, removed or
 changed, by its name (`-DNAME`, or `/DNAME` with MSVC, for a macro, whose value is never shown); the order of the options;
 an environment variable or the working directory; the source; a header, then the BMI of an imported
-module, by its name; the set of headers or modules read; a header that could shadow another; or the
-entry was evicted. The log gives the name of the file or module concerned at the end of the `miss`
+module, by its name; the set of headers or modules read; a header that could shadow another; an output
+that could not be restored although the entry matched; or the entry was evicted. The log gives the name of the file or module concerned at the end of the `miss`
 line. A chain of misses has one root: hundreds of "the BMI of an imported module changed" lead to
 the one unit whose option changed. A cache that was just restored from another branch explains its
 misses against what that branch last stored.

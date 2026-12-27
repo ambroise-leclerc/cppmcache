@@ -1176,6 +1176,8 @@ public:
         if (destination.has_parent_path()) {
             fs::create_directories(destination.parent_path(), error);
         }
+        // Not longer than the compiler could write, but the temporary name beside it may be.
+        const fs::path target    = extendedPath(destination);
         const fs::path temporary = siblingTemporary(destination);
         const bool     plain     = fs::is_regular_file(casPath(digest), error);
         if (plain) {
@@ -1223,7 +1225,7 @@ public:
         }
         // The copy keeps the blob's date: the restored file must look freshly produced.
         fs::last_write_time(temporary, fs::file_time_type::clock::now(), error);
-        fs::rename(temporary, destination, error);
+        fs::rename(temporary, target, error);
         if (error) {
             fs::remove(temporary, error);
             return false;
@@ -1820,9 +1822,7 @@ private:
     }
 
     static fs::path siblingTemporary(const fs::path& destination) {
-        fs::path temporary = destination;
-        temporary         += ".tmp." + uniqueName();
-        return temporary;
+        return siblingPath(destination, ".tmp." + uniqueName());
     }
 
     // Writes a file of the store, and counts what it adds to the size of the cache. The count is
