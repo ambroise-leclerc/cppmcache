@@ -235,4 +235,11 @@ if(NOT status EQUAL 2 OR NOT errors MATCHES "unknown setting sloppiness .*basedi
     message(FATAL_ERROR "an unknown setting (status ${status}): ${errors}")
 endif()
 
+foreach(misspelt BASEDIR CPPMCACHE_BASEDIR ignore-macros)
+    cppmcache(ARGS "${misspelt}=x" "${COMPILER}" ${compile_arguments})
+    if(NOT status EQUAL 2 OR NOT errors MATCHES "unknown setting ${misspelt} ")
+        message(FATAL_ERROR "the misspelt setting ${misspelt} (status ${status}): ${errors}")
+    endif()
+endforeach()
+
 message(STATUS "settings integration test (${FAMILY}) passed")
