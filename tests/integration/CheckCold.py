@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Ambroise Leclerc
 """What `compare_caches.py --check-cold` calls a regression, and what it takes for noise; how it reads
-sccache's counters and joins the rounds of several reports.
+sccache's counters and joins the rounds of several reports; which entries of the GitHub Actions cache
+`actions_cache_trial.py` takes for those of its run, and deletes.
 
 Run as: CheckCold.py <directory of compare_caches.py>
 """
@@ -11,7 +12,8 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
-import compare_caches  # noqa: E402  (found through the path above)
+import actions_cache_trial  # noqa: E402  (found through the path above)
+import compare_caches  # noqa: E402
 
 
 def regression(**launchers):
@@ -67,4 +69,11 @@ for other in (report(1.0, "another"), dict(report(1.0), platform="another"), few
     except ValueError:
         continue
     check(False, "reports of two different measurements are joined")
+
+# The version is what GitHub gave for an entry of that run.
+entry = {"key": "sccache/d/e/2/de28", "version": "5eba86a2a3908aea4b779daf9b55c8ea7dd54d03eae20fbc3b07b0dc42bd477e"}
+check(actions_cache_trial.of_run(entry, "52192501458"), "an entry of sccache is not known as the run's")
+check(not actions_cache_trial.of_run(entry, "52192501459"), "an entry of another run would be deleted")
+check(actions_cache_trial.of_run({"key": "trial-7-base", "version": ""}, "7"), "a directory is not known as the run's")
+check(not actions_cache_trial.of_run({"key": "trial-71-base", "version": ""}, "7"), "the directory of another run would be deleted")
 print("CheckCold.py: passed")

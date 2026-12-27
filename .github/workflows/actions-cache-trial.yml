@@ -1,0 +1,163 @@
+name: Trial of the GitHub Actions cache
+
+# One push of a trial that the Benchmark workflow runs when asked to (#204): what each push restores, compiles
+# and stores on a runner that starts with nothing, through sccache, which keeps one entry per object in the
+# GitHub Actions cache, and through cppmcache, whose directory actions/cache keeps as one entry. The project
+# is WebFront, with the options of its own pull requests on Windows.
+#
+# The settings of cppmcache are those of the setup action. The action itself is not used: its keys
+# tell apart the runs of a workflow, not the jobs of one run, which are the pushes here.
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: base, push-1 or push-2 (tools/actions_cache_trial.py)
+        type: string
+        required: true
+      tools:
+        description: JSON list of the caches to try
+        type: string
+        required: true
+      webfront-ref:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CMAKE_VERSION: "4.3.6"
+
+jobs:
+  push:
+    name: ${{ matrix.tool }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(inputs.tools) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      TRIAL_STAGE: ${{ inputs.stage }}
+      TRIAL_TOOL: ${{ matrix.tool }}
+      CPM_SOURCE_CACHE: ${{ github.workspace }}/cpm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout WebFront
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BareNative/WebFront
+          ref: ${{ inputs.webfront-ref }}
+          path: webfront
+          persist-credentials: false
+
+      - name: Install pinned CMake
+        uses: jwlawson/actions-setup-cmake@0d6a7d60b009d01c9e7523be22153ff8f19460d3 # v2.2.0
+        with:
+          cmake-version: ${{ env.CMAKE_VERSION }}
+
+      - name: Install Ninja
+        run: choco install ninja --no-progress -y
+
+      - name: Set up the MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+
+      # It also gives sccache the address and the token of the cache service.
+      - name: Install sccache
+        if: matrix.tool == 'sccache'
+        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+        with:
+          version: v0.23.0
+          disable_annotations: true
+
+      - name: Let sccache use the GitHub Actions cache
+        if: matrix.tool == 'sccache'
+        run: |
+          {
+            echo "SCCACHE_GHA_ENABLED=true"
+            echo "SCCACHE_GHA_VERSION=trial-${GITHUB_RUN_ID}"
+            echo "TRIAL_LAUNCHER=sccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Build cppmcache
+        if: matrix.tool != 'sccache'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl -DCPPMCACHE_BUILD_TESTS=OFF
+          cmake --build build --target cppmcache
+          mkdir -p "${RUNNER_TEMP}/cppmcache-cache"
+          launcher="$(cygpath -m "${PWD}/build/cppmcache.exe")"
+          {
+            echo "TRIAL_LAUNCHER=${launcher}"
+            echo "TRIAL_CPPMCACHE=${launcher}"
+            echo "CPPMCACHE_DIR=$(cygpath -m "${RUNNER_TEMP}/cppmcache-cache")"
+            echo "CPPMCACHE_BASEDIR=${GITHUB_WORKSPACE}"
+            echo "CPPMCACHE_COMPILERCHECK=content"
+            echo "CPPMCACHE_COMPRESSION=zstd"
+            echo "CPPMCACHE_MAXSIZE=1G"
+          } >> "$GITHUB_ENV"
+
+      - name: Change the sources as this push does
+        run: python tools/actions_cache_trial.py edit "$TRIAL_STAGE" webfront
+
+      - name: Configure WebFront
+        run: |
+          cmake -S webfront -B webfront/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl \
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=${TRIAL_LAUNCHER}" -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            -DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_MSVC_ANALYZE=OFF \
+            -DWEBFRONT_TEST_UNITY_BATCH=4 -DWEBFRONT_TEST_REPRODUCIBILITY=OFF \
+            "-DCMAKE_CXX_FLAGS_RELEASE=-Od -Ob0 -DNDEBUG -wd4702"
+
+      - name: Note the time
+        run: echo "TRIAL_RESTORE_START=$(date +%s.%N)" >> "$GITHUB_ENV"
+
+      # The most recent directory, or the one that the default branch saved.
+      - name: Restore the directory of cppmcache
+        if: matrix.tool != 'sccache'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cppmcache-cache
+          key: trial-${{ github.run_id }}-${{ matrix.tool == 'directory-base-only' && 'base' || inputs.stage }}
+          restore-keys: trial-${{ github.run_id }}-
+
+      - name: Note the time
+        run: echo "TRIAL_RESTORE_END=$(date +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: Reset the counters
+        run: '"$TRIAL_LAUNCHER" --zero-stats'
+
+      - name: Build WebFront
+        run: |
+          echo "TRIAL_BUILD_START=$(date +%s.%N)" >> "$GITHUB_ENV"
+          cmake --build webfront/build --target tests --parallel 4
+          echo "TRIAL_BUILD_END=$(date +%s.%N)" >> "$GITHUB_ENV"
+          "$TRIAL_LAUNCHER" --show-stats
+          echo "TRIAL_SAVE_START=$(date +%s.%N)" >> "$GITHUB_ENV"
+
+      - name: Save the directory of cppmcache
+        if: matrix.tool == 'directory'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cppmcache-cache
+          key: trial-${{ github.run_id }}-${{ inputs.stage }}
+
+      - name: Write down what was measured
+        run: |
+          export TRIAL_SAVE_END="$(date +%s.%N)"
+          python tools/actions_cache_trial.py result "trial-${TRIAL_TOOL}-${TRIAL_STAGE}.json"
+
+      - name: Upload it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: actions-cache-trial-${{ matrix.tool }}-${{ inputs.stage }}
+          path: trial-*.json
+          if-no-files-found: error
