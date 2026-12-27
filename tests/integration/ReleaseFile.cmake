@@ -50,6 +50,7 @@ set(version "${CMAKE_MATCH_1}")
 # The archive, laid out as tools/package_release.py lays it out.
 set(name "cppmcache-${version}-${platform}")
 file(COPY "${CPPMCACHE}" DESTINATION "${WORK_DIR}/staging/${name}/bin" USE_SOURCE_PERMISSIONS)
+file(COPY "${SOURCE_DIR}/cmake/CppmcacheScan.cmake" DESTINATION "${WORK_DIR}/staging/${name}/cmake")
 file(MAKE_DIRECTORY "${WORK_DIR}/dist")
 if(extension STREQUAL "zip")
     set(format --format=zip)
@@ -119,7 +120,7 @@ foreach(build one two)
         math(EXPR downloads "${downloads} + 1")
     endif()
     file(READ "${WORK_DIR}/${build}/launcher.txt" launcher)
-    if(NOT launcher MATCHES "downloads/${name}-[0-9a-f]+/${name}/bin/cppmcache${exe}$")
+    if(NOT launcher MATCHES "downloads/${name}-[0-9a-f]+/${name}/bin/cppmcache${exe};basedir=${WORK_DIR}/project$")
         message(FATAL_ERROR "the launcher is '${launcher}':\n${output}")
     endif()
     execute_process(COMMAND ${ENVIRONMENT} "${CMAKE_COMMAND}" --build "${WORK_DIR}/${build}"
@@ -179,5 +180,62 @@ string(REPLACE "/dist" "/altered" altered "${url}")
 configure(altered status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${altered}")
 if(status EQUAL 0 OR NOT output MATCHES "nothing of it is run")
     message(FATAL_ERROR "an altered archive must stop the configuration:\n${output}")
+endif()
+message(STATUS "5. given by CMAKE_PROJECT_TOP_LEVEL_INCLUDES: a second build directory is served, `std` with it")
+# `import std;` where a plain compiler name is enough for it; elsewhere a unit without it.
+set(modules OFF)
+if(RUN_STD AND GENERATOR MATCHES "Ninja")
+    set(modules ON)
+endif()
+set(gate "")
+if(CMAKE_VERSION VERSION_LESS "4.3")
+    set(gate "d0edc3af-4c50-42ea-a356-e2862fe7a444")
+elseif(CMAKE_VERSION VERSION_LESS "4.4")
+    set(gate "451f2fe2-a8a2-47c3-bc32-94786d8fc91b")
+elseif(CMAKE_VERSION VERSION_LESS "4.5")
+    set(gate "f35a9ac6-8463-4d38-8eec-5d6008153e7d")
+endif()
+if(modules)
+    file(WRITE "${WORK_DIR}/std/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 4.0.3)\n"
+        "set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD \"${gate}\")\n"
+        "set(CMAKE_CXX_EXTENSIONS OFF)\n"
+        "project(consumer LANGUAGES CXX)\n"
+        "set(CMAKE_CXX_STANDARD 23)\n"
+        "set(CMAKE_CXX_MODULE_STD ON)\n"
+        "add_executable(app main.cpp)\n"
+        "target_sources(app PRIVATE FILE_SET CXX_MODULES FILES name.cppm)\n")
+    file(WRITE "${WORK_DIR}/std/name.cppm" "export module name;\nimport std;\nexport std::string name() { return \"cached\"; }\n")
+    file(WRITE "${WORK_DIR}/std/main.cpp" "import name;\nimport std;\nint main() { std::println(\"{}\", name()); }\n")
+else()
+    file(WRITE "${WORK_DIR}/std/CMakeLists.txt"
+        "cmake_minimum_required(VERSION 4.0.3)\nproject(consumer LANGUAGES CXX)\nadd_executable(app main.cpp)\n")
+    file(WRITE "${WORK_DIR}/std/main.cpp" "int main() { return 0; }\n")
+endif()
+foreach(build one two)
+    foreach(step
+            "-S;${WORK_DIR}/std;-B;${WORK_DIR}/std/build-${build};-G;${GENERATOR};-DCMAKE_CXX_COMPILER=${COMPILER};-DCMAKE_BUILD_TYPE=Release;-DCMAKE_EXE_LINKER_FLAGS=${LINK_FLAGS};-DCMAKE_PROJECT_TOP_LEVEL_INCLUDES=${WORK_DIR}/cppmcache-release.cmake;-DCPPMCACHE_PREFER_INSTALLED=OFF;-DCPPMCACHE_SCANS=ON;-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/downloads"
+            "--build;${WORK_DIR}/std/build-${build}")
+        execute_process(COMMAND ${ENVIRONMENT} "CPPMCACHE_LOG=${WORK_DIR}/${build}.log" "${CMAKE_COMMAND}" ${step}
+            RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+        if(NOT status EQUAL 0)
+            message(FATAL_ERROR "the build failed:\n${output}")
+        endif()
+    endforeach()
+endforeach()
+file(STRINGS "${WORK_DIR}/two.log" missed REGEX "\tmiss\t")
+file(STRINGS "${WORK_DIR}/two.log" served REGEX "\thit\t")
+# A scan records paths as they are given: it is shared by builds of one location only.
+list(FILTER missed EXCLUDE REGEX "\tmiss\t[^\t]*\\.ddi\\.i\t")
+if(missed OR NOT served)
+    file(READ "${WORK_DIR}/two.log" calls)
+    message(FATAL_ERROR "the second build directory must be served from the cache:\n${calls}")
+endif()
+if(modules)
+    file(STRINGS "${WORK_DIR}/two.log" std REGEX "\thit\t.*std")
+    if(NOT std)
+        file(READ "${WORK_DIR}/two.log" calls)
+        message(FATAL_ERROR "`std` must be served from the cache:\n${calls}")
+    endif()
 endif()
 message(STATUS "release file integration test passed")
