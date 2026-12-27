@@ -1008,7 +1008,8 @@ what a cache counted under that name is still counted.
 ### Why a compilation missed
 
 A miss is compared with the last entry stored for the same object file, and the first thing that
-differs is its reason: no earlier entry for the object; the compiler; an option added, removed or
+differs is its reason: no earlier entry for the object; the same source compiled from another
+directory (below); the compiler; an option added, removed or
 changed, by its name (`-DNAME`, or `/DNAME` with MSVC, for a macro, whose value is never shown); the order of the options;
 an environment variable or the working directory; the source; a header, then the BMI of an imported
 module, by its name; the set of headers or modules read; a header that could shadow another; or the
@@ -1016,6 +1017,12 @@ entry was evicted. The log gives the name of the file or module concerned at the
 line. A chain of misses has one root: hundreds of "the BMI of an imported module changed" lead to
 the one unit whose option changed. A cache that was just restored from another branch explains its
 misses against what that branch last stored.
+
+**Compiled from another directory.** Without `CPPMCACHE_BASEDIR`, a second build directory or
+checkout shares nothing, and has no entry of its own for its objects. When the same source was
+compiled into an object of the same name, from the working directory, by the same compiler with the
+same options, the reason says so and the log names that directory; `cppmcache -s` then adds a line
+that names the variable. See [Sharing a cache between locations](#sharing-a-cache-between-locations).
 
 ## Reading the log
 

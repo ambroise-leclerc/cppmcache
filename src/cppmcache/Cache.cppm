@@ -1859,6 +1859,7 @@ KeyRecord keyRecord(const Context& context, const ManifestEntry& entry) {
     }
     record.options     = namedOptions(withoutDefinitions(context.invocation.keyArguments, ignored, msvcSyntax(context.kind)), msvcSyntax(context.kind));
     record.source      = context.sourceDigest.hash;
+    record.directory   = context.cwd.generic_string();
     record.manifestKey = context.manifestKey;
     record.entry       = digestOf(encodeManifest({entry})).hash;
     return record;
@@ -1872,6 +1873,29 @@ std::string recordName(const Context& context) {
     // The scan of a unit and its compilation share the object, and nothing else.
     const std::string scan = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
     return digestOf(scan + context.storedPath(absoluteNormal(context.cwd, output).generic_string())).hash;
+}
+
+// Where the record of this source and object is filed for all directories: by the path of the object
+// from the working directory and the source, so that a build in another directory finds it.
+std::string elsewhereName(const Context& context) {
+    const Invocation& invocation = context.invocation;
+    const std::string output = !invocation.object.empty() ? invocation.object : !invocation.moduleOutput.empty() ? invocation.moduleOutput : invocation.source;
+    const std::string scan   = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
+    const fs::path    absolute = absoluteNormal(context.cwd, output);
+    const fs::path    relative = absolute.lexically_relative(context.cwd);
+    return digestOf(std::format("elsewhere:{}{}\n{}", scan, (relative.empty() ? absolute.filename() : relative).generic_string(), context.sourceDigest.hash))
+        .hash;
+}
+
+// The directory this source was compiled from into an object of the same name, with the same compiler
+// and options, when it is not this one. Nothing otherwise.
+std::optional<std::string> compiledElsewhere(Context& context, const KeyRecord& current) {
+    const auto other = decodeRecord(context.store.lastGet(elsewhereName(context)).value_or(""));
+    if (!other || other->directory.empty() || other->directory == current.directory || other->compiler != current.compiler || other->format != current.format
+        || !sameOptionNames(other->options, current.options)) {
+        return std::nullopt;
+    }
+    return other->directory;
 }
 
 // What differs between the entry last stored for an object, `before`, and the one of this
@@ -1949,6 +1973,9 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
     }
     const auto before = decodeRecord(context.store.lastGet(recordName(context)).value_or(""));
     if (!before) {
+        if (const auto directory = compiledElsewhere(context, current)) {
+            return {"compiled from another directory", *directory};
+        }
         return {"no earlier entry for this object"};
     }
     if (before->compiler != current.compiler) {
@@ -2685,6 +2712,7 @@ int compileAndStore(Context& context) {
     }
     store.manifestPut(context.manifestKey, encodeManifest(entries));
     store.lastPut(recordName(context), encodeRecord(record));
+    store.lastPut(elsewhereName(context), encodeRecord(record));
     context.phase("store");
     if (context.remote != nullptr && !context.config.remoteReadOnly) {
         upload(context, entries, actionDigest, result);

@@ -19,13 +19,14 @@ export namespace cppmcache {
 using NamedDigest = std::pair<std::string, std::string>;
 
 struct KeyRecord {
-    std::string              compiler;  // identity of the compiler
-    std::string              format;    // version of the format of the keys
-    std::vector<NamedDigest> platform;  // what else the key holds, environment variables included
-    std::vector<NamedDigest> options;   // in the order of the command
-    std::string              source;    // digest of the source
+    std::string              compiler;   // identity of the compiler
+    std::string              format;     // version of the format of the keys
+    std::vector<NamedDigest> platform;   // what else the key holds, environment variables included
+    std::vector<NamedDigest> options;    // in the order of the command
+    std::string              source;     // digest of the source
     std::string              manifestKey;
-    std::string              entry;     // digest of the manifest entry that was stored
+    std::string              entry;      // digest of the manifest entry that was stored
+    std::string              directory;  // working directory of the compilation
 };
 
 std::string shortDigest(std::string_view value) {
@@ -142,6 +143,21 @@ std::optional<std::pair<std::string, std::string>> firstDifference(std::span<con
     return std::nullopt;
 }
 
+// Whether two commands give the same options, whatever their values: the paths that a command names
+// can differ from one directory to another, an option that one command has and the other has not is
+// another difference.
+bool sameOptionNames(std::span<const NamedDigest> left, std::span<const NamedDigest> right) {
+    const auto names = [](std::span<const NamedDigest> options) {
+        std::vector<std::string_view> result;
+        for (const auto& option : options) {
+            result.emplace_back(option.first);
+        }
+        std::ranges::sort(result);
+        return result;
+    };
+    return names(left) == names(right);
+}
+
 std::string encodeRecord(const KeyRecord& record) {
     const auto item = [](const NamedDigest& named) {
         ProtoWriter writer;
@@ -161,6 +177,7 @@ std::string encodeRecord(const KeyRecord& record) {
     writer.bytes(5, record.source);
     writer.bytes(6, record.manifestKey);
     writer.bytes(7, record.entry);
+    writer.bytes(8, record.directory);
     return writer.take();
 }
 
@@ -195,6 +212,8 @@ std::optional<KeyRecord> decodeRecord(std::string_view encoded) {
             record.manifestKey = field->data;
         } else if (field->number == 7) {
             record.entry = field->data;
+        } else if (field->number == 8) {
+            record.directory = field->data;
         }
     }
     // The key names a file of the store: anything else than a digest is refused.
