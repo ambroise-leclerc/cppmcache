@@ -72,12 +72,18 @@ for example:
 
 ```sh
 curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v0.8.0/cppmcache-0.8.0-linux-x86_64.tar.gz | tar xz
+export CPPMCACHE_BASEDIR=$PWD     # share between build directories and checkouts: the project's root
 cmake -S . -B build -G Ninja \
     -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-0.8.0-linux-x86_64/bin/cppmcache
 cmake --build build
 ```
 
-Delete `build`, configure and build again: the second build comes from the cache.
+Delete `build`, configure and build again: the second build comes from the cache. So does a build in
+another directory beside it, `build-debug` with the same options for instance, because
+`CPPMCACHE_BASEDIR` makes the paths under the project relative. **Without it, a build directory of
+another name, or another checkout, shares nothing**: the working directory and every absolute path
+are part of the key ([details](docs/usage.md#sharing-a-cache-between-locations)). The variable must
+be set for the builds, not only at configure time.
 
 ### From source, inside your own build
 
@@ -102,8 +108,9 @@ because the BMI did not change and 124 of them are hits. Those are medians of 3 
 ([table](docs/measurements.md#mdux)).
 
 The Benchmark workflow measures cppmcache's own build every week, on each platform. This is a
-rebuild from an empty build directory with a populated cache — a fresh CI job, a new build
-directory, a branch switch:
+rebuild from an empty build directory with a populated cache — a fresh CI job, a build directory
+made again, a branch switch. A build directory of another name and another checkout get the same only
+with `CPPMCACHE_BASEDIR` set ([quick start](#on-your-machine); the setup action sets it):
 
 <!-- measurements:gain:begin -->
 | Project and compiler | No cache | ccache | cppmcache | Gain |
