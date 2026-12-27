@@ -59,7 +59,8 @@ void usage() {
     std::println("  cppmcache -c | --cleanup        evicts the least recently used entries if the cache");
     std::println("                                  exceeds CPPMCACHE_MAXSIZE");
     std::println("  cppmcache -C | --clear          empties the cache");
-    std::println("  cppmcache --version             shows the version");
+    std::println("  cppmcache -V | --version        shows the version");
+    std::println("  cppmcache -h | --help           shows this text");
     std::println("");
     std::println("Environment:");
     std::println("  CPPMCACHE_DIR                   cache directory");

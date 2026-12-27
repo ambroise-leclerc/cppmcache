@@ -33,6 +33,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 | `cache-key`      | empty                      | text added to the key of the saved cache                       |
 | `base-directory` | the workspace              | sets `CPPMCACHE_BASEDIR`; empty leaves relocation off          |
 | `remote`         | empty                      | sets `CPPMCACHE_REMOTE`                                        |
+| `token`          | the token of the job       | looks up the latest release and reads the attestation          |
 
 It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
 `CPPMCACHE_COMPILERCHECK=content` for the following steps. Its outputs are `version`, `path`,
@@ -122,7 +123,8 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
             unused-days: 14     # optional: the last cache of a compiler no longer used goes too
   ```
 
-  `dry-run: true` lists what it would delete.
+  `dry-run: true` lists what it would delete, and `token` replaces the token of the job, which must
+  have the permission above.
 - **The key** names the operating system, the architecture and the compiler: its name and a digest
   of the first line it prints for `--version` (for `cl`, of its banner), so that two compilers on
   one runner do not share a cache, and an upgrade of the compiler starts a new one. Without
@@ -196,7 +198,7 @@ export PATH="$HOME/cppmcache-links:$PATH"
 
 Under any name that does not start with `cppmcache`, every argument is the compiler's, `-c` and `-C`
 included, and the compiler is the next program of that name in the `PATH` that is not cppmcache. If
-there is none, the command fails. The settings are those of the environment variables. To manage the
+there is none, the command fails with 127. The settings are those of the environment variables. To manage the
 cache, call cppmcache by its own name.
 
 ## Scans for module dependencies
@@ -280,8 +282,8 @@ directory: one that updates a file in place cannot be cached. `CPPMCACHE_RECACHE
 cache out, and the remote cache is used as for compilations. A command that cannot be cached, a missing
 input for instance, is run and counted as passed through.
 
-`--check` runs the command even when its result is cached, and fails if an output differs from the
-cached one: it shows a command that is not deterministic, or an input that was forgotten. It can only
+`--check` runs the command even when its result is cached, and fails with 1 if an output differs from
+the cached one: it shows a command that is not deterministic, or an input that was forgotten. It can only
 show what differs on the machine and at the time it runs. Do not replay a step whose execution is the
 point, such as a verification that serves as evidence.
 
@@ -971,6 +973,11 @@ added. A program should ignore the names it does not know.
 | `evicted_current_build` | of the results evicted, those the build in progress had stored or used |
 | `stats_zeroed`     | when the counters were last reset, in seconds since 1970; 0 if never (not a counter) |
 
+Then come the reasons, one line each: `miss:<reason>`, `passthrough:<reason>` or `uncacheable:<reason>`, followed by
+the count. A reason is a short phrase without file names, such as `unsupported option -fprofile-*`;
+the file concerned, if any, is in the log. Before version 0.3, `passthrough` was named `bypass`;
+what a cache counted under that name is still counted.
+
 ### Why a compilation missed
 
 A miss is compared with the last entry stored for the same object file, and the first thing that
@@ -983,11 +990,6 @@ line. A chain of misses has one root: hundreds of "the BMI of an imported module
 the one unit whose option changed. A cache that was just restored from another branch explains its
 misses against what that branch last stored.
 
-Then come the reasons, one line each: `miss:<reason>`, `passthrough:<reason>` or `uncacheable:<reason>`, followed by
-the count. A reason is a short phrase without file names, such as `unsupported option -fprofile-*`;
-the file concerned, if any, is in the log. Before version 0.3, `passthrough` was named `bypass`;
-what a cache counted under that name is still counted.
-
 ## Reading the log
 
 `CPPMCACHE_LOG=<file>` makes every call append one tab-separated line to that file: the time the call
@@ -999,9 +1001,11 @@ object file, the reason or the digest of the action, then where the time went, i
 ```
 
 A `remote error` line is written for every failed request to the remote cache, and a `damaged blob`
-line for every blob of the local cache that was found damaged and removed (the call goes on, and has
-its own line). A command passed
-through is logged after the compiler has run, with its time under `compile`.
+line for every blob of the local cache that was found damaged and removed. An `evicted` line says that
+a call made room in the cache, and a `config warning` line that a setting cannot be read. In all four
+cases the call goes on, and has its own line. `cppmcache run --check` logs `check passed` or
+`check failed` where it had a result to compare with. A command passed through is logged after the
+compiler has run, with its time under `compile`.
 
 | Phase     | What it covers                                                                  |
 |-----------|---------------------------------------------------------------------------------|
@@ -1033,18 +1037,30 @@ is used, by a warning on the standard error.
   and what the default means (not the number: the default size of the cache may change, that it is
   bounded may not).
 - The command line: `-s`/`--show-stats`, `--print-stats`, `--show-config`, `-z`/`--zero-stats`,
-  `-c`/`--cleanup`, `-C`/`--clear`, `--version`, and `[key=value...] <compiler> [arguments...]`.
-- The exit codes: that of the compiler when cppmcache compiles or passes a command through, 2 for an
-  option that does not exist, 1 for a cleanup that another process is doing and for an error of
-  cppmcache's own. A build that the compiler alone would pass is never made to fail by the cache.
-- The inputs and the outputs of the setup action (`action.yml`).
+  `-c`/`--cleanup`, `-C`/`--clear`, `-V`/`--version`, `-h`/`--help`,
+  `[key=value...] <compiler> [arguments...]`, where the compiler may be clang-tidy, and
+  `run [options] -- <command> [arguments...]` with its options `--input`, `--input-list`, `--output`,
+  `--env` and `--check`. A program whose name starts with `cppmcache` is cppmcache; under any other
+  name it [stands for the compiler](#under-the-name-of-the-compiler) of that name.
+- What `run` [puts in the key and restores](#commands-other-than-compilations): what is declared, and
+  nothing that is guessed.
+- The exit codes: that of the compiler or of the command when cppmcache runs it or passes it through;
+  2 for an option that does not exist and for a `run` that is not well formed; 127 when cppmcache
+  stands for a compiler that the `PATH` does not hold; 1 for a cleanup that another process is doing,
+  for a `run --check` that finds a difference and for an error of cppmcache's own. A build that the
+  compiler alone would pass is never made to fail by the cache.
+- The inputs and the outputs of the setup action (`action.yml`), and the inputs of the save and prune
+  actions (`save/action.yml`, `prune/action.yml`).
 - The names of `--print-stats`, which are listed [above](#reading-the-statistics): none is renamed
   or removed, others may be added, so a program ignores the names it does not know.
 - A line of `CPPMCACHE_LOG`: the order of its fields, the words that name an outcome, and the names
   of the phases of [the log](#reading-the-log). A field may be added at the end, and a phase or an
   outcome may be added; none changes meaning.
 - `cppmcache_enable()`, and the CMake options of a cppmcache that is imported: `CPPMCACHE_BUILD_TESTS`,
-  `CPPMCACHE_INSTALL`, `CPPMCACHE_REMOTE`, `CPPMCACHE_TLS`.
+  `CPPMCACHE_INSTALL`, `CPPMCACHE_REMOTE` (build the client of the remote cache, `ON` or `OFF`: not the
+  URL, which only the environment variable of the same name gives), `CPPMCACHE_TLS`.
+- `cmake/CppmcacheScan.cmake`, its place in the repository included, and the variable
+  `CPPMCACHE_EXECUTABLE` that it reads.
 
 **Not stable.**
 
@@ -1055,6 +1071,9 @@ is used, by a warning on the standard error.
   wording of the reasons of a passthrough or an uncacheable compilation (the names of the outcomes
   are stable, the reasons that follow `miss:`, `passthrough:` and `uncacheable:` in `--print-stats` are not).
 - The C++ modules of `src/`: cppmcache is a program, and is not meant to be linked.
+- The CMake options that serve to develop and package cppmcache: `CPPMCACHE_SANITIZE`,
+  `CPPMCACHE_FUZZ`, `CPPMCACHE_GLIBC_COMPAT`; and the variables that the actions and cppmcache itself
+  set for their own use, such as `CPPMCACHE_SAVE_KEY`, `CPPMCACHE_SETUP_*` and `CPPMCACHE_LINK`.
 - The way a key is made: what is hashed, in which order, so which compilations share an entry. An
   improvement of the key can make entries that used to be shared distinct.
 

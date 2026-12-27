@@ -351,6 +351,13 @@ if(Python3_Interpreter_FOUND AND NOT CMAKE_HOST_WIN32)
     set_tests_properties(integration.download PROPERTIES LABELS "integration;action")
 endif()
 
+# The stable interfaces of docs/usage.md are those of the program and of the actions.
+if(Python3_Interpreter_FOUND)
+    add_test(NAME integration.interfaces
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/Interfaces.py ${PROJECT_SOURCE_DIR} $<TARGET_FILE:cppmcache>)
+    set_tests_properties(integration.interfaces PROPERTIES LABELS "integration;cli")
+endif()
+
 # A release candidate: its version in CMakeLists.txt, and what the setup action installs while it is out.
 if(Python3_Interpreter_FOUND AND NOT CMAKE_HOST_WIN32)
     add_test(NAME integration.release-candidate
