@@ -257,10 +257,10 @@ The full description is in [docs/design.md](docs/design.md).
   ([details](docs/design.md#early-cutoff-and-source-locations)).
 - With Clang, modules are not shared between checkouts at different paths: a Clang BMI records the
   absolute paths of its sources ([details](docs/usage.md#known-limitations)).
-- With GCC and `import std;`, use CMake 4.3 or later. Earlier versions do not pass the `std` module
-  through the launcher ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338),
-  [workaround](docs/usage.md#caching-the-std-module-with-gcc)), and name its BMI after the build
-  directory, so that checkouts share next to nothing
+- With GCC and `import std;`, CMake 4.3 and 4.4 pass the `std` module through the launcher. Up to 4.2,
+  and again in 4.5, they do not ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338)):
+  use the [workaround](docs/usage.md#caching-the-std-module-with-gcc). Up to 4.2 the BMI is also named
+  after the build directory, so that checkouts share next to nothing
   ([details](docs/usage.md#gcc-checkouts-and-the-version-of-cmake)).
 - With GCC, a module that imports other modules and is listed in several targets is compiled once
   per target: its BMI records where the BMIs it imports are ([why](docs/usage.md#a-module-in-several-targets)).
@@ -274,7 +274,8 @@ The complete list is in [docs/usage.md](docs/usage.md#known-limitations).
 ## Building from source
 
 cppmcache is itself written with C++23 modules and `import std;`. It needs CMake 4.0.3 to 4.4, Ninja,
-and GCC 16.1, Clang 20+ with libc++, or MSVC 19.40+.
+and GCC 16.1, Clang 20+ with libc++, or MSVC 19.40+. CMake 4.5 builds it without its tests
+(`-DCPPMCACHE_BUILD_TESTS=OFF`), which SpecLab has not qualified there.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++

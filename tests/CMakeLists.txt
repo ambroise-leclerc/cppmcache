@@ -319,6 +319,18 @@ if(NOT relocation_family STREQUAL "msvc")
     set_tests_properties(integration.embed PROPERTIES LABELS "integration;shadow" SKIP_RETURN_CODE 77)
 endif()
 
+# `import std;` through CMake: `std` is a hit from an empty build directory.
+if(relocation_family STREQUAL "gcc" AND CMAKE_GENERATOR MATCHES "Ninja")
+    add_test(NAME integration.std-module
+        COMMAND ${CMAKE_COMMAND}
+            -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+            -DCOMPILER=${CMAKE_CXX_COMPILER}
+            -DLINK_FLAGS=${CMAKE_EXE_LINKER_FLAGS}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-std-module
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/StdModule.cmake)
+    set_tests_properties(integration.std-module PROPERTIES LABELS "integration;gcc")
+endif()
+
 # A toolchain file given as a relative path is resolved here, as CMake resolved it: the nested
 # build is configured from another directory.
 set(consumer_toolchain "${CMAKE_TOOLCHAIN_FILE}")

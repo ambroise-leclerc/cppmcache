@@ -417,7 +417,7 @@ that CPM fetches were at another path.
   which had neither zstd nor that refusal, rebuilt in 0.7 to 1.8 s
   ([run 46272711849](https://github.com/ambroise-leclerc/cppmcache/actions/runs/46272711849)).
 - **A second checkout with GCC** depends on the version of CMake: the workflow uses 4.3.6, and up to
-  4.2 nearly every unit misses ([usage.md](usage.md#gcc-checkouts-and-the-version-of-cmake)).
+  4.2 nearly every unit misses (4.5 shares them again, with the workaround for `std`) ([usage.md](usage.md#gcc-checkouts-and-the-version-of-cmake)).
 - **An empty cache with GCC.** The `--check-cold` test passed in the run above, 87.3 s with cppmcache
   against 88.8 s with ccache. It had failed the day before, in
   [run 49212732620](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49212732620): 76.8 s

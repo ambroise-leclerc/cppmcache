@@ -411,6 +411,7 @@ the hash can depend on where the checkout is:
 | up to 4.2 | not shared: `std` is an imported target, and the hash is that of the absolute build directory | not shared, for the same reason |
 | 4.3 | shared: `std` is compiled by an ordinary target | not shared |
 | 4.4 | shared | shared, when the package is installed at the same path: the directory has a number instead of a hash |
+| 4.5 | shared, with [the workaround](#caching-the-std-module-with-gcc): the directory has a number instead of a hash | not measured |
 
 "Not shared" holds for every unit that imports such a module, directly or not: it misses in the
 second checkout, and is compiled. Rebuilding in the same checkout is not affected.
@@ -608,15 +609,16 @@ cppmcache_enable(my_library my_executable)
 depend on the tool, so it is built before the first cached compilation. An imported cppmcache
 builds no tests, installs nothing and leaves the importing project's settings alone. Because it is
 written with `import std;`, the importing project must open CMake's gate for it, by setting
-`CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` before its own `project()` call.
+`CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` before its own `project()` call (up to CMake 4.4: 4.5 has no
+gate).
 
 ## Caching the `std` module with GCC
 
 With Clang and MSVC, CMake builds the `std` module in a target of its own, which uses the compiler
-launcher like any other, and CMake 4.3 and later do so with GCC too. With GCC, CMake up to 4.2
-declares `std` as an imported target, whose BMI is compiled
-for its consumers by a target CMake synthesises (`__CMAKE__CXX23@synth_<hash>`), with
-`-fmodule-only`. The Ninja generator never applies the launcher to those compilations:
+launcher like any other, and CMake 4.3 and 4.4 do so with GCC too. With GCC, CMake up to 4.2,
+and 4.5 again, declares `std` as an imported target, whose BMI is compiled for its consumers by a
+target CMake synthesises (`__CMAKE__CXX23@synth_<hash>`, or `@cmake_cxx_std@synth_<number>` with
+4.5), with `-fmodule-only`. The Ninja generator never applies the launcher to those compilations:
 `cmNinjaTargetGenerator::WriteCxxModuleBmiBuildStatement()` does not set the `LAUNCHER` variable
 the rule expects, up to CMake's current development branch
 ([CMake issue 28338](https://gitlab.kitware.com/cmake/cmake/-/work_items/28338)). With every version of CMake, the
@@ -1151,6 +1153,8 @@ it, under "Unreleased", and the release moves it under its version.
 
 cppmcache is itself written with C++23 modules and `import std;`, so it needs a recent toolchain:
 CMake 4.0.3 to 4.4, Ninja, and GCC 16.1, Clang 20 or later with libc++, or MSVC 19.40 or later.
+CMake 4.5 builds it without its tests (`-DCPPMCACHE_BUILD_TESTS=OFF`): SpecLab, which they are written
+with, has not qualified it.
 There are no CMake presets; the build is configured like any other CMake project.
 
 ```sh
