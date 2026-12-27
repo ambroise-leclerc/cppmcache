@@ -26,16 +26,68 @@ struct KeyRecord {
     std::string              source;    // digest of the source
     std::string              manifestKey;
     std::string              entry;     // digest of the manifest entry that was stored
+    std::string              shape;     // what the command says apart from its paths, not recorded
 };
 
 std::string shortDigest(std::string_view value) {
     return digestOf(value).hash.substr(0, 16);
 }
 
+// The options of a command as name and value. A macro is named with its option, `-DNAME`; an option
+// written `name=value` or followed by its value has the name alone. Arguments that are not options,
+// such as the source, are left out: they have their own place.
+std::vector<std::pair<std::string, std::string>> splitOptions(std::span<const std::string> arguments, bool msvc);
+
 // The options of a command as name and value, the value as a digest. A macro is named with its
 // option, `-DNAME`; an option written `name=value` or followed by its value has the name alone.
 // Arguments that are not options, such as the source, are left out: they have their own place.
 std::vector<NamedDigest> namedOptions(std::span<const std::string> arguments, bool msvc) {
+    std::vector<NamedDigest> options;
+    for (auto& [name, value] : splitOptions(arguments, msvc)) {
+        options.emplace_back(std::move(name), shortDigest(value));
+    }
+    return options;
+}
+
+// The options whose value names a file or a directory, which differs from one directory to another
+// even when it is written relative to the working directory.
+bool namesAPath(std::string_view name) {
+    static constexpr std::array<std::string_view, 20> options{
+        "-I", "-isystem", "-iquote",     "-idirafter", "-include",   "-imacros",    "-isysroot",   "--sysroot",       "-iframework", "-F",
+        "-B", "/I",       "/external:I", "/FI",        "/reference", "/headerUnit", "--embed-dir", "-fmodule-mapper", "-fdeps-file", "-fdeps-target"};
+    // A prefix map is written `-ffile-prefix-map=<directory>=<name>`.
+    return std::ranges::contains(options, name) || name.ends_with("-prefix-map");
+}
+
+// Whether a value, such as that of a macro, holds an absolute path: `SRC="/home/a/src"`. A slash
+// alone does not make one, as in `RATIO=1/2`.
+bool holdsAbsolutePath(std::string_view value) {
+    if (const auto equals = value.find('='); equals != std::string_view::npos) {
+        value.remove_prefix(equals + 1);
+    }
+    while (!value.empty() && (value.front() == '"' || value.front() == '\'' || value.front() == '\\')) {
+        value.remove_prefix(1);
+    }
+    return value.starts_with('/') || (value.size() > 2 && value[1] == ':' && (value[2] == '/' || value[2] == '\\'));
+}
+
+// What a command says apart from where its files are: its options in order, with their values,
+// except the paths.
+std::string commandShape(std::span<const std::string> arguments, bool msvc) {
+    std::string shape;
+    for (const auto& [name, value] : splitOptions(arguments, msvc)) {
+        // `-B/usr/lib` keeps the path in its name.
+        // `/external:I` is a name, `-B/usr/lib` a name and a path.
+        const std::string bare = namesAPath(name) || !name.starts_with("-B") ? name : std::string{"-B"};
+        shape                 += bare;
+        shape.push_back('\0');
+        shape += namesAPath(bare) || holdsAbsolutePath(value) ? std::string{"/"} : value;
+        shape.push_back('\0');
+    }
+    return shortDigest(shape);
+}
+
+std::vector<std::pair<std::string, std::string>> splitOptions(std::span<const std::string> arguments, bool msvc) {
     static const std::set<std::string_view> separateValue{"-I",
                                                           "-D",
                                                           "-U",
@@ -73,7 +125,7 @@ std::vector<NamedDigest> namedOptions(std::span<const std::string> arguments, bo
                                                           "/Tc"};
     // Options whose value is commonly joined to them, and is a path or a name that may vary.
     static constexpr std::array<std::string_view, 6> joined{"-isystem", "-iquote", "-idirafter", "-I", "/external:I", "/I"};
-    std::vector<NamedDigest>                         options;
+    std::vector<std::pair<std::string, std::string>> options;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         std::string_view argument = arguments[i];
         if (argument.empty() || !(argument.front() == '-' || (msvc && argument.front() == '/'))) {
@@ -108,7 +160,7 @@ std::vector<NamedDigest> namedOptions(std::span<const std::string> arguments, bo
                 }
             }
         }
-        options.emplace_back(std::move(name), shortDigest(value));
+        options.emplace_back(std::move(name), std::move(value));
     }
     return options;
 }

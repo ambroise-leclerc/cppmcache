@@ -1859,6 +1859,7 @@ KeyRecord keyRecord(const Context& context, const ManifestEntry& entry) {
     }
     record.options     = namedOptions(withoutDefinitions(context.invocation.keyArguments, ignored, msvcSyntax(context.kind)), msvcSyntax(context.kind));
     record.source      = context.sourceDigest.hash;
+    record.shape       = commandShape(withoutDefinitions(context.invocation.keyArguments, ignored, msvcSyntax(context.kind)), msvcSyntax(context.kind));
     record.manifestKey = context.manifestKey;
     record.entry       = digestOf(encodeManifest({entry})).hash;
     return record;
@@ -1872,6 +1873,37 @@ std::string recordName(const Context& context) {
     // The scan of a unit and its compilation share the object, and nothing else.
     const std::string scan = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
     return digestOf(scan + context.storedPath(absoluteNormal(context.cwd, output).generic_string())).hash;
+}
+
+// Where the working directory of a compilation is filed for all directories: by the path of the
+// object from the working directory, the source, the compiler and what the command says apart from its
+// paths, so that the same compilation from another directory finds it, and no other one does.
+std::string elsewhereName(const Context& context, const KeyRecord& record) {
+    const Invocation& invocation = context.invocation;
+    const std::string output = !invocation.object.empty() ? invocation.object : !invocation.moduleOutput.empty() ? invocation.moduleOutput : invocation.source;
+    const std::string scan   = invocation.scan == Scan::none ? "" : context.tidy() ? "tidy:" : "scan:";
+    const fs::path    absolute = absoluteNormal(context.cwd, output);
+    const fs::path    relative = absolute.lexically_relative(context.cwd);
+    // What else the key holds, the environment included, but not the working directory. A file of
+    // extra_files_to_hash is named by its path: its content alone is compared.
+    std::string platform;
+    for (const auto& [name, value] : record.platform) {
+        if (name != "cppmcache.cwd") {
+            platform += std::format("{}={}\n", name.starts_with("cppmcache.extra.") ? "cppmcache.extra" : name, value);
+        }
+    }
+    // The source by its place from the working directory: two files of one content are two sources.
+    const std::string source = absoluteNormal(context.cwd, context.invocation.source).lexically_relative(context.cwd).generic_string();
+    return digestOf(std::format("elsewhere:{}{}\n{}\n{}\n{}\n{}\n{}\n{}",
+                                scan,
+                                (relative.empty() ? absolute.filename() : relative).generic_string(),
+                                record.source,
+                                record.compiler,
+                                record.format,
+                                record.shape,
+                                platform,
+                                source))
+        .hash;
 }
 
 // What differs between the entry last stored for an object, `before`, and the one of this
@@ -1949,6 +1981,9 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
     }
     const auto before = decodeRecord(context.store.lastGet(recordName(context)).value_or(""));
     if (!before) {
+        if (const auto directory = context.store.lastGet(elsewhereName(context, current)); directory && *directory != context.cwd.generic_string()) {
+            return {"compiled from another directory", *directory};
+        }
         return {"no earlier entry for this object"};
     }
     if (before->compiler != current.compiler) {
@@ -2685,6 +2720,7 @@ int compileAndStore(Context& context) {
     }
     store.manifestPut(context.manifestKey, encodeManifest(entries));
     store.lastPut(recordName(context), encodeRecord(record));
+    store.lastPut(elsewhereName(context, record), context.cwd.generic_string());
     context.phase("store");
     if (context.remote != nullptr && !context.config.remoteReadOnly) {
         upload(context, entries, actionDigest, result);

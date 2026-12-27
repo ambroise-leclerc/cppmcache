@@ -13,6 +13,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   front of the compiler, `cppmcache basedir=/src/app g++ …`, and win over the environment.
 - Changed: a `key=value` in front of the compiler that is not a known setting now stops the call with
   exit code 2. It was accepted and ignored.
+- A miss of a source already compiled from another directory is counted as
+  `compiled from another directory`, not as `no earlier entry for this object`, and `-s` names
+  `CPPMCACHE_BASEDIR` when it is not set.
 
 ## 0.8.0
 

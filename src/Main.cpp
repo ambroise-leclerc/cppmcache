@@ -110,9 +110,10 @@ std::string mebibytes(std::uintmax_t bytes) {
     return std::format("{:.1f} MiB", static_cast<double>(bytes) / (1024.0 * 1024.0));
 }
 
-void showStats(const cppmcache::Store& store, std::uintmax_t maxSize) {
-    const auto hits   = store.counter("hit");
-    const auto misses = store.counter("miss");
+void showStats(const cppmcache::Store& store, const cppmcache::Config& config) {
+    const std::uintmax_t maxSize = config.maxSize;
+    const auto           hits    = store.counter("hit");
+    const auto           misses  = store.counter("miss");
     std::println("Cache directory: {}", store.root().string());
     if (const auto zeroed = store.countersZeroed()) {
         std::println("Counted since: {:%F %T} UTC", std::chrono::sys_seconds{std::chrono::seconds{*zeroed}});
@@ -158,6 +159,11 @@ void showStats(const cppmcache::Store& store, std::uintmax_t maxSize) {
                 others += count;
             }
             std::println("  {:<54} {:>8}", std::format("{} other reasons", reasons.size() - shown), others);
+        }
+        if (config.baseDirectory.empty() && std::ranges::any_of(reasons, [](const auto& reason) {
+                return reason.first == "compiled from another directory";
+            })) {
+            std::println("CPPMCACHE_BASEDIR is not set: builds in different directories share nothing (docs/usage.md, \"Sharing a cache between locations\")");
         }
     }
 }
@@ -230,7 +236,7 @@ int run(int argc, char** argv) {
         warnAboutSettings(config);
     }
     if (first == "-s" || first == "--show-stats") {
-        showStats(cppmcache::Store{config.directory}, config.maxSize);
+        showStats(cppmcache::Store{config.directory}, config);
         return 0;
     }
     if (first == "--print-stats") {
