@@ -442,7 +442,7 @@ struct HeaderProbes {
     bool                     joins    = false;
     std::vector<std::string> pieces;
     std::vector<std::string> embeds;                  // see FileInfo::embeds
-    bool                     untrackedEmbed = false;      // see FileInfo::untrackedEmbed
+    bool                     untrackedEmbed = false;  // see FileInfo::untrackedEmbed
     std::vector<std::string> aliases;                 // see FileInfo::aliases
     bool                     timeMacros     = false;  // see FileInfo::timeMacros
     bool                     assemblerReads = false;  // see FileInfo::assemblerReads
@@ -752,8 +752,13 @@ HeaderProbes scanHeaderProbes(std::string_view raw, std::span<const std::string>
     // `__has_embed`, split so that scanning this file finds nothing. A paste can build it too.
     constexpr std::string_view embedName = "__has_"
                                            "embed";
-    const auto                 piece     = [&](std::string_view name) {
-        const bool part = (nextName.contains(name) && name != operatorName && name != nextName) || (embedName.contains(name) && name != embedName);
+    // The parts of the operators' names, and of the other names of `__has_include`, which a paste
+    // can build too.
+    const auto piece = [&](std::string_view name) {
+        const bool part = (name != operatorName && name != nextName && nextName.contains(name)) || (name != embedName && embedName.contains(name))
+                          || std::ranges::any_of(aliases, [&](const std::string& alias) {
+                                 return name != alias && alias.contains(name);
+                             });
         if (!name.empty() && part && !std::ranges::contains(probes.pieces, name)) {
             probes.pieces.emplace_back(name);
         }
@@ -902,7 +907,10 @@ HeaderProbes scanHeaderProbes(std::string_view raw, std::span<const std::string>
                 return operand.has_value();
             });
             if (!literal) {
-                if (spells(operands, operatorName) || spells(operands, nextName) || spells(operands, embedName)) {
+                if (spells(operands, operatorName) || spells(operands, nextName) || spells(operands, embedName)
+                    || std::ranges::any_of(aliases, [&](const std::string& alias) {
+                        return spells(operands, alias);
+                    })) {
                     probes.joins = true;
                     for (const auto& operand : operands) {
                         if (operand) {
@@ -921,7 +929,7 @@ HeaderProbes scanHeaderProbes(std::string_view raw, std::span<const std::string>
             }
             if (spelt == embedName) {
                 probes.untrackedEmbed = true;
-            } else if (spelt == operatorName || spelt == nextName) {
+            } else if (isOperator(spelt)) {
                 probes.computed = true;
             } else {
                 piece(spelt);
@@ -957,7 +965,7 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
     info.pasteJoin      = probes.joins;
     info.pastePieces    = std::move(probes.pieces);
     info.embeds         = std::move(probes.embeds);
-    info.untrackedEmbed     = probes.untrackedEmbed;
+    info.untrackedEmbed = probes.untrackedEmbed;
     info.aliases        = std::move(probes.aliases);
     info.timeMacros     = probes.timeMacros;
     info.assemblerReads = probes.assemblerReads;

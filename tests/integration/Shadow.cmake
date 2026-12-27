@@ -294,6 +294,9 @@ build(hit 1)
 file(WRITE "${WORK_DIR}/probe/later.h" "")
 build(miss 2)
 file(WRITE "${WORK_DIR}/src/alias.cpp"
+    "#include <cstdio>\n#include <alias.h>\n#define JOIN(a, b) a ## b\n#if JOIN(H, AS)(<later.h>)\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
+build(uncached 2)
+file(WRITE "${WORK_DIR}/src/alias.cpp"
     "#include <cstdio>\n#include <alias.h>\n#define NAME <later.h>\n#if HAS(NAME)\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\nint main() { std::printf(\"%d\\n\", VALUE); }\n")
 build(uncached 2)
 

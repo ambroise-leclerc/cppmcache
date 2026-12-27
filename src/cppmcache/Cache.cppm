@@ -1030,14 +1030,15 @@ embeddedFiles(const Context& context, std::span<const Embed> embeds, const std::
 // result memoised for its content and the names, data being large at times.
 std::optional<HeaderProbes> rereadProbes(Context& context, const fs::path& file, const Digest& digest, std::span<const std::string> aliases, bool binary) {
     KeyHasher hasher;
-    hasher.field("cppmcache-reread-probes-1").field(binary ? "binary" : "textual").field(digest.hash);
+    hasher.field("cppmcache-reread-probes-2").field(binary ? "binary" : "textual").field(digest.hash);
     for (const auto& alias : aliases) {
         hasher.field(alias);
     }
     const std::string key = hasher.finishHex();
     HeaderProbes      probes;
-    // One line per name, `n `, `q ` or `p ` before it as in the memo of a file, then `x` for what
-    // cannot be followed, and `.` which ends a record written whole.
+    // One line per name, `n `, `q ` or `p ` before it as in the memo of a file, then `j` for a paste
+    // that can spell a name, `x` for what cannot be followed, and `.` which ends a record written
+    // whole.
     if (const auto memo = context.store.searchPathGet(key); memo && memo->ends_with(".")) {
         for (const auto part : std::views::split(std::string_view{*memo}, '\n')) {
             const std::string_view line{part.begin(), part.end()};
@@ -1047,6 +1048,8 @@ std::optional<HeaderProbes> rereadProbes(Context& context, const fs::path& file,
                 probes.quoted.emplace_back(line.substr(2));
             } else if (line.starts_with("p ")) {
                 probes.pieces.emplace_back(line.substr(2));
+            } else if (line == "j") {
+                probes.joins = true;
             } else if (line == "x") {
                 probes.computed = true;
             }
@@ -1069,8 +1072,7 @@ std::optional<HeaderProbes> rereadProbes(Context& context, const fs::path& file,
                       });
     // What the memo of a textual file says, which that of a binary one does not.
     if (binary) {
-        probes.computed = probes.computed || probes.joins || probes.untrackedEmbed || !probes.embeds.empty() || probes.timeMacros
-                          || probes.assemblerReads;
+        probes.computed = probes.computed || probes.joins || probes.untrackedEmbed || !probes.embeds.empty() || probes.timeMacros || probes.assemblerReads;
     }
     std::string record;
     for (const auto& name : probes.names) {
@@ -1081,6 +1083,9 @@ std::optional<HeaderProbes> rereadProbes(Context& context, const fs::path& file,
     }
     for (const auto& name : probes.pieces) {
         record += "p " + name + "\n";
+    }
+    if (probes.joins) {
+        record += "j\n";
     }
     if (probes.computed) {
         record += "x\n";
@@ -1283,7 +1288,8 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
     std::ranges::sort(aliases);
     // What the files that are read again test: the calls of the other names, wherever they are, and
     // everything that an embedded binary file would test.
-    const auto reread = [&](const fs::path& file, const Digest& digest, bool binary) {
+    bool       aliasPaste = false;  // a paste that can spell another name of the operator
+    const auto reread     = [&](const fs::path& file, const Digest& digest, bool binary) {
         const auto probes = rereadProbes(context, file, digest, aliases, binary);
         if (!probes || probes->computed) {
             return false;
@@ -1299,6 +1305,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
                 pieces.push_back(piece);
             }
         }
+        aliasPaste = aliasPaste || probes->joins;
         return true;
     };
     // Every dependency, whatever its name: data may be called like a BMI.
@@ -1338,6 +1345,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
                 quotedNames.push_back(name);
             }
         }
+        aliasPaste = aliasPaste || (!aliases.empty() && probes.joins);
         if (joins.empty() && probes.joins) {
             joins = std::format("-D{}", definition);
         }
@@ -1354,6 +1362,11 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
     }
     if (!joins.empty() && spelledByPieces(hasEmbedName, pieces)) {
         return refuse("__has_embed may be built by token pasting", joins);
+    }
+    if (aliasPaste && std::ranges::any_of(aliases, [&](const std::string& alias) {
+            return spelledByPieces(alias, pieces);
+        })) {
+        return refuse("__has_include may be built by token pasting", "through another of its names");
     }
     std::vector<std::string> present;
     std::error_code          error;
