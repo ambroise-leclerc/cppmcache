@@ -150,6 +150,12 @@ if(NOT status EQUAL 0 OR NOT output MATCHES "takes no compiler launcher")
     message(FATAL_ERROR "the Visual Studio generator must be told apart:\n${output}")
 endif()
 
+configure(named status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/downloads" "-DCPPMCACHE_EXECUTABLE=${WORK_DIR}/nothing")
+file(READ "${WORK_DIR}/named/launcher.txt" launcher)
+if(NOT status EQUAL 0 OR NOT launcher MATCHES "downloads/" OR NOT output MATCHES "cannot be run")
+    message(FATAL_ERROR "a program that cannot be run must not become the launcher: '${launcher}'\n${output}")
+endif()
+
 message(STATUS "3. no release to be reached: the build goes on, unless REQUIRED")
 configure(offline status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${url}/absent")
 file(READ "${WORK_DIR}/offline/launcher.txt" launcher)
