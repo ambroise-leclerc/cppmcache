@@ -307,6 +307,18 @@ add_test(NAME integration.shadow
         -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Shadow.cmake)
 set_tests_properties(integration.shadow PROPERTIES LABELS "integration;shadow")
 
+# `#embed`: the data is cached by its digest, with the compilers that know the directive.
+if(NOT relocation_family STREQUAL "msvc")
+    add_test(NAME integration.embed
+        COMMAND ${CMAKE_COMMAND}
+            -DCPPMCACHE=$<TARGET_FILE:cppmcache>
+            -DCOMPILER=${CMAKE_CXX_COMPILER}
+            -DFAMILY=${relocation_family}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/integration-embed
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/integration/Embed.cmake)
+    set_tests_properties(integration.embed PROPERTIES LABELS "integration;shadow" SKIP_RETURN_CODE 77)
+endif()
+
 # A toolchain file given as a relative path is resolved here, as CMake resolved it: the nested
 # build is configured from another directory.
 set(consumer_toolchain "${CMAKE_TOOLCHAIN_FILE}")

@@ -197,8 +197,9 @@ namespace cppmcache {
 // "8": entries made before date and time macros were found by token pasting, in macro definitions
 // of the command line and after a splice in a raw string could serve an object that uses one, and
 // are not read. ("7": entries made before tested headers were recorded among the known shadows. "8": entries made
-// before .incbin was looked for, whose object may hold an old version of the file.)
-constexpr std::string_view formatVersion      = "9";
+// before .incbin was looked for, whose object may hold an old version of the file. "9": entries made
+// before `__has_embed` and embedded names were looked at, whose places are not watched.)
+constexpr std::string_view formatVersion      = "10";
 constexpr std::size_t      maxManifestEntries = 32;
 
 // Environment variables that influence the compiler's output.
@@ -960,6 +961,119 @@ constexpr std::string_view hasIncludeName     = "__has_"
                                                 "include";
 constexpr std::string_view hasIncludeNextName = "__has_"
                                                 "include_next";
+constexpr std::string_view hasEmbedName       = "__has_"
+                                                "embed";
+
+// An `#embed` directive: the name it gives, with its quotes or angle brackets, and the directory of
+// the file that holds it.
+struct Embed {
+    fs::path    directory;
+    std::string written;
+};
+
+// The directories of `--embed-dir`, in the order of the command.
+std::vector<fs::path> embedDirectories(const Context& context) {
+    constexpr std::string_view option    = "--embed-dir";
+    const auto&                arguments = context.invocation.keyArguments;
+    std::vector<fs::path>      directories;
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        if (arguments[i].starts_with(std::string{option} + "=")) {
+            directories.push_back(absoluteNormal(context.cwd, arguments[i].substr(option.size() + 1)));
+        } else if (arguments[i] == option && i + 1 < arguments.size()) {
+            directories.push_back(absoluteNormal(context.cwd, arguments[++i]));
+        }
+    }
+    return directories;
+}
+
+// The files among `dependencies` that the directives of `embeds` name, and the places searched before
+// each, where a file would be read in its stead. A quoted name is looked for beside the file of the
+// directive, then in the directories of --embed-dir; a name in angle brackets in those alone.
+std::pair<std::set<fs::path>, std::vector<std::string>>
+embeddedFiles(const Context& context, std::span<const Embed> embeds, const std::set<fs::path>& dependencies) {
+    const std::vector<fs::path> directories = embedDirectories(context);
+    std::set<fs::path>          found;
+    std::vector<std::string>    earlier;
+    for (const auto& embed : embeds) {
+        if (embed.written.size() < 3) {
+            continue;
+        }
+        const fs::path        name{embed.written.substr(1, embed.written.size() - 2)};
+        std::vector<fs::path> places;
+        if (name.is_absolute()) {
+            places.push_back(name.lexically_normal());
+        } else {
+            if (embed.written.front() == '"') {
+                places.push_back((embed.directory / name).lexically_normal());
+            }
+            for (const auto& directory : directories) {
+                places.push_back((directory / name).lexically_normal());
+            }
+        }
+        const auto read = std::ranges::find_if(places, [&](const fs::path& place) {
+            return dependencies.contains(comparablePath(place));
+        });
+        if (read == places.end()) {
+            continue;
+        }
+        found.insert(comparablePath(*read));
+        for (auto place = places.begin(); place != read; ++place) {
+            earlier.push_back(place->generic_string());
+        }
+    }
+    return {std::move(found), std::move(earlier)};
+}
+
+// What a binary file would test if it were read as text. A `#embed` directive that names a file does
+// not say that it is not also included, as a header with a stray NUL byte would be: what such a
+// header looks for is followed like that of any other. Memoised, data being large at times.
+std::optional<HeaderProbes> binaryProbes(Context& context, const fs::path& file, const Digest& digest) {
+    const std::string key = KeyHasher{}.field("cppmcache-binary-probes-1").field(digest.hash).finishHex();
+    HeaderProbes      probes;
+    // One line per name, `n `, `q ` or `p ` before it as in the memo of a file, then `x` for what
+    // cannot be followed, and `.` which ends a record written whole.
+    if (const auto memo = context.store.searchPathGet(key); memo && memo->ends_with(".")) {
+        for (const auto part : std::views::split(std::string_view{*memo}, '\n')) {
+            const std::string_view line{part.begin(), part.end()};
+            if (line.starts_with("n ")) {
+                probes.names.emplace_back(line.substr(2));
+            } else if (line.starts_with("q ")) {
+                probes.quoted.emplace_back(line.substr(2));
+            } else if (line.starts_with("p ")) {
+                probes.pieces.emplace_back(line.substr(2));
+            } else if (line == "x") {
+                probes.computed = true;
+            }
+        }
+        return probes;
+    }
+    auto content = readFile(file);
+    if (!content) {
+        return std::nullopt;
+    }
+    const bool unchanged = digestOf(*content) == digest;
+    // The compilers that read a NUL byte in a header read it as a space.
+    std::ranges::replace(*content, '\0', ' ');
+    probes          = scanHeaderProbes(*content);
+    probes.computed = probes.computed || probes.joins || probes.untrackedEmbed || !probes.embeds.empty() || probes.timeMacros || probes.assemblerReads;
+    std::string record;
+    for (const auto& name : probes.names) {
+        record += "n " + name + "\n";
+    }
+    for (const auto& name : probes.quoted) {
+        record += "q " + name + "\n";
+    }
+    for (const auto& name : probes.pieces) {
+        record += "p " + name + "\n";
+    }
+    if (probes.computed) {
+        record += "x\n";
+    }
+    if (unchanged) {
+        context.store.searchPathPut(key, record + ".");
+    }
+    return probes;
+}
 
 // Whether `name` is a concatenation of `pieces`, each used any number of times.
 bool spelledByPieces(std::string_view name, const std::vector<std::string>& pieces) {
@@ -1089,13 +1203,23 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             }
         }
     };
+    std::vector<Embed>                       embeds;
+    std::vector<std::pair<fs::path, Digest>> binaries;  // accepted if a `#embed` names them
+    std::set<fs::path>                       read;      // every dependency, as `embeddedFiles` compares them
     for (const auto& file : scanned) {
         const auto info = context.store.fileInfo(file);
         if (!info) {
             return refuse("unreadable dependency", file.generic_string());
         }
         if (info->binary) {
-            return refuse("binary dependency that is not a BMI", file.generic_string());
+            binaries.emplace_back(file, info->digest);
+            continue;
+        }
+        for (const auto& written : info->embeds) {
+            embeds.push_back({file.parent_path(), written});
+        }
+        if (info->untrackedEmbed) {
+            return refuse("__has_embed, or #embed with a computed operand", file.generic_string());
         }
         if (info->computedProbe) {
             return refuse("__has_include with a computed operand", file.generic_string());
@@ -1115,6 +1239,29 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             }
         }
     }
+    // Every dependency, whatever its name: data may be called like a BMI.
+    for (const auto& dependency : entry.dependencies) {
+        read.insert(comparablePath(absoluteNormal(context.cwd, dependency.path)));
+    }
+    const auto [embedded, embedPlaces] = embeddedFiles(context, embeds, read);
+    for (const auto& [file, digest] : binaries) {
+        const bool named  = embedded.contains(comparablePath(file.lexically_normal()));
+        const auto probes = named ? binaryProbes(context, file, digest) : std::nullopt;
+        if (!probes || probes->computed) {
+            return refuse("binary dependency that is not a BMI", file.generic_string());
+        }
+        merge(probes->names);
+        for (const auto& name : probes->quoted) {
+            if (!std::ranges::contains(quotedNames, name)) {
+                quotedNames.push_back(name);
+            }
+        }
+        for (const auto& piece : probes->pieces) {
+            if (!std::ranges::contains(pieces, piece)) {
+                pieces.push_back(piece);
+            }
+        }
+    }
     // A macro defined on the command line is read like a `#define` line of a file.
     for (const auto& definition : context.invocation.macroDefinitions) {
         std::string line = definition;
@@ -1124,6 +1271,9 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             line += " 1";
         }
         const auto probes = scanHeaderProbes(std::format("#define {}\n", line));
+        if (probes.untrackedEmbed) {
+            return refuse("__has_embed, or #embed with a computed operand", std::format("-D{}", definition));
+        }
         if (probes.computed) {
             return refuse("__has_include with a computed operand", std::format("-D{}", definition));
         }
@@ -1146,6 +1296,9 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
     // spell it end to end.
     if (!joins.empty() && (spelledByPieces(hasIncludeName, pieces) || spelledByPieces(hasIncludeNextName, pieces))) {
         return refuse("__has_include may be built by token pasting", joins);
+    }
+    if (!joins.empty() && spelledByPieces(hasEmbedName, pieces)) {
+        return refuse("__has_embed may be built by token pasting", joins);
     }
     std::vector<std::string> present;
     std::error_code          error;
@@ -1170,6 +1323,7 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
         }
         candidates.push_back(candidate.generic_string());
     }
+    std::ranges::copy(embedPlaces, std::back_inserter(candidates));
     for (const auto& candidate : candidates) {
         if (watched != nullptr) {
             watched->emplace_back(candidate);

@@ -342,6 +342,34 @@ const speclab::Register probesMemo{"Storage: the memoised digest keeps the probe
                                            .Execute();
                                    }};
 
+const speclab::Register embedNames{"Storage: the names of #embed directives are read and memoised", "unit,store,shadow", [] {
+                                       return speclab::Test<Sandbox>("STORE-033")
+                                           .Given("a file old enough to be memoised, with directives in the two forms and one given by a macro",
+                                                  [](Sandbox& sandbox) {
+                                                      fs::create_directories(sandbox.root);
+                                                      std::ofstream{sandbox.root / "data.cpp", std::ios::binary}
+                                                          << "#embed \"a.bin\" limit(4)\n  # embed <dir/b.bin>\n#embed NAME\n// #embed \"no.bin\"\n";
+                                                      fs::last_write_time(sandbox.root / "data.cpp", fs::file_time_type::clock::now() - std::chrono::hours{1});
+                                                  })
+                                           .Then("the names are those of the directives, the second time from the memo",
+                                                 [](Sandbox& sandbox) {
+                                                     const std::vector<std::string> expected{"\"a.bin\"", "<dir/b.bin>"};
+                                                     const auto                     first = sandbox.store.fileInfo(sandbox.root / "data.cpp");
+                                                     const auto                     memo  = sandbox.store.fileInfo(sandbox.root / "data.cpp");
+                                                     Checks                         checks;
+                                                     checks.expect(first && first->embeds == expected, "scanned");
+                                                     checks.expect(memo && memo->embeds == expected, "memoised");
+                                                     checks.expect(first->untrackedEmbed && scanHeaderProbes("#if __has_embed(\"a\")\n#endif\n").untrackedEmbed
+                                                                       && !scanHeaderProbes("#ifdef __has_embed\n#endif\n").untrackedEmbed,
+                                                                   "a name given by a macro, and a call of __has_embed, are told from a question about it");
+                                                     checks.expect(scanHeaderProbes("#define J(a, b) a ## b\n#if J(__has_, embed)(\"a\")\n#endif\n").joins
+                                                                       && scanHeaderProbes("#define E __has_ ## embed\n").untrackedEmbed,
+                                                                   "a pasted __has_embed is seen");
+                                                     checks.raise();
+                                                 })
+                                           .Execute();
+                                   }};
+
 // The digest of a file is memoised by (path, size, modification time), and only for content read
 // between two identical stamps of a file that has settled. Before that, a rewrite of the same size
 // could keep the same time, and must still be seen.
