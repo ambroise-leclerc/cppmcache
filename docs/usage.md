@@ -636,7 +636,8 @@ changes two values: the version in the address and that digest. `cppmcache_use_r
   which case nothing below is done either;
 - gives the launcher [`basedir=`](#settings-of-one-compilation), the source directory by default, so
   that build directories inside it and other checkouts share the cache with no environment variable
-  (not when `CPPMCACHE_BASEDIR` is in the environment, and not with `BASEDIR OFF`);
+  (left out when `CPPMCACHE_BASEDIR` is in the environment; `BASEDIR OFF` gives an empty one, which sets
+  the environment aside);
 - with GCC and a CMake that compiles `std` without the launcher (up to 4.2, and 4.5), sets
   [`RULE_LAUNCH_COMPILE`](#caching-the-std-module-with-gcc), unless it is set;
 - with `SCANS ON`, runs the [dependency scans](#scans-for-module-dependencies) of modules through cppmcache: measure

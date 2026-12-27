@@ -162,6 +162,12 @@ if(NOT status EQUAL 0 OR NOT launcher MATCHES "downloads/" OR NOT output MATCHES
     message(FATAL_ERROR "a program that cannot be run must not become the launcher: '${launcher}'\n${output}")
 endif()
 
+configure(off status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/downloads" "-DCPPMCACHE_BASEDIR=OFF")
+file(READ "${WORK_DIR}/off/launcher.txt" launcher)
+if(NOT status EQUAL 0 OR NOT launcher MATCHES ";basedir=$")
+    message(FATAL_ERROR "BASEDIR OFF must set aside the environment: '${launcher}'\n${output}")
+endif()
+
 message(STATUS "3. no release to be reached: the build goes on, unless REQUIRED")
 configure(offline status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${url}/absent")
 file(READ "${WORK_DIR}/offline/launcher.txt" launcher)
