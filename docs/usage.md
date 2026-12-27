@@ -639,7 +639,8 @@ changes two values: the version in the address and that digest. `cppmcache_use_r
   (left out when `CPPMCACHE_BASEDIR` is in the environment; `BASEDIR OFF` gives an empty one, which sets
   the environment aside);
 - with GCC and a CMake that compiles `std` without the launcher (up to 4.2, and 4.5), sets
-  [`RULE_LAUNCH_COMPILE`](#caching-the-std-module-with-gcc), unless it is set;
+  [`RULE_LAUNCH_COMPILE`](#caching-the-std-module-with-gcc), unless it is set or a C launcher of the
+  project is left, which that rule would reach too;
 - with `SCANS ON`, runs the [dependency scans](#scans-for-module-dependencies) of modules through cppmcache: measure
   first;
 - goes on without a launcher, with one message, when the generator takes none (Visual Studio and
