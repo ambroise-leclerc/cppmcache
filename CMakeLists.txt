@@ -30,7 +30,8 @@ if(cppmcache_prerelease)
     string(APPEND cppmcache_version "-${cppmcache_prerelease}")
 endif()
 
-if(NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD)
+# From CMake 4.5 `import std;` needs no gate, and CMake no longer lists the standards it is there for.
+if(CMAKE_VERSION VERSION_LESS "4.5" AND NOT 23 IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD)
     message(FATAL_ERROR
         "cppmcache is written with `import std;`, which this configuration does not provide for C++23 "
         "(compiler ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}, CMake ${CMAKE_VERSION}, generator "

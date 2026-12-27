@@ -17,6 +17,9 @@ env:
   # CMake series, and SpecLab refuses a series it has not qualified.
   CMAKE_VERSION: "4.3.6"
   CMAKE_SHA256: fba967b44c7b40f155f9492dacb5477aab8333699986e1e07a7d90803aba7219
+  # The newest series, which compiles `std` of GCC outside the launcher again (compilers-gcc).
+  CMAKE_NEWEST_VERSION: "4.5.1"
+  CMAKE_NEWEST_SHA256: 83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d
 
 jobs:
   attribution:
@@ -559,6 +562,20 @@ jobs:
           done
           cmake -DCPPMCACHE="${PWD}/bin/cppmcache" -DCOMPILER="$(command -v g++)" -DFAMILY=gcc \
             -DWORK_DIR="${RUNNER_TEMP}/compilers-relocation" -P tests/integration/Relocate.cmake
+
+      # `std` is a hit with the pinned CMake, and with the newest one through the documented workaround.
+      - name: Serve `std` from the cache
+        run: |
+          set -eu
+          apt-get install -y ninja-build
+          archive="${RUNNER_TEMP}/cmake-newest.tar.gz"
+          wget -q -O "$archive" "https://github.com/Kitware/CMake/releases/download/v${CMAKE_NEWEST_VERSION}/cmake-${CMAKE_NEWEST_VERSION}-linux-x86_64.tar.gz"
+          echo "${CMAKE_NEWEST_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C /opt
+          for run in cmake "/opt/cmake-${CMAKE_NEWEST_VERSION}-linux-x86_64/bin/cmake"; do
+            "$run" -DCPPMCACHE="${PWD}/bin/cppmcache" -DCOMPILER="$(command -v g++)" \
+              -DWORK_DIR="${RUNNER_TEMP}/compilers-std" -P tests/integration/StdModule.cmake
+          done
 
   # MSVC toolsets older than the one of the runner image. The image has Visual Studio's installer:
   # a toolset that is not there is added to it, then selected for the developer environment.
