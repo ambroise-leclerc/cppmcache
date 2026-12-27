@@ -340,7 +340,8 @@ Invocation parseCommand(CompilerKind kind, const std::vector<std::string>& argum
                                                           "-arch",        "-isystem-after",
                                                           "-iframework",  "-F",
                                                           "--sysroot",    "-gcc-toolchain",
-                                                          "-mllvm",       "-resource-dir"};
+                                                          "-mllvm",       "-resource-dir",
+                                                          "--embed-dir"};
     // Clang-specific options that fall outside the model: implicit modules, additional outputs.
     static const std::set<std::string_view> clangBypassExact{"-fmodules",
                                                              "-fimplicit-modules",

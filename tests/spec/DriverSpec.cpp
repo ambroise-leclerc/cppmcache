@@ -210,6 +210,7 @@ const speclab::Register uncacheableCommands{
                           parseCommand(CompilerKind::gcc, {"-c", "a.cpp", "--define-macro", "A=1", "--define-macro=B", "-DC", "-D", "D=2"}).macroDefinitions
                               == std::vector<std::string>{"A=1", "B", "C", "D=2"},
                           "every spelling of a macro definition is read");
+                      checks.expect(!bypassed(CompilerKind::gcc, {"-c", "a.cpp", "--embed-dir", "data"}), "the value of --embed-dir is not a source");
                       checks.expect(!bypassed(CompilerKind::gcc, {"-c", "a.cpp", "-std=gnu++14"}), "no trigraphs in a GNU mode");
                       checks.expect(!bypassed(CompilerKind::gcc, {"-c", "a.cpp", "-std=c++17"}), "no trigraphs from C++17");
                       checks.raise();
