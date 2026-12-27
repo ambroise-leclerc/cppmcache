@@ -615,7 +615,7 @@ gate).
 ## From the CMake files of a project
 
 `cppmcache-release.cmake`, an asset of each release after 0.8.0, downloads the binary of that release
-and makes it the compiler launcher:
+and makes it the compiler launcher, with CMake 3.21 or later:
 
 ```cmake
 file(DOWNLOAD https://github.com/ambroise-leclerc/cppmcache/releases/download/v<version>/cppmcache-release.cmake

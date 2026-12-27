@@ -9,6 +9,11 @@
 #   include(${CMAKE_BINARY_DIR}/cppmcache-release.cmake)
 #   cppmcache_use_release()
 
+# find_program(NO_CACHE) is the newest of what this file asks of CMake.
+if(CMAKE_VERSION VERSION_LESS "3.21")
+    message(FATAL_ERROR "cppmcache-release.cmake needs CMake 3.21 or later, not ${CMAKE_VERSION}")
+endif()
+
 set(CPPMCACHE_RELEASE_VERSION "@VERSION@")
 # Where the archives are, unless CPPMCACHE_RELEASE_URL names a mirror. Not a cache entry, which would
 # keep the address of one release after the project has moved to another.
