@@ -1024,11 +1024,17 @@ embeddedFiles(const Context& context, std::span<const Embed> embeds, const std::
     return {std::move(found), std::move(earlier)};
 }
 
-// What a binary file would test if it were read as text. A `#embed` directive that names a file does
-// not say that it is not also included, as a header with a stray NUL byte would be: what such a
-// header looks for is followed like that of any other. Memoised, data being large at times.
-std::optional<HeaderProbes> binaryProbes(Context& context, const fs::path& file, const Digest& digest) {
-    const std::string key = KeyHasher{}.field("cppmcache-binary-probes-1").field(digest.hash).finishHex();
+// What a file tests that its own scan could not know: through another name of the operator, or, for a
+// binary file that a `#embed` directive names, at all, since the directive does not say that the file
+// is not also included, as a header with a stray NUL byte would be. The file is read again, and the
+// result memoised for its content and the names, data being large at times.
+std::optional<HeaderProbes> rereadProbes(Context& context, const fs::path& file, const Digest& digest, std::span<const std::string> aliases, bool binary) {
+    KeyHasher hasher;
+    hasher.field("cppmcache-reread-probes-1").field(binary ? "binary" : "textual").field(digest.hash);
+    for (const auto& alias : aliases) {
+        hasher.field(alias);
+    }
+    const std::string key = hasher.finishHex();
     HeaderProbes      probes;
     // One line per name, `n `, `q ` or `p ` before it as in the memo of a file, then `x` for what
     // cannot be followed, and `.` which ends a record written whole.
@@ -1052,10 +1058,20 @@ std::optional<HeaderProbes> binaryProbes(Context& context, const fs::path& file,
         return std::nullopt;
     }
     const bool unchanged = digestOf(*content) == digest;
-    // The compilers that read a NUL byte in a header read it as a space.
-    std::ranges::replace(*content, '\0', ' ');
-    probes          = scanHeaderProbes(*content);
-    probes.computed = probes.computed || probes.joins || probes.untrackedEmbed || !probes.embeds.empty() || probes.timeMacros || probes.assemblerReads;
+    if (binary) {
+        // The compilers that read a NUL byte in a header read it as a space.
+        std::ranges::replace(*content, '\0', ' ');
+    }
+    probes = scanHeaderProbes(*content, aliases);
+    // A name of a name, `#define HAS_IT HAS`, is not followed.
+    probes.computed = probes.computed || std::ranges::any_of(probes.aliases, [&](const std::string& name) {
+                          return !std::ranges::contains(aliases, name);
+                      });
+    // What the memo of a textual file says, which that of a binary one does not.
+    if (binary) {
+        probes.computed = probes.computed || probes.joins || probes.untrackedEmbed || !probes.embeds.empty() || probes.timeMacros
+                          || probes.assemblerReads;
+    }
     std::string record;
     for (const auto& name : probes.names) {
         record += "n " + name + "\n";
@@ -1069,6 +1085,7 @@ std::optional<HeaderProbes> binaryProbes(Context& context, const fs::path& file,
     if (probes.computed) {
         record += "x\n";
     }
+    // A file that changed since its digest was taken is not remembered under that digest.
     if (unchanged) {
         context.store.searchPathPut(key, record + ".");
     }
@@ -1205,7 +1222,9 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
     };
     std::vector<Embed>                       embeds;
     std::vector<std::pair<fs::path, Digest>> binaries;  // accepted if a `#embed` names them
+    std::vector<std::pair<fs::path, Digest>> textual;
     std::set<fs::path>                       read;      // every dependency, as `embeddedFiles` compares them
+    std::vector<std::string>                 aliases;   // the other names of the operator that they define
     for (const auto& file : scanned) {
         const auto info = context.store.fileInfo(file);
         if (!info) {
@@ -1217,6 +1236,12 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
         }
         for (const auto& written : info->embeds) {
             embeds.push_back({file.parent_path(), written});
+        }
+        textual.emplace_back(file, info->digest);
+        for (const auto& alias : info->aliases) {
+            if (!std::ranges::contains(aliases, alias)) {
+                aliases.push_back(alias);
+            }
         }
         if (info->untrackedEmbed) {
             return refuse("__has_embed, or #embed with a computed operand", file.generic_string());
@@ -1239,16 +1264,29 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             }
         }
     }
-    // Every dependency, whatever its name: data may be called like a BMI.
-    for (const auto& dependency : entry.dependencies) {
-        read.insert(comparablePath(absoluteNormal(context.cwd, dependency.path)));
+    const auto definitionLine = [&](const std::string& definition) {
+        std::string line = definition;
+        if (const auto equals = line.find_first_of(msvcSyntax(context.kind) ? "=#" : "="); equals != std::string::npos) {
+            line[equals] = ' ';
+        } else {
+            line += " 1";
+        }
+        return std::format("#define {}\n", line);
+    };
+    for (const auto& definition : context.invocation.macroDefinitions) {
+        for (auto& alias : scanHeaderProbes(definitionLine(definition)).aliases) {
+            if (!std::ranges::contains(aliases, alias)) {
+                aliases.push_back(std::move(alias));
+            }
+        }
     }
-    const auto [embedded, embedPlaces] = embeddedFiles(context, embeds, read);
-    for (const auto& [file, digest] : binaries) {
-        const bool named  = embedded.contains(comparablePath(file.lexically_normal()));
-        const auto probes = named ? binaryProbes(context, file, digest) : std::nullopt;
+    std::ranges::sort(aliases);
+    // What the files that are read again test: the calls of the other names, wherever they are, and
+    // everything that an embedded binary file would test.
+    const auto reread = [&](const fs::path& file, const Digest& digest, bool binary) {
+        const auto probes = rereadProbes(context, file, digest, aliases, binary);
         if (!probes || probes->computed) {
-            return refuse("binary dependency that is not a BMI", file.generic_string());
+            return false;
         }
         merge(probes->names);
         for (const auto& name : probes->quoted) {
@@ -1261,18 +1299,35 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
                 pieces.push_back(piece);
             }
         }
+        return true;
+    };
+    // Every dependency, whatever its name: data may be called like a BMI.
+    for (const auto& dependency : entry.dependencies) {
+        read.insert(comparablePath(absoluteNormal(context.cwd, dependency.path)));
+    }
+    const auto [embedded, embedPlaces] = embeddedFiles(context, embeds, read);
+    for (const auto& [file, digest] : binaries) {
+        if (!embedded.contains(comparablePath(file.lexically_normal())) || !reread(file, digest, true)) {
+            return refuse("binary dependency that is not a BMI", file.generic_string());
+        }
+    }
+    if (!aliases.empty()) {
+        for (const auto& [file, digest] : textual) {
+            if (!reread(file, digest, false)) {
+                return refuse("__has_include with a computed operand", file.generic_string());
+            }
+        }
     }
     // A macro defined on the command line is read like a `#define` line of a file.
     for (const auto& definition : context.invocation.macroDefinitions) {
-        std::string line = definition;
-        if (const auto equals = line.find_first_of(msvcSyntax(context.kind) ? "=#" : "="); equals != std::string::npos) {
-            line[equals] = ' ';
-        } else {
-            line += " 1";
-        }
-        const auto probes = scanHeaderProbes(std::format("#define {}\n", line));
+        const auto probes = scanHeaderProbes(definitionLine(definition), aliases);
         if (probes.untrackedEmbed) {
             return refuse("__has_embed, or #embed with a computed operand", std::format("-D{}", definition));
+        }
+        if (std::ranges::any_of(probes.aliases, [&](const std::string& name) {
+                return !std::ranges::contains(aliases, name);
+            })) {
+            return refuse("__has_include with a computed operand", std::format("-D{}", definition));
         }
         if (probes.computed) {
             return refuse("__has_include with a computed operand", std::format("-D{}", definition));

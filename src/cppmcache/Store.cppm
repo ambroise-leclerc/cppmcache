@@ -426,6 +426,9 @@ struct FileInfo {
     // It calls `__has_embed`, or embeds a name that a macro gives: what it looks for, and where, is
     // not known.
     bool untrackedEmbed = false;
+    // The macros it defines as another name of the operator, `#define HAS __has_include`. Their calls
+    // test headers, in this file or in another one.
+    std::vector<std::string> aliases;
     // The content has the assembler read another file (`.incbin`, `.include`), which no compiler
     // names in its dependency report.
     bool assemblerReads = false;
@@ -439,7 +442,8 @@ struct HeaderProbes {
     bool                     joins    = false;
     std::vector<std::string> pieces;
     std::vector<std::string> embeds;                  // see FileInfo::embeds
-    bool                     untrackedEmbed = false;  // see FileInfo::untrackedEmbed
+    bool                     untrackedEmbed = false;      // see FileInfo::untrackedEmbed
+    std::vector<std::string> aliases;                 // see FileInfo::aliases
     bool                     timeMacros     = false;  // see FileInfo::timeMacros
     bool                     assemblerReads = false;  // see FileInfo::assemblerReads
 };
@@ -540,7 +544,9 @@ bool holdsDirective(std::string_view text, std::string_view name, bool needsArgu
     return false;
 }
 
-HeaderProbes scanHeaderProbes(std::string_view raw) {
+// `aliases` are the other names of the operator that the files of the compilation define: a call of
+// one is read as a call of the operator.
+HeaderProbes scanHeaderProbes(std::string_view raw, std::span<const std::string> aliases = {}) {
     // Split in two so that scanning this file finds nothing.
     constexpr std::string_view operatorName = "__has_"
                                               "include";
@@ -595,6 +601,9 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
         tokens.push_back({kind, std::string_view{content}.substr(begin, end - begin), space});
         space = false;
     };
+    const auto isOperator = [&](std::string_view word) {
+        return word == operatorName || word == nextName || std::ranges::contains(aliases, word);
+    };
     // Whether a `<` or `"` at this point opens a header name: after `#include` and its kin, after
     // `import`, and as the operand of `__has_include(`. Elsewhere, `//` inside `<a//b>` is a comment.
     const auto headerNameContext = [&] {
@@ -607,7 +616,7 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
             return true;
         }
         return line.size() >= 2 && is(line.back(), "(") && line[line.size() - 2].kind == Kind::identifier
-               && (line[line.size() - 2].text == operatorName || line[line.size() - 2].text == nextName || line[line.size() - 2].text == "__has_embed");
+               && (isOperator(line[line.size() - 2].text) || line[line.size() - 2].text == "__has_embed");
     };
 
     for (std::size_t i = 0; i < content.size();) {
@@ -811,11 +820,18 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
             if (line[k].kind == Kind::identifier && timeMacroPiece(line[k].text)) {
                 probes.timeMacros = true;
             }
-            if (line[k].kind != Kind::identifier || (line[k].text != operatorName && line[k].text != nextName)) {
+            if (line[k].kind != Kind::identifier || !isOperator(line[k].text)) {
                 continue;
             }
             // `#define __has_include(x) 0` supplies a fallback, `#undef` removes one.
             if (k == 2 && (name == "define" || name == "undef")) {
+                continue;
+            }
+            // `#define HAS __has_include`, the whole body: another name, whose calls are followed.
+            if (k == 3 && line.size() == 4 && name == "define" && line[2].kind == Kind::identifier) {
+                if (!std::ranges::contains(probes.aliases, line[2].text)) {
+                    probes.aliases.emplace_back(line[2].text);
+                }
                 continue;
             }
             if (k + 1 < line.size() && is(line[k + 1], "(")) {
@@ -941,7 +957,8 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
     info.pasteJoin      = probes.joins;
     info.pastePieces    = std::move(probes.pieces);
     info.embeds         = std::move(probes.embeds);
-    info.untrackedEmbed = probes.untrackedEmbed;
+    info.untrackedEmbed     = probes.untrackedEmbed;
+    info.aliases        = std::move(probes.aliases);
     info.timeMacros     = probes.timeMacros;
     info.assemblerReads = probes.assemblerReads;
     return info;
@@ -1663,7 +1680,8 @@ private:
     // space, then the computed-probe, paste-join, binary and assembler flags and a `1` that dates the
     // record from when `#embed` names were kept; then one line per probed header name, prefixed with
     // "n ", one per name tested in quotes, prefixed with "q ", one per paste piece, prefixed with "p ",
-    // and one per `#embed` name, prefixed with "e ".
+    // one per `#embed` name, prefixed with "e ", and one per other name of the operator, prefixed
+    // with "a ".
     void writeMemo(const fs::path& memo, const FileInfo& info) {
         std::string record = std::format("{} {} {} {}{}{}{}1",
                                          info.digest.hash,
@@ -1687,6 +1705,9 @@ private:
         }
         if (info.untrackedEmbed) {
             record += "\nt";
+        }
+        for (const auto& name : info.aliases) {
+            record += "\na " + name;
         }
         writeAtomic(memo, record);
     }
@@ -1728,6 +1749,8 @@ private:
                     info.embeds.emplace_back(text.substr(2));
                 } else if (text == "t") {
                     info.untrackedEmbed = true;
+                } else if (text.starts_with("a ")) {
+                    info.aliases.emplace_back(text.substr(2));
                 }
             }
         }

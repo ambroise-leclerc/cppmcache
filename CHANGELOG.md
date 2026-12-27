@@ -17,6 +17,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   `compiled from another directory`, not as `no earlier entry for this object`, and `-s` names
   `CPPMCACHE_BASEDIR` when it is not set.
 - New: a unit that reads a binary file with `#embed` is cached.
+- New: a unit that calls `__has_include` under another name, as those that include GoogleTest do, is
+  cached.
 - Changed: the format of the cache. Entries of 0.8.0 are not read, so the first build after the
   upgrade compiles everything again: they were stored without watching what `#embed` and `__has_embed`
   look for.

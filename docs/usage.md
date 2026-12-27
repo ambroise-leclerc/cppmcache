@@ -1200,9 +1200,9 @@ only, and the configure step says so. `openssl` or `schannel` require one, and `
 - Not cached: profiling builds (`-fprofile-generate`, `-fprofile-use` and the other `-fprofile-`
   options but `-fprofile-arcs` and Clang's `-fprofile-instr-generate`), units that use `__DATE__`, `__TIME__` or `__TIMESTAMP__` ([below](#date-and-time-macros)), units that hold an
   `.incbin` or `.include` directive of the assembler ([below](#incbin-and-include-in-the-assembler)), units that read a
-  `__has_include` test whose header name comes from a macro or that calls the operator under
-  another name (GoogleTest does: [#193](https://github.com/ambroise-leclerc/cppmcache/issues/193)) or
-  spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
+  `__has_include` test whose header name comes from a macro, or that uses the operator under another
+  name other than by calling it with a literal name (`#define HAS __has_include` then `HAS(<version>)`,
+  as GoogleTest does, is followed), or spelt by token pasting, compilations with trigraphs enabled (`-trigraphs`,
   `/Zc:trigraphs`, `-ansi`, or a non-GNU `-std=` before C++17 or for C), options forwarded with
   `-Xpreprocessor`, units that depend on a binary file (one that holds a NUL byte) other than a BMI
   or the data of a [`#embed`](#data-read-with-embed) directive, and linking.
