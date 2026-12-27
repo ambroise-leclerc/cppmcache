@@ -423,8 +423,9 @@ struct FileInfo {
     // The names of its `#embed` directives, each written with its quotes or angle brackets. The data
     // they name is not preprocessed: it may hold anything.
     std::vector<std::string> embeds;
-    // It calls `__has_embed`, whose answer depends on files that no dependency file names.
-    bool testsEmbed = false;
+    // It calls `__has_embed`, or embeds a name that a macro gives: what it looks for, and where, is
+    // not known.
+    bool untrackedEmbed = false;
     // The content has the assembler read another file (`.incbin`, `.include`), which no compiler
     // names in its dependency report.
     bool assemblerReads = false;
@@ -438,7 +439,7 @@ struct HeaderProbes {
     bool                     joins    = false;
     std::vector<std::string> pieces;
     std::vector<std::string> embeds;                  // see FileInfo::embeds
-    bool                     testsEmbed     = false;  // see FileInfo::testsEmbed
+    bool                     untrackedEmbed = false;  // see FileInfo::untrackedEmbed
     bool                     timeMacros     = false;  // see FileInfo::timeMacros
     bool                     assemblerReads = false;  // see FileInfo::assemblerReads
 };
@@ -784,8 +785,12 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
 
         // `#embed "name"` or `#embed <name>`. A name given by a macro is not followed: the data it
         // brings is then a binary file that no directive accounts for.
-        if (name == "embed" && line.size() > 2 && line[2].kind == Kind::headerName && !std::ranges::contains(probes.embeds, line[2].text)) {
-            probes.embeds.emplace_back(line[2].text);
+        if (name == "embed") {
+            if (line.size() <= 2 || line[2].kind != Kind::headerName) {
+                probes.untrackedEmbed = true;
+            } else if (!std::ranges::contains(probes.embeds, line[2].text)) {
+                probes.embeds.emplace_back(line[2].text);
+            }
         }
 
         for (std::size_t k = 0; k < line.size(); ++k) {
@@ -794,7 +799,7 @@ HeaderProbes scanHeaderProbes(std::string_view raw) {
                 const bool asked = (k == 2
                                     && (name == "ifdef" || name == "ifndef" || name == "elifdef" || name == "elifndef" || name == "define" || name == "undef"))
                                    || (k >= 1 && is(line[k - 1], "defined")) || (k >= 2 && is(line[k - 1], "(") && is(line[k - 2], "defined"));
-                probes.testsEmbed = probes.testsEmbed || !asked;
+                probes.untrackedEmbed = probes.untrackedEmbed || !asked;
             }
         }
 
@@ -930,7 +935,7 @@ FileInfo infoOf(std::string_view content, const std::optional<Digest>& raw = std
     info.pasteJoin      = probes.joins;
     info.pastePieces    = std::move(probes.pieces);
     info.embeds         = std::move(probes.embeds);
-    info.testsEmbed     = probes.testsEmbed;
+    info.untrackedEmbed = probes.untrackedEmbed;
     info.timeMacros     = probes.timeMacros;
     info.assemblerReads = probes.assemblerReads;
     return info;
@@ -1674,7 +1679,7 @@ private:
         for (const auto& name : info.embeds) {
             record += "\ne " + name;
         }
-        if (info.testsEmbed) {
+        if (info.untrackedEmbed) {
             record += "\nt";
         }
         writeAtomic(memo, record);
@@ -1716,7 +1721,7 @@ private:
                 } else if (text.starts_with("e ")) {
                     info.embeds.emplace_back(text.substr(2));
                 } else if (text == "t") {
-                    info.testsEmbed = true;
+                    info.untrackedEmbed = true;
                 }
             }
         }

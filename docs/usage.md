@@ -262,7 +262,8 @@ would be read in its stead (beside the file of the directive for a quoted name, 
 directories of `--embed-dir`), so that a file which appears there is seen.
 
 A binary file that no such directive accounts for keeps its unit out of the cache: a textual header
-with a stray NUL byte, or data whose name a macro gives. A file that a directive names is read for
+with a stray NUL byte, or one that holds an `#embed` directive of its own. A unit that embeds a name
+which a macro gives is not cached either, whatever the file holds. A file that a directive names is read for
 `__has_include` tests too, since it may also be included. A unit that calls `__has_embed` is not
 cached: its answer depends on files that the compiler does not report.
 

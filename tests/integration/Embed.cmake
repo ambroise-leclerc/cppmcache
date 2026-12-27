@@ -81,6 +81,11 @@ build(uncached)
 file(WRITE "${WORK_DIR}/src/unit.cpp" "#define NAME \"b.bin\"\nextern const unsigned char data[];\nconst unsigned char data[] = {\n#embed NAME\n};\n")
 build(uncached)
 
+# The same when the data holds no NUL byte: where the name would be looked for is not known.
+file(WRITE "${WORK_DIR}/src/text.txt" "1,2,3\n")
+file(WRITE "${WORK_DIR}/src/unit.cpp" "#define NAME \"text.txt\"\nextern const unsigned char data[];\nconst unsigned char data[] = {\n#embed NAME\n};\n")
+build(uncached)
+
 # A header that an inactive directive also names is still read as a header: what it tests is seen.
 file(WRITE "${WORK_DIR}/src/unit.cpp" "#include \"Probing.h\"\n#if 0\n#embed \"Probing.h\"\n#endif\nint unit() { return probed(); }\n")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/Probing.h" DESTINATION "${WORK_DIR}/src")

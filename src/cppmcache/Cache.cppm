@@ -1052,7 +1052,7 @@ std::optional<HeaderProbes> binaryProbes(Context& context, const fs::path& file,
     // The compilers that read a NUL byte in a header read it as a space.
     std::ranges::replace(*content, '\0', ' ');
     probes          = scanHeaderProbes(*content);
-    probes.computed = probes.computed || probes.joins || probes.testsEmbed || probes.timeMacros || probes.assemblerReads;
+    probes.computed = probes.computed || probes.joins || probes.untrackedEmbed || !probes.embeds.empty() || probes.timeMacros || probes.assemblerReads;
     std::string record;
     for (const auto& name : probes.names) {
         record += "n " + name + "\n";
@@ -1216,8 +1216,8 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
         for (const auto& written : info->embeds) {
             embeds.push_back({file.parent_path(), written});
         }
-        if (info->testsEmbed) {
-            return refuse("__has_embed is not followed", file.generic_string());
+        if (info->untrackedEmbed) {
+            return refuse("__has_embed, or #embed with a computed operand", file.generic_string());
         }
         if (info->computedProbe) {
             return refuse("__has_include with a computed operand", file.generic_string());
@@ -1265,8 +1265,8 @@ std::optional<std::vector<std::string>> presentShadows(Context&               co
             line += " 1";
         }
         const auto probes = scanHeaderProbes(std::format("#define {}\n", line));
-        if (probes.testsEmbed) {
-            return refuse("__has_embed is not followed", std::format("-D{}", definition));
+        if (probes.untrackedEmbed) {
+            return refuse("__has_embed, or #embed with a computed operand", std::format("-D{}", definition));
         }
         if (probes.computed) {
             return refuse("__has_include with a computed operand", std::format("-D{}", definition));
