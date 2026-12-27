@@ -201,7 +201,11 @@ object. ccache's direct mode has this limit; cppmcache checks for it.
   outputs changes the date of the directories that receive them, so those are listed before the
   compiler runs, and a tested file that was in that listing and is gone afterwards counts as
   removed during the compilation. The working directory, where the build tool and its other jobs
-  write, is listed too: a file at a watched place there must have been in the listing. When a tested header's directory is gone too, the nearest
+  write, is listed too: a file at a watched place there must have been in the listing. Its date is not
+  held against a tested header when all that it has gained since the listing are Ninja's own
+  `.ninja_deps` and `.ninja_log`, which Ninja creates as the first compilations of a build end, and it
+  has lost nothing: a build directory given with `-I` would otherwise keep those compilations out of
+  the cache. A tested header both created and removed during one of them would not be seen. When a tested header's directory is gone too, the nearest
   directory that remains is dated instead, up to, but not including, the search, project or
   includer directory the place was formed from: other jobs of a parallel build write into those,
   so the removal of a whole first-level subdirectory of one while the compiler runs is not seen. The scan works on preprocessing tokens, as the compiler forms them: lines are spliced
