@@ -197,8 +197,9 @@ namespace cppmcache {
 // "8": entries made before date and time macros were found by token pasting, in macro definitions
 // of the command line and after a splice in a raw string could serve an object that uses one, and
 // are not read. ("7": entries made before tested headers were recorded among the known shadows. "8": entries made
-// before .incbin was looked for, whose object may hold an old version of the file.)
-constexpr std::string_view formatVersion      = "9";
+// before .incbin was looked for, whose object may hold an old version of the file. "9": entries made
+// before `__has_embed` and embedded names were looked at, whose places are not watched.)
+constexpr std::string_view formatVersion      = "10";
 constexpr std::size_t      maxManifestEntries = 32;
 
 // Environment variables that influence the compiler's output.
