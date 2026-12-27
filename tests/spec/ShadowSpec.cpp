@@ -302,6 +302,65 @@ const speclab::Register probedBesideTester{
             .Execute();
     }};
 
+// What the function did before it told apart only the paths that differ: every pair of project directories.
+Paths everyPair(const Paths& directories, const Paths& headers) {
+    namespace fs = std::filesystem;
+    std::set<std::string> places;
+    for (const fs::path file : headers) {
+        for (const fs::path origin : directories) {
+            for (const fs::path directory : directories) {
+                if (const auto place = (directory / file.lexically_relative(origin)).lexically_normal(); place != file) {
+                    places.insert(place.generic_string());
+                }
+            }
+        }
+    }
+    return {places.begin(), places.end()};
+}
+
+const speclab::Register everyRelativePath{
+    "Shadowing: a header reached from any project directory by its path from another",
+    "unit,shadow",
+    [] {
+        return speclab::Test("SHADOW-013")
+            .Then("the places are those of every pair of directories, above the root included",
+                  [] {
+                      const std::string drive = root.substr(0, root.size() - 1);  // the root directory
+                      const Paths       user{root + "/include", root, drive + "q/deep/er/include", drive.substr(0, drive.size())};
+                      const Paths       headers{root + "/include/a.h",
+                                          root + "/include/x/y/b.h",
+                                          root + "/include/x/y/z/c.h",
+                                          root + "/src/d.h",
+                                          drive + "q/deep/er/include/e/f.h",
+                                          drive + "q/g.h",
+                                          drive + "top.h",
+                                          root + "/src/.hidden/h.h"};
+                      Paths             directories = user;
+                      directories.push_back(root + "/src");
+                      for (const std::filesystem::path header : headers) {
+                          directories.push_back(header.parent_path().generic_string());
+                      }
+                      Checks checks;
+                      checks.expect(shadowCandidates({}, user, cwd, "../src/m.cpp", headers) == everyPair(directories, headers), "the same places");
+                      checks.raise();
+                  })
+            .Then("a path is compared in one form, whatever it was written as",
+                  [] {
+                      Checks     checks;
+                      const auto form = [](const std::string& path) {
+                          return comparablePath(path).generic_string();
+                      };
+                      checks.expect(form(root + "/a/b.h") == root + "/a/b.h", "already so");
+                      checks.expect(form(root + "/a/../b.h") == root + "/b.h", "a climb");
+                      checks.expect(form(root + "/./a//b.h") == root + "/a/b.h", "what says nothing");
+                      checks.expect(form(root + "/.a/..b/c.h") == root + "/.a/..b/c.h", "names that start with a dot");
+                      checks.expect(form("../a.h") == "../a.h" && form("./a.h") == "a.h" && form("..") == "..", "relative");
+                      checks.expect(form(root + "/a/") == root + "/a/", "a separator at the end");
+                      checks.raise();
+                  })
+            .Execute();
+    }};
+
 #ifndef _WIN32
 // Creating a symbolic link needs a privilege on Windows: the scenario runs elsewhere.
 const speclab::Register probedThroughLink{"Shadowing: a tested name that climbs out of a symbolic link", "unit,shadow", [] {

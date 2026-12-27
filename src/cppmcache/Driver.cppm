@@ -1194,6 +1194,20 @@ std::string renderDepfile(std::string_view                                      
 // A path in the form two spellings of the same file compare equal in. Windows file names are not
 // case-sensitive, and MSVC reports the files it read in lower case, with backslashes.
 fs::path comparablePath(const fs::path& original) {
+    // Most paths are in that form already, and making one normal costs more than telling so: a unit asks it of
+    // tens of thousands. A component that starts with a dot is left to the full treatment.
+    const auto& written = original.native();
+    bool        settled = !written.empty();
+    for (std::size_t i = 0; settled && i < written.size(); ++i) {
+        const auto c = written[i];
+        settled      = c != '\\' && (c != '/' || (i + 1 < written.size() && written[i + 1] != '/' && written[i + 1] != '.'));
+#ifdef _WIN32
+        settled = settled && !(c >= 'A' && c <= 'Z');
+#endif
+    }
+    if (settled && written[0] != '.') {
+        return original;
+    }
 #ifdef _WIN32
     std::string text = original.lexically_normal().generic_string();
     std::ranges::transform(text, text.begin(), [](char c) {
@@ -1466,6 +1480,54 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
     for (const auto& directory : includerDirectories) {
         includerText.push_back(withSeparator(directory));
     }
+    // Where a file of `parent` would be sought, if it was included from any project directory by its path
+    // relative to any other: `<directory>/<path>`, made normal, with a separator at the end. Such a path climbs a number of
+    // directories, then goes down: of thousands of pairs, few differ in both, and few directories in what
+    // is left of them once climbed. The files of one directory have the same answer.
+    std::map<std::string, std::set<std::string>> spelled;
+    std::map<std::size_t, std::set<std::string>> climbed;  // the project directories without their last components
+    const auto                                   above = [&](std::size_t levels) -> const std::set<std::string>& {
+        const auto [known, fresh] = climbed.try_emplace(levels);
+        if (fresh) {
+            for (const auto& directory : projectDirectories) {
+                std::string       text = withSeparator(directory);
+                const std::size_t root = directory.root_path().generic_string().size();
+                for (std::size_t level = 0; level < levels && text.size() > root; ++level) {
+                    text.resize(std::max(root, text.rfind('/', text.size() - 2) + 1));  // nothing is above the root
+                }
+                known->second.insert(std::move(text));
+            }
+        }
+        return known->second;
+    };
+    const auto spelledFrom = [&](const fs::path& parent) -> const std::set<std::string>& {
+        const auto [known, fresh] = spelled.try_emplace(parent.generic_string());
+        if (fresh) {
+            std::set<std::pair<std::size_t, std::string>> paths;
+            for (const auto& origin : projectDirectories) {
+                const fs::path path = parent.lexically_relative(origin);
+                if (path.empty() || path.is_absolute()) {
+                    continue;  // on another drive
+                }
+                std::size_t levels = 0;
+                std::string down;
+                for (const auto& part : path) {
+                    if (part == "..") {
+                        ++levels;
+                    } else if (part != ".") {
+                        down += part.generic_string() + '/';
+                    }
+                }
+                paths.emplace(levels, std::move(down));
+            }
+            for (const auto& [levels, down] : paths) {
+                for (const auto& directory : above(levels)) {
+                    known->second.insert(directory + down);
+                }
+            }
+        }
+        return known->second;
+    };
     std::set<std::string> candidates;
     for (const auto& file : files) {
         const std::string fileText             = file.generic_string();
@@ -1490,16 +1552,11 @@ std::vector<std::string> shadowCandidates(const SearchPath&               search
         // A name containing `..` can resolve outside every search directory. Consider its
         // spelling relative to each project directory, including directories of includers.
         if (!foundUnderSearchPath || inUserDirectory(file)) {
-            for (const auto& origin : projectDirectories) {
-                const fs::path name = file.lexically_relative(origin);
-                if (name.empty() || name.is_absolute()) {
-                    continue;
-                }
-                const bool climbs = *name.begin() == ".." || name == ".";
-                for (const auto& directory : projectDirectories) {
-                    if (const fs::path candidate = climbs ? (directory / name).lexically_normal() : directory / name; candidate != file) {
-                        candidates.insert(candidate.generic_string());
-                    }
+            const auto        separator = fileText.rfind('/') + 1;
+            const std::string name      = fileText.substr(separator);
+            for (const auto& directory : spelledFrom(file.parent_path())) {
+                if (std::string candidate = directory + name; candidate != fileText) {
+                    candidates.insert(std::move(candidate));
                 }
             }
         }
