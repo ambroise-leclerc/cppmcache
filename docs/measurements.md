@@ -581,8 +581,129 @@ Two more things of that issue, on the units that compile in less than 15 s, each
 | A comment appended to `WebFront.hpp`, then one reworded on its first line, with `CPPMCACHE_IGNORE_COMMENTS` | 6 hits of 6, twice |
 | The same without the setting | 5 hits, and a miss of the unit that reads that header |
 
-**What this does not say.** Nothing about MSVC, a remote cache, the cache of GitHub Actions or a whole build; the rounds of
-a virtual machine on a desktop spread by a third. The cost of a miss was not compared.
+**What this does not say.** Nothing about MSVC, a whole build or the cost of a miss, which the next section measures, nor
+about a remote cache; the rounds of a virtual machine on a desktop spread by a third.
+
+### The whole build, on shared runners
+
+Measured on 2026-12-28 with the pull requests of #204; the version printed below, 0.8.0, is the one they start from.
+WebFront is at `41b4af85`, without module scans, and its 107 units are the tests and what they need. Both tools have their
+base directories set, and GCC is given `-ffile-prefix-map=<checkout>=.`. cppmcache has no list of macros.
+
+Each round is a job on a machine of its own, where the three launchers follow one another. The ranges are therefore mostly
+those of the machines: the build with no cache takes 381 to 704 s with MSVC. Only a wide gap means something.
+
+- **Clean builds, with an empty or a full cache, and the edit that moves every line**: no significant difference.
+- **A comment appended to the central header**: with `CPPMCACHE_IGNORE_COMMENTS=1`, off by default, all 22 units hit with
+  both compilers. sccache hits with GCC and misses with MSVC.
+- **A second checkout**: with GCC, cppmcache compiles 10 units and sccache 105. With MSVC sccache compiles none, and
+  **cppmcache is the slower one, by a factor of about six**: it compiles 10 units there too.
+
+Most of those 10 are unity files, in which CMake writes the absolute path of each source: WebFront has 8 with GCC. A unit
+that uses a macro holding a path of the project is compiled again too. `-DCMAKE_UNITY_BUILD_RELOCATABLE=ON` (CMake 4.0 or later) makes the paths relative: tried
+with GCC on the i7-8700 above, on those 8 files alone and once, a second checkout then had 8 hits of 8. The tables are
+without it.
+
+**What a miss costs.** An earlier run of the same jobs ([GCC](https://github.com/ambroise-leclerc/cppmcache/actions/runs/52183419797), [MSVC](https://github.com/ambroise-leclerc/cppmcache/actions/runs/52184157226)), one round of each,
+had the phase `shadows` at 58 and 84 s for the 107 units of the first build. The pull requests now bring it to 17 and 23 s
+below, on other machines of the same kind. These are sums over calls that run four at a time.
+
+<!-- measurements:webfront-gcc:begin -->
+Measured by `tools/compare_caches.py`: GitHub's shared runners, one per round, in [run 52192501458](https://github.com/ambroise-leclerc/cppmcache/actions/runs/52192501458) of the Benchmark workflow.
+
+### Compiler cache comparison: WebFront at 41b4af85, Debug, GCC 16.1
+
+cppmcache 0.8.0, sccache 0.23.0.
+
+| Scenario | No cache | sccache | cppmcache |
+|---|---:|---:|---:|
+| Clean build, empty cache | 747.7 s (651.5–767.0) | 785.0 s (674.7–794.1), 0 hits, 107 misses | 680.9 s (669.1–789.4), 0 hits, 107 misses |
+| Clean build, populated cache | – | 13.7 s (11.6–14.0), 107 hits, 0 misses | 12.9 s (12.5–14.7), 107 hits, 0 misses |
+| Incremental build after a trailing comment in `include/webfront/WebFront.hpp` | – | 22.5 s (20.9–25.7), 22 hits, 0 misses | 18.0 s (15.3–19.7), 22 hits, 0 misses |
+| Incremental build after a comment line inserted above the code of `include/webfront/WebFront.hpp` | – | 460.4 s (398.5–478.4), 0 hits, 22 misses | 410.3 s (392.2–458.4), 0 hits, 22 misses |
+| Clean build of a second checkout, populated cache | – | 750.0 s (674.9–821.0), 2 hits, 105 misses | 228.4 s (223.8–244.1), 97 hits, 10 misses |
+
+Wall-clock time of `cmake --build`, median of 3 rounds, with the lowest and highest time in brackets: a difference within those ranges is not significant. “Not cached” counts compilations the tool passed straight to the compiler. “Build failed” means the build did not complete with that launcher; “–” that the scenario does not apply.
+
+Size of the cache after the first build: sccache 288 MiB, cppmcache 313 MiB.
+
+Settings of cppmcache besides its directory and base directory: `CPPMCACHE_IGNORE_COMMENTS=1`.
+
+Time of cppmcache itself, from `CPPMCACHE_LOG`, in the round of median time: the time of each call minus that of the compiler, summed over the calls, and the phases it went to, in seconds.
+
+| Scenario | Calls | Own time | Per call | Phases |
+|---|---:|---:|---:|---|
+| Clean build, empty cache | 107 | 32.37 s | 302.5 ms | inputs 1.51, key 0.28, prepare 0.03, shadows 17.24, store 13.31 |
+| Clean build, populated cache | 107 | 5.72 s | 53.5 ms | fetch 0.52, key 0.03, match 2.79, restore 2.35 |
+| Incremental build after a trailing comment in `include/webfront/WebFront.hpp` | 22 | 21.82 s | 992.0 ms | fetch 0.20, key 0.01, match 0.82, restore 15.50 |
+| Incremental build after a comment line inserted above the code of `include/webfront/WebFront.hpp` | 22 | 14.34 s | 651.7 ms | inputs 0.35, key 0.01, match 0.29, prepare 0.01, shadows 6.77, store 6.90 |
+| Clean build of a second checkout, populated cache | 107 | 20.23 s | 189.0 ms | fetch 1.49, inputs 0.28, key 0.29, match 12.40, restore 1.52, shadows 2.17, store 2.04 |
+<!-- measurements:webfront-gcc:end -->
+
+<!-- measurements:webfront-msvc:begin -->
+Measured by `tools/compare_caches.py`: GitHub's shared runners, one per round, in [run 52192501458](https://github.com/ambroise-leclerc/cppmcache/actions/runs/52192501458) of the Benchmark workflow.
+
+### Compiler cache comparison: WebFront at 41b4af85, /Od, MSVC 19.52
+
+cppmcache 0.8.0, sccache 0.23.0.
+
+| Scenario | No cache | sccache | cppmcache |
+|---|---:|---:|---:|
+| Clean build, empty cache | 499.3 s (380.5–704.4) | 487.9 s (422.9–668.1), 0 hits, 107 misses | 488.0 s (392.0–701.9), 0 hits, 107 misses |
+| Clean build, populated cache | – | 9.4 s (8.4–10.2), 107 hits, 0 misses | 9.7 s (7.5–10.6), 107 hits, 0 misses |
+| Incremental build after a trailing comment in `include/webfront/WebFront.hpp` | – | 277.4 s (228.1–369.6), 0 hits, 22 misses | 9.1 s (7.4–10.3), 22 hits, 0 misses |
+| Incremental build after a comment line inserted above the code of `include/webfront/WebFront.hpp` | – | 287.7 s (243.4–368.9), 0 hits, 22 misses | 283.3 s (230.8–409.7), 0 hits, 22 misses |
+| Clean build of a second checkout, populated cache | – | 38.8 s (35.4–53.5), 107 hits, 0 misses | 223.2 s (188.0–229.7), 97 hits, 10 misses |
+
+Wall-clock time of `cmake --build`, median of 3 rounds, with the lowest and highest time in brackets: a difference within those ranges is not significant. “Not cached” counts compilations the tool passed straight to the compiler. “Build failed” means the build did not complete with that launcher; “–” that the scenario does not apply.
+
+Size of the cache after the first build: sccache 125 MiB, cppmcache 134 MiB.
+
+Settings of cppmcache besides its directory and base directory: `CPPMCACHE_IGNORE_COMMENTS=1`.
+
+Time of cppmcache itself, from `CPPMCACHE_LOG`, in the round of median time: the time of each call minus that of the compiler, summed over the calls, and the phases it went to, in seconds.
+
+| Scenario | Calls | Own time | Per call | Phases |
+|---|---:|---:|---:|---|
+| Clean build, empty cache | 107 | 47.06 s | 439.8 ms | inputs 5.06, key 0.44, prepare 0.12, shadows 23.27, store 18.09 |
+| Clean build, populated cache | 107 | 13.16 s | 123.0 ms | fetch 0.56, key 0.25, match 7.44, restore 4.79 |
+| Incremental build after a trailing comment in `include/webfront/WebFront.hpp` | 22 | 4.90 s | 222.5 ms | fetch 0.35, key 0.08, match 3.04, restore 1.40 |
+| Incremental build after a comment line inserted above the code of `include/webfront/WebFront.hpp` | 22 | 17.09 s | 776.8 ms | inputs 1.32, key 0.06, match 0.73, prepare 0.03, shadows 7.62, store 7.30 |
+| Clean build of a second checkout, populated cache | 107 | 19.14 s | 178.9 ms | fetch 0.39, inputs 0.44, key 0.35, match 12.24, prepare 0.01, restore 1.08, shadows 1.99, store 2.59 |
+<!-- measurements:webfront-msvc:end -->
+
+## In the GitHub Actions cache, against sccache
+
+Measured on 2026-12-28 on `windows-2025` runners, by the Benchmark workflow with the input `actions-cache`
+([run 52192501458](https://github.com/ambroise-leclerc/cppmcache/actions/runs/52192501458)): WebFront at `41b4af85`, MSVC, `/Od`, 107 units, one round. The first push fills
+the cache, as the default branch does. The second changes the central header, the third also one test, each on a fresh
+runner. sccache keeps one entry per object; cppmcache keeps its directory, as the setup action does.
+
+| Cache | Push | Hits | Restore | Build | Save | Stored |
+|---|---|---:|---:|---:|---:|---:|
+| sccache | default branch | 0 | – | 373 s | – | 113 MiB in 108 entries |
+| | the header | 85 | – | 294 s | – | 68 MiB in 22 |
+| | a test | 106 | – | 46 s | – | under 1 MiB in 1 |
+| cppmcache, saved by every run (`save: always`) | default branch | 0 | 0 s | 406 s | 6 s | 118 MiB in 1 |
+| | the header | 85 | 3 s | 257 s | 8 s | 190 MiB in 1 |
+| | a test | 106 | 4 s | 9 s | 7 s | 190 MiB in 1 |
+| cppmcache, `save-additions` | the header | 85 | 4 s | 270 s | 4 s | 72 MiB in 1 |
+| | a test | 106 | 5 s | 10 s | 8 s | 72 MiB in 1 |
+| cppmcache, saved by the default branch only (the default) | a test | 84 | 4 s | 288 s | – | nothing |
+
+sccache reads and writes its entries during the build, so its transfers are within that time.
+
+- **Saving the directory is enough for the same hits**, and the last push takes less time than through sccache: about
+  20 s with the transfers (23 s with `save-additions`), against 46 s. An earlier run ([52184157226](https://github.com/ambroise-leclerc/cppmcache/actions/runs/52184157226)) gave the same order: 20 s and 43 s.
+- **What it costs is room.** The limit of a repository is 10 GB, and `save: always` stores the whole directory at each push.
+  `save-additions` stores 72 MiB here in place of 190. An unchanged object is stored once by sccache, but at each push by
+  `save-additions` until the prune action deletes the earlier ones: sccache still stores the least.
+- **The default is not enough** for a pull request of several pushes: each compiles again what the first one changed.
+
+**What this does not say.** The trial did not run in a repository at its limit. WebFront's own is there, with sccache: on
+2026-12-27 its cache held 10.7 GB in 3847 entries. Of eight recent Windows jobs, six compiled at most 4 units and built in 68 to
+398 s; the other two compiled 147 and 160 units, in 1469 and 2769 s. Their logs do not say whether entries had been
+evicted or the units had changed. Nor was a large project tried, whose directory takes longer to transfer.
 
 ## Compression of the local cache
 
