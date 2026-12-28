@@ -148,17 +148,17 @@ with `CPPMCACHE_BASEDIR` set ([quick start](#on-your-machine); the setup action 
 <!-- measurements:gain:begin -->
 | Project and compiler | No cache | ccache | cppmcache | Gain |
 |---|---:|---:|---:|---:|
-| cppmcache itself, GCC 16.1 | 90.2 s | 84.2 s (3 units of 47 cached) | **14.7 s** | 6× |
-| cppmcache itself, Clang 21 on Linux | 56.1 s | 41.0 s (15 units of 47 cached) | **7.7 s** | 7× |
-| cppmcache itself, Clang 21 on macOS | 40.5 s | 31.5 s (3 units of 47 cached) | **6.3 s** | 6× |
-| cppmcache itself, MSVC 19.52 | 65.2 s | 62.0 s (3 units of 47 cached) | **6.3 s** | 10× |
+| cppmcache itself, GCC 16.1 | 94.9 s | 91.4 s (3 units of 56 cached) | **12.6 s** | 8× |
+| cppmcache itself, Clang 21 on Linux | 42.9 s | 33.5 s (19 units of 56 cached) | **4.6 s** | 9× |
+| cppmcache itself, Clang 21 on macOS | 51.4 s | 43.3 s (counts vary between rounds) | **8.5 s** | 6× |
+| cppmcache itself, MSVC 19.52 | 126.1 s | 121.6 s (3 units of 56 cached) | **10.9 s** | 12× |
 
-Medians of 3 rounds from run [49641459760](https://github.com/ambroise-leclerc/cppmcache/actions/runs/49641459760) of commit `e29bbe1`, 2026-12-15, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
+Medians of 3 rounds from run [52302937886](https://github.com/ambroise-leclerc/cppmcache/actions/runs/52302937886) of commit `df9eae3`, 2026-12-28, on GitHub's shared runners; the full tables, with the lowest and highest times, are in [docs/measurements.md](docs/measurements.md#from-ci).
 <!-- measurements:gain:end -->
 
 Every C++ unit is a hit in those rebuilds; the C files of the bundled zstd, which the benchmark gives
-to the compiler directly, make up most of the time left. The commit measured has the
-sources of cppmcache 0.5.3.
+to the compiler directly, make up most of the time left. The sources of the program are the
+same in 1.0.0-rc.1.
 
 **On projects by other people.** Three module projects that the author had no part in,
 [bounded-integer](https://github.com/davidstone/bounded-integer),
