@@ -1238,8 +1238,9 @@ is used, by a warning on the standard error.
   are stable, the reasons that follow `miss:`, `passthrough:` and `uncacheable:` in `--print-stats` are not).
 - The C++ modules of `src/`: cppmcache is a program, and is not meant to be linked.
 - The CMake options that serve to develop and package cppmcache: `CPPMCACHE_SANITIZE`,
-  `CPPMCACHE_FUZZ`, `CPPMCACHE_GLIBC_COMPAT`; and the variables that the actions and cppmcache itself
-  set for their own use, such as `CPPMCACHE_SAVE_KEY`, `CPPMCACHE_SETUP_*` and `CPPMCACHE_LINK`.
+  `CPPMCACHE_FUZZ`, `CPPMCACHE_GLIBC_COMPAT`; the variable `CPPMCACHE_LLVM_ROOT` of its toolchain files;
+  and the variables that the actions, the CMake file of a release and cppmcache itself set for their own
+  use, such as `CPPMCACHE_SAVE_KEY`, `CPPMCACHE_SETUP_*`, `CPPMCACHE_RELEASE_VERSION` and `CPPMCACHE_LINK`.
 - The way a key is made: what is hashed, in which order, so which compilations share an entry. An
   improvement of the key can make entries that used to be shared distinct.
 

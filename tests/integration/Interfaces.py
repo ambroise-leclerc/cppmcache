@@ -86,6 +86,29 @@ log = re.sub(r"```.*?```", "", section("Reading the log").split("| Phase")[0], f
 words = re.findall(r"^\| `(\w+)`", section("Reading the statistics").split("| Name")[0], re.MULTILINE)
 same("outcomes of the log", outcomes, words + [name for name in re.findall(r"`([^`]*)`", log) if re.fullmatch("[a-z ]+", name) and name != "compile"])
 
+phases = re.findall(r'\.phase\("(\w+)"\)', sources)
+same("phases of the log", phases, re.findall(r"^\| `(\w+)`", section("Reading the log").split("| Phase")[1], re.MULTILINE))
+
+# The CMake file of a release: the arguments of its function, and the variables it reads. Those that start with an
+# underscore are its own, and CPPMCACHE_RELEASE_VERSION is what it sets.
+release = re.sub(r"#\[\[.*?\]\]|^\s*#.*?$", "", (root / "cmake" / "cppmcache-release.cmake.in").read_text(encoding="utf-8"),
+                 flags=re.DOTALL | re.MULTILINE)
+arguments = re.search(r'cmake_parse_arguments\(PARSE_ARGV 0 arg "([A-Z_;]*)" "([A-Z_;]*)" "([A-Z_;]*)"\)', release)
+arguments = [name for group in arguments.groups() for name in group.split(";") if name]
+signature = re.search(r"^cppmcache_use_release\((\[.*)\)$", section("From the CMake files of a project"), re.MULTILINE).group(1)
+same("arguments of cppmcache_use_release()", arguments, re.findall(r"\[([A-Z_]+)", signature))
+read = set(re.findall(r"(?<!\w)CPPMCACHE_[A-Z_]+\b", release)) - {"CPPMCACHE_RELEASE_VERSION"}
+bullet = stable[stable.index("- The asset `cppmcache-release.cmake`"):stable.index("- `cmake/CppmcacheScan.cmake`")]
+same("variables of cppmcache-release.cmake", read | {f"CPPMCACHE_{name}" for name in arguments}, re.findall(r"`(CPPMCACHE_[A-Z_]+)`", bullet))
+
+# The CMake options of cppmcache itself, stable or not.
+options = re.findall(r"^\s*(?:option\((CPPMCACHE_\w+)|set\((CPPMCACHE_\w+)[^)]*\bCACHE\b)", (root / "CMakeLists.txt").read_text(encoding="utf-8"),
+                     re.MULTILINE)
+unstable = section("Stable interfaces").split("**Not stable.**")[1]
+documented = [stable[stable.index("- `cppmcache_enable()`"):stable.index("- The asset")],
+              unstable[unstable.index("- The CMake options"):].split(";")[0]]
+same("CMake options", [first or second for first, second in options], re.findall(r"`(CPPMCACHE_\w+)`", "".join(documented)))
+
 # The actions.
 setup = section("In GitHub Actions")
 same("inputs of the setup action", keys("action.yml", "inputs"), re.findall(r"^\| `([a-z0-9-]+)`", setup, re.MULTILINE))
