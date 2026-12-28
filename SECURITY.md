@@ -15,9 +15,8 @@ the release notes, with credit to you if you wish it.
 
 ## Supported versions
 
-Fixes are made on the latest release only, and on the candidate for 1.0.0 while it is out: upgrade to one
-of them before you report, or say why you cannot. The action in this
-repository installs the release it is pinned to: update the pin.
+Fixes are made on the latest release only: upgrade to it before you report, or say why you cannot. The
+action in this repository installs the release it is pinned to: update the pin.
 
 ## What counts
 

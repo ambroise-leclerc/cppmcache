@@ -24,7 +24,7 @@ project(cppmcache VERSION 1.0.0
     HOMEPAGE_URL "https://github.com/ambroise-leclerc/cppmcache"
     LANGUAGES CXX)
 # "rc.1" in the release candidate 1.0.0-rc.1, empty in a release: project() takes numbers only.
-set(cppmcache_prerelease "rc.1")
+set(cppmcache_prerelease "")
 set(cppmcache_version "${PROJECT_VERSION}")
 if(cppmcache_prerelease)
     string(APPEND cppmcache_version "-${cppmcache_prerelease}")

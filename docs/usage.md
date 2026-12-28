@@ -8,7 +8,7 @@ The repository is also an action that installs a released binary, checks it agai
 of the release, puts it on the `PATH` and keeps the cache directory between runs.
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.8.0
+- uses: ambroise-leclerc/cppmcache@v1.0.0
   with:
     compiler: g++-16                    # part of the key of the saved cache
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
@@ -19,7 +19,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 
 | Input            | Default                    | Meaning                                                        |
 |------------------|----------------------------|----------------------------------------------------------------|
-| `version`        | the release of the action  | version to install, such as `0.8.0`, or `latest`               |
+| `version`        | the release of the action  | version to install, such as `1.0.0`, or `latest`               |
 | `sha256sums`     | empty                      | digests the archive must match, in `SHA256SUMS` format         |
 | `verify-provenance` | `auto`                  | check that the Release workflow built the archive: `auto`, `required` or `false` |
 | `on-download-failure` | `fail`                | after several attempts, `fail`, or `continue` without cppmcache, see below |
@@ -46,7 +46,7 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   output `path` is empty, and a build given that output has no launcher.
 
   ```yaml
-  - uses: ambroise-leclerc/cppmcache@v0.8.0
+  - uses: ambroise-leclerc/cppmcache@v1.0.0
     id: cppmcache
     with:
       on-download-failure: continue
@@ -68,11 +68,11 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   the build (from 0.8.0):
 
   ```yaml
-  - uses: ambroise-leclerc/cppmcache@v0.8.0
+  - uses: ambroise-leclerc/cppmcache@v1.0.0
     with:
       explicit-save: true               # restores only; "save" still says which runs save
   - run: cmake --build build
-  - uses: ambroise-leclerc/cppmcache/save@v0.8.0
+  - uses: ambroise-leclerc/cppmcache/save@v1.0.0
     if: ${{ !cancelled() }}
   - run: ctest --test-dir build
   ```
@@ -107,7 +107,7 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   env:
     ON_DEFAULT_BRANCH: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
   steps:
-    - uses: ambroise-leclerc/cppmcache@v0.8.0
+    - uses: ambroise-leclerc/cppmcache@v1.0.0
       with:
         restore: ${{ env.ON_DEFAULT_BRANCH != 'true' }}
     - run: cmake --build build
@@ -138,7 +138,7 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
     prune:
       runs-on: ubuntu-latest
       steps:
-        - uses: ambroise-leclerc/cppmcache/prune@v0.8.0
+        - uses: ambroise-leclerc/cppmcache/prune@v1.0.0
           with:
             unused-days: 14     # optional: the last cache of a compiler no longer used goes too
   ```
@@ -169,7 +169,7 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   the version of the action and of the binary, and an update bot can maintain it:
 
   ```yaml
-  - uses: ambroise-leclerc/cppmcache@<commit>   # v0.8.0
+  - uses: ambroise-leclerc/cppmcache@<commit>   # v1.0.0
   ```
 
   `version` chooses another release, or `latest`. Before 0.8.0, the default was `latest`, whatever
@@ -191,14 +191,14 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   platform, since each runner picks the line for its own archive:
 
   ```yaml
-  - uses: ambroise-leclerc/cppmcache@<commit>   # v0.8.0
+  - uses: ambroise-leclerc/cppmcache@<commit>   # v1.0.0
     with:
-      version: 0.8.0
+      version: 1.0.0
       sha256sums: |
-        <sha256>  cppmcache-0.8.0-linux-x86_64.tar.gz
-        <sha256>  cppmcache-0.8.0-linux-aarch64.tar.gz
-        <sha256>  cppmcache-0.8.0-macos-arm64.tar.gz
-        <sha256>  cppmcache-0.8.0-windows-x86_64.zip
+        <sha256>  cppmcache-1.0.0-linux-x86_64.tar.gz
+        <sha256>  cppmcache-1.0.0-linux-aarch64.tar.gz
+        <sha256>  cppmcache-1.0.0-macos-arm64.tar.gz
+        <sha256>  cppmcache-1.0.0-windows-x86_64.zip
   ```
 
 - The token the action is given serves to look up the latest release and to read the attestation; it
@@ -675,7 +675,7 @@ gate).
 
 ## From the CMake files of a project
 
-`cppmcache-release.cmake`, an asset of each release after 0.8.0, downloads the binary of that release
+`cppmcache-release.cmake`, an asset of each release from 1.0.0 on, downloads the binary of that release
 and makes it the compiler launcher, with CMake 3.21 or later:
 
 ```cmake
@@ -1185,9 +1185,8 @@ The time of cppmcache itself is `total` minus `compile`.
 
 ## Stable interfaces
 
-From 1.0.0, what follows is what you can rely on; the rest can change in any release. The release
-candidates of 1.0.0 already have these interfaces: one of them would change only to repair a defect. A
-change to the stable part is written in [CHANGELOG.md](../CHANGELOG.md).
+From 1.0.0, what follows is what you can rely on; the rest can change in any release. A change
+to the stable part is written in [CHANGELOG.md](../CHANGELOG.md).
 
 **Stable.** An interface of this list is changed or removed only in a major version, and was
 announced as deprecated in an earlier release, in its notes and, where cppmcache can tell that it
@@ -1255,9 +1254,8 @@ the second version finds the entries of the first, since the format is not stabl
 makes a version unable to use the cache of another without a miss is a change of the format, and
 bumps `formatVersion`.
 
-**Which versions get fixes.** Only the latest release does, before 1.0 and after: from 1.0, the
-latest release of the major version, with security fixes (see [SECURITY.md](../SECURITY.md)) for
-that one as well. Pin an old version and you pin its bugs.
+**Which versions get fixes.** Only the latest release does, security fixes included (see
+[SECURITY.md](../SECURITY.md)). Pin an old version and you pin its bugs.
 
 **Notes of a change.** The release notes that GitHub generates list pull requests. A change to a
 stable interface, or to something that a user can see and was relying on (the meaning of a value, the

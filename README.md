@@ -10,7 +10,7 @@ and stop recompiling modules that have not changed.
 [![CI](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ambroise-leclerc/cppmcache?label=release)](https://github.com/ambroise-leclerc/cppmcache/releases/latest)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
-[![Status: 1.0 release candidate](https://img.shields.io/badge/status-1.0%20release%20candidate-yellow)](https://github.com/ambroise-leclerc/cppmcache/releases/tag/v1.0.0-rc.1)
+[![Status: stable](https://img.shields.io/badge/status-stable-brightgreen)](docs/usage.md#stable-interfaces)
 
 [![Linux, GCC 16](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Linux%2C%20GCC%2016.1&label=Linux%20%C2%B7%20GCC%2016)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 [![Linux, Clang 21](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Linux%2C%20Clang%2021%20with%20libc%2B%2B&label=Linux%20%C2%B7%20Clang%2021)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
@@ -28,13 +28,6 @@ and stop recompiling modules that have not changed.
 <sub><a href="https://github.com/ambroise-leclerc/MduX">MduX</a>, 336 units, GCC 16.1, ccache 4.12.3, Ryzen 9 3900X. Median of 3 rounds, <a href="docs/measurements.md#mdux">measured on 2026-12-15</a>.</sub>
 
 </div>
-
-> [!NOTE]
-> **1.0.0-rc.1 is out, for you to try**: `ambroise-leclerc/cppmcache@v1.0.0-rc.1` in a workflow, or its
-> [archives](https://github.com/ambroise-leclerc/cppmcache/releases/tag/v1.0.0-rc.1). It becomes 1.0.0 after four
-> weeks without a wrong object or a build that fails because of cppmcache. If you meet either, please
-> [open an issue](https://github.com/ambroise-leclerc/cppmcache/issues/new/choose). The examples below install the
-> latest release, 0.8.0; what they mark "after 0.8.0" is in the candidate.
 
 ## Why
 
@@ -72,7 +65,7 @@ each of the two is slower).
 Installs a released binary, checks it, and keeps the cache between runs:
 
 ```yaml
-- uses: ambroise-leclerc/cppmcache@v0.8.0
+- uses: ambroise-leclerc/cppmcache@v1.0.0
 - run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER_LAUNCHER=cppmcache
 - run: cmake --build build
 - run: cppmcache -s
@@ -88,7 +81,7 @@ Each release carries `cppmcache-release.cmake`, which holds the digests of its o
 pins it with the one digest that the release notes give, and needs nothing installed.
 
 ```cmake
-file(DOWNLOAD https://github.com/ambroise-leclerc/cppmcache/releases/download/v<version>/cppmcache-release.cmake
+file(DOWNLOAD https://github.com/ambroise-leclerc/cppmcache/releases/download/v1.0.0/cppmcache-release.cmake
      ${CMAKE_BINARY_DIR}/cppmcache-release.cmake
      EXPECTED_HASH SHA256=<digest from the release notes>)
 include(${CMAKE_BINARY_DIR}/cppmcache-release.cmake)
@@ -97,8 +90,8 @@ cppmcache_use_release()     # after project(), before the targets
 
 It takes an installed `cppmcache` of at least that version, else downloads the archive of the host
 once for all build trees. It also sets up what a CMake build needs beyond the launcher: the base
-directory, `std` with GCC, and the scans when asked (`SCANS ON`). The releases after 0.8.0 have the file
-([details](docs/usage.md#from-the-cmake-files-of-a-project)).
+directory, `std` with GCC, and the scans when asked (`SCANS ON`). The releases from
+1.0.0 on have it ([details](docs/usage.md#from-the-cmake-files-of-a-project)).
 
 ### On your machine
 
@@ -108,10 +101,10 @@ aarch64 (glibc 2.35 or later), macOS 15 or later on Apple Silicon, Windows x86_6
 for example:
 
 ```sh
-curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v0.8.0/cppmcache-0.8.0-linux-x86_64.tar.gz | tar xz
+curl -L https://github.com/ambroise-leclerc/cppmcache/releases/download/v1.0.0/cppmcache-1.0.0-linux-x86_64.tar.gz | tar xz
 export CPPMCACHE_BASEDIR=$PWD     # share between build directories and checkouts: the project's root
 cmake -S . -B build -G Ninja \
-    -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-0.8.0-linux-x86_64/bin/cppmcache
+    -DCMAKE_CXX_COMPILER_LAUNCHER=$PWD/cppmcache-1.0.0-linux-x86_64/bin/cppmcache
 cmake --build build
 ```
 
@@ -121,7 +114,7 @@ another directory beside it, `build-debug` with the same options for instance, b
 another name, or another checkout, shares nothing**: the working directory and every absolute path
 are part of the key ([details](docs/usage.md#sharing-a-cache-between-locations)). The variable must
 be set for the builds, not only at configure time. A `CMakeLists.txt` can give it instead, in front of the
-compiler (after 0.8.0):
+compiler:
 
 ```cmake
 set(CMAKE_CXX_COMPILER_LAUNCHER cppmcache "basedir=${CMAKE_SOURCE_DIR}")
@@ -133,7 +126,7 @@ With [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake)
 ([requirements](docs/usage.md#importing-it-with-cpm)):
 
 ```cmake
-CPMAddPackage("gh:ambroise-leclerc/cppmcache#v0.8.0")
+CPMAddPackage("gh:ambroise-leclerc/cppmcache#v1.0.0")
 cppmcache_enable(my_library my_executable)
 ```
 
@@ -314,7 +307,7 @@ The full description is in [docs/design.md](docs/design.md).
 ## Limits to know about
 
 - The format of the cache may change between versions, which costs one build of misses. The interfaces that
-  1.0 keeps stable are [listed](docs/usage.md#stable-interfaces).
+  stay the same until the next major version are [listed](docs/usage.md#stable-interfaces).
 - Early cutoff needs the compiler to produce an identical BMI. With GCC, moving a declaration of an
   interface changes it; with Clang, so does any edit that changes the length of the file, and with
   MSVC even a comment edited in place
