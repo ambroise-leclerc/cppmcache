@@ -67,7 +67,7 @@ void usage() {
     std::println("  cppmcache -h | --help           shows this text");
     std::println("");
     std::println("Settings of one compilation, in front of the compiler (they win over the environment):");
-    std::println("  basedir=, compilercheck=, disable=, ignore_macros=, log=, recache=");
+    std::println("  basedir=, compilercheck=, disable=, ignore_comments=, ignore_macros=, log=, recache=");
     std::println("                                  as the variable of the same name after CPPMCACHE_");
     std::println("  extra_files_to_hash=            files added to the key, separated as in the PATH");
     std::println("");
@@ -80,6 +80,7 @@ void usage() {
     std::println("  CPPMCACHE_VERIFY                check the digest of every blob served (same values)");
     std::println("  CPPMCACHE_BASEDIR               absolute directory under which paths are made relative");
     std::println("  CPPMCACHE_COMPILERCHECK         'content': identify the compiler by its content");
+    std::println("  CPPMCACHE_IGNORE_COMMENTS       a header of which only comments changed is the same (0, false, no and off: not set)");
     std::println("  CPPMCACHE_IGNORE_MACROS         macros left out of the key of a unit that does not use them");
     std::println("  CPPMCACHE_REMOTE                URL of a remote cache");
     std::println("  CPPMCACHE_REMOTE_READ_ONLY      fetch from the remote cache, never publish (same values)");

@@ -85,6 +85,8 @@ struct Config {
     std::uintmax_t maxSize = std::uintmax_t{5} << 30;
     // Macros of the command line that are left out of the key of a unit that does not use them.
     std::vector<std::string> ignoreMacros;
+    // A header of which only comments changed, without moving a line, is the one an entry was made with.
+    bool ignoreComments = false;
 };
 
 // A size as CPPMCACHE_MAXSIZE takes it: a whole number of bytes, or followed by K, M, G or T, powers
@@ -169,7 +171,7 @@ std::string maskedUrl(std::string_view url) {
 // The settings that a command may give in front of the compiler, `basedir=<directory>` for
 // CPPMCACHE_BASEDIR: those that make sense for one compilation. `extra_files_to_hash`, which has no
 // variable, is read where the command is.
-inline constexpr std::array<std::string_view, 6> commandSettings{"basedir", "compilercheck", "disable", "ignore_macros", "log", "recache"};
+inline constexpr std::array<std::string_view, 7> commandSettings{"basedir", "compilercheck", "disable", "ignore_comments", "ignore_macros", "log", "recache"};
 
 // The variable that a setting of a command stands for: its name in capitals, after `CPPMCACHE_`.
 std::string settingVariable(std::string_view key) {
@@ -346,6 +348,7 @@ Config loadConfig(const std::map<std::string, std::string>& overrides = {}) {
              !list.empty(),
              refused.empty() ? std::string{} : std::format("{}: not the name of a macro that can be left out, and ignored", refused));
     }
+    config.ignoreComments = toggle("CPPMCACHE_IGNORE_COMMENTS");
     // Credentials are validated where they are used; here they are only said to be set.
     for (const char* name : {"CPPMCACHE_REMOTE_TOKEN", "CPPMCACHE_REMOTE_PASSWORD"}) {
         note(name, "", environment(name).has_value());
