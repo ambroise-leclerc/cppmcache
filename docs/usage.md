@@ -433,6 +433,9 @@ export CPPMCACHE_BASEDIR=$PWD        # the directory that holds both the sources
   it together: from words of three letters or more anywhere, comments included (`DATA` and `DIR` in any header
   are enough), and from shorter ones in the body of a macro or in one call. A command that also undefines a
   macro (`-U`) keeps them all in the key.
+- The unity files that CMake generates (`UNITY_BUILD`) include their sources by absolute path, and are
+  compiled in each checkout. With CMake 4.0 or later, `-DCMAKE_UNITY_BUILD_RELOCATABLE=ON` makes those paths
+  relative, and the files are shared.
 - The working directory leaves the key, unless the object records it: with debug information, and
   no `-fdebug-prefix-map=` or `-ffile-prefix-map=` whose old directory contains the working
   directory, nor a relative `-fdebug-compilation-dir=` (Clang); and with the
