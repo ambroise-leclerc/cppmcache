@@ -19,7 +19,8 @@ name: Benchmark
 # Started by hand with "webfront" set, it also compares cppmcache with sccache on WebFront, a header-only
 # project without modules, with GCC and with MSVC (#204). Each of the three rounds has a runner of
 # its own, because a round compiles the project five times or so; tools/publish_measurements.py --combine
-# joins their reports.
+# joins their reports. With "actions-cache" ticked, three pushes to WebFront follow one another, to
+# compare what sccache and cppmcache keep in the GitHub Actions cache (actions-cache-trial.yml).
 
 on:
   schedule:
@@ -40,6 +41,10 @@ on:
         type: choice
         options: ["no", gcc, msvc, both]
         default: "no"
+      actions-cache:
+        description: Also compare what sccache and cppmcache keep in the GitHub Actions cache (two hours)
+        type: boolean
+        default: false
       webfront-ref:
         description: WebFront commit to measure
         type: string
@@ -846,3 +851,59 @@ jobs:
           name: cache-comparison-webfront-msvc-${{ matrix.round }}
           path: comparison-webfront-msvc.*
           if-no-files-found: ignore
+
+  actions-cache-base:
+    name: Actions cache, default branch
+    if: github.event_name == 'workflow_dispatch' && inputs.actions-cache
+    uses: ./.github/workflows/actions-cache-trial.yml
+    with:
+      stage: base
+      tools: '["sccache", "directory"]'
+      webfront-ref: ${{ inputs.webfront-ref }}
+
+  actions-cache-push-1:
+    name: Actions cache, first push
+    needs: actions-cache-base
+    uses: ./.github/workflows/actions-cache-trial.yml
+    with:
+      stage: push-1
+      tools: '["sccache", "directory"]'
+      webfront-ref: ${{ inputs.webfront-ref }}
+
+  actions-cache-push-2:
+    name: Actions cache, second push
+    needs: actions-cache-push-1
+    uses: ./.github/workflows/actions-cache-trial.yml
+    with:
+      stage: push-2
+      tools: '["sccache", "directory", "directory-base-only"]'
+      webfront-ref: ${{ inputs.webfront-ref }}
+
+  # Also after a failure, so that nothing stays in the cache of this repository.
+  actions-cache-report:
+    name: Actions cache, report
+    needs: [actions-cache-base, actions-cache-push-1, actions-cache-push-2]
+    if: always() && needs.actions-cache-base.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # There may be nothing, and entries to delete all the same.
+      - name: Download what the jobs measured
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: actions-cache-trial-*
+          path: trial
+
+      - name: Report, and delete what this run stored
+        shell: bash # with pipefail
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/actions_cache_trial.py report trial --delete | tee -a "$GITHUB_STEP_SUMMARY"
