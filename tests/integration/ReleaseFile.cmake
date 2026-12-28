@@ -155,6 +155,11 @@ execute_process(COMMAND ${ENVIRONMENT} "${CMAKE_COMMAND}" -P "${WORK_DIR}/visual
 if(NOT status EQUAL 0 OR NOT output MATCHES "takes no compiler launcher")
     message(FATAL_ERROR "the Visual Studio generator must be told apart:\n${output}")
 endif()
+execute_process(COMMAND ${ENVIRONMENT} "${CMAKE_COMMAND}" -DCPPMCACHE_REQUIRED=ON -P "${WORK_DIR}/visual-studio.cmake"
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+if(status EQUAL 0 OR NOT output MATCHES "takes no compiler launcher")
+    message(FATAL_ERROR "CPPMCACHE_REQUIRED must fail with the Visual Studio generator, as REQUIRED does:\n${output}")
+endif()
 
 configure(named status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/downloads" "-DCPPMCACHE_EXECUTABLE=${WORK_DIR}/nothing")
 file(READ "${WORK_DIR}/named/launcher.txt" launcher)
@@ -183,6 +188,11 @@ endif()
 configure(required status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${url}/absent" -DUSE=REQUIRED)
 if(status EQUAL 0)
     message(FATAL_ERROR "REQUIRED must fail the configuration:\n${output}")
+endif()
+configure(required-variable status output "-DCPPMCACHE_DOWNLOAD_DIR=${WORK_DIR}/none" "-DCPPMCACHE_RELEASE_URL=${url}/absent"
+    -DCPPMCACHE_REQUIRED=ON)
+if(status EQUAL 0)
+    message(FATAL_ERROR "CPPMCACHE_REQUIRED must fail the configuration:\n${output}")
 endif()
 
 message(STATUS "4. an archive that is not the one of the digest is refused")
