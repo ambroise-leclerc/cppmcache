@@ -18,7 +18,7 @@ and stop recompiling modules that have not changed.
 [![macOS, Clang 21](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=macOS%2C%20Clang%2021%20with%20libc%2B%2B&label=macOS%20%C2%B7%20Clang%2021)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 [![Windows, MSVC](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Windows%2C%20MSVC&label=Windows%20%C2%B7%20MSVC)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 
-[Quick start](#quick-start) · [Measurements](#what-you-gain) · [Compilers](#supported-compilers) · [Shared cache](#sharing-the-cache) · [Limits](#limits-to-know-about) · [Full documentation](docs/usage.md)
+[Quick start](#quick-start) · [Measurements](#what-you-gain) · [Compilers](#supported-compilers) · [Shared cache](#sharing-the-cache) · [Commands](#commands) · [Limits](#limits-to-know-about) · [Documentation](#documentation)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/rebuild-dark.svg">
@@ -42,13 +42,21 @@ modules project it passes most compilations straight to the compiler
   every importer is a hit. GCC gains the most from this ([why](docs/design.md#early-cutoff-and-source-locations)).
 - **One line to adopt, one line to remove.** It is a CMake compiler launcher: no change to your
   sources or targets. A command it does not understand goes to the compiler unchanged.
-- **It tells you why.** `cppmcache -s` lists the reasons why compilations were not cached, the most
-  frequent first.
+- **It tells you why.** `cppmcache -s` lists the reasons why compilations missed or were not cached,
+  the most frequent first, and what to set when something can be done about one.
+- **More than compilations.** [clang-tidy](docs/usage.md#clang-tidy), the
+  [scans for module dependencies](docs/usage.md#scans-for-module-dependencies) and
+  [commands whose inputs you declare](docs/usage.md#commands-other-than-compilations) go through the
+  same cache.
 - **Ready for teams and CI.** A GitHub Action, and a remote cache over HTTP(S) or gRPC that works
   with bazel-remote, Buildbarn and BuildBuddy.
 
-No modules in your project? Stay with [ccache](https://ccache.dev): it is mature, and modules are
-what cppmcache adds.
+**No modules in your project?** [ccache](https://ccache.dev) and
+[sccache](https://github.com/mozilla/sccache) are mature, and modules are what cppmcache adds. It does
+cache ordinary units: on a project of 107 units without modules, its clean builds took the time of
+sccache's, within the noise of the machines
+([comparison](docs/measurements.md#against-sccache-on-a-project-without-modules), which also shows where
+each of the two is slower).
 
 ## Quick start
 
@@ -62,6 +70,10 @@ Installs a released binary, checks it, and keeps the cache between runs:
 - run: cmake --build build
 - run: cppmcache -s
 ```
+
+By default, the runs of the default branch save the cache, and pull requests start from it. What to save,
+how much and when, the check of the binary's provenance and the other inputs are in
+[docs/usage.md](docs/usage.md#in-github-actions).
 
 ### From the CMake files of a project
 
@@ -78,7 +90,7 @@ cppmcache_use_release()     # after project(), before the targets
 
 It takes an installed `cppmcache` of at least that version, else downloads the archive of the host
 once for all build trees. It also sets up what a CMake build needs beyond the launcher: the base
-directory, `std` with GCC, and the scans when asked (`SCANS ON`). Releases from the one after 0.8.0 have the file
+directory, `std` with GCC, and the scans when asked (`SCANS ON`). The releases after 0.8.0 have the file
 ([details](docs/usage.md#from-the-cmake-files-of-a-project)).
 
 ### On your machine
@@ -101,7 +113,12 @@ another directory beside it, `build-debug` with the same options for instance, b
 `CPPMCACHE_BASEDIR` makes the paths under the project relative. **Without it, a build directory of
 another name, or another checkout, shares nothing**: the working directory and every absolute path
 are part of the key ([details](docs/usage.md#sharing-a-cache-between-locations)). The variable must
-be set for the builds, not only at configure time.
+be set for the builds, not only at configure time. A `CMakeLists.txt` can give it instead, in front of the
+compiler (after 0.8.0):
+
+```cmake
+set(CMAKE_CXX_COMPILER_LAUNCHER cppmcache "basedir=${CMAKE_SOURCE_DIR}")
+```
 
 ### From source, inside your own build
 
@@ -113,9 +130,7 @@ CPMAddPackage("gh:ambroise-leclerc/cppmcache#v0.8.0")
 cppmcache_enable(my_library my_executable)
 ```
 
-`cppmcache -s` shows the [statistics](docs/usage.md#reading-the-statistics), `-z` zeroes them and
-`-C` clears the cache, which [keeps itself under 5 GiB](docs/usage.md#bounding-the-size-of-the-cache)
-unless `CPPMCACHE_MAXSIZE` says otherwise.
+The importing project sets `CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` itself, up to CMake 4.4.
 
 ## What you gain
 
@@ -145,8 +160,18 @@ Every C++ unit is a hit in those rebuilds; the C files of the bundled zstd, whic
 to the compiler directly, make up most of the time left. The commit measured has the
 sources of cppmcache 0.5.3.
 
-The first build of anything gains nothing: every unit is compiled, then stored. Method, full tables
-and the other cases without a gain are in [docs/measurements.md](docs/measurements.md).
+**On projects by other people.** Three module projects that the author had no part in,
+[bounded-integer](https://github.com/davidstone/bounded-integer),
+[mp-units](https://github.com/mpusz/mp-units) and [redumper](https://github.com/superg/redumper), were
+built with Clang 23 through cppmcache 0.8.0: 30.9 s became 4.6 s, 93.5 s became 4.5 s and 170.4 s became
+10.4 s. After every build each object had the bytes that the compiler alone gives, and their tests passed on
+the build served from the cache. Those are single runs
+([table](docs/measurements.md#projects-by-other-people)).
+
+**Where there is no gain.** The first build of anything: every unit is compiled, then stored, which costs
+most on many small units (37.1 s instead of 30.9 s for the 496 of bounded-integer). An edit that changes a
+BMI: its importers are compiled again. Method, full tables and the other cases are in
+[docs/measurements.md](docs/measurements.md).
 
 ## Supported compilers
 
@@ -210,9 +235,23 @@ whoever can write to a shared cache is trusted by everyone who reads it. Let onl
 write: [who is trusted](docs/usage.md#who-is-trusted). To report a vulnerability, see
 [SECURITY.md](SECURITY.md).
 
+## Commands
+
+| Command                   | What it does                                                         |
+|---------------------------|----------------------------------------------------------------------|
+| `cppmcache <compiler> …`  | compiles through the cache; [`key=value`](docs/usage.md#settings-of-one-compilation) settings may stand in front of the compiler |
+| `cppmcache clang-tidy …`  | analyses through the cache ([how](docs/usage.md#clang-tidy))         |
+| `cppmcache run … -- <command>` | caches a command whose inputs and outputs are declared ([how](docs/usage.md#commands-other-than-compilations)) |
+| `cppmcache -s`            | shows the statistics and the reasons of what was not a hit ([how to read them](docs/usage.md#reading-the-statistics)); `--print-stats` is for programs |
+| `cppmcache --show-config` | shows each setting, its value and where it comes from                |
+| `cppmcache -z`, `-c`, `-C` | zeroes the statistics, evicts what is over the limit, empties the cache |
+
+The cache [keeps itself under 5 GiB](docs/usage.md#bounding-the-size-of-the-cache) unless
+`CPPMCACHE_MAXSIZE` says otherwise.
+
 ## Configuration
 
-Everything is set through environment variables, and the defaults suit a single machine.
+Everything can be set through environment variables, and the defaults suit a single machine.
 
 <details>
 <summary>All the variables</summary>
@@ -258,8 +297,6 @@ and on for any other value. A value that cannot be read is ignored and said in t
   that out of the digest, so identical interfaces compare equal.
 - **No preprocessor pass.** Inputs are read from what the compiler reports: the dependency file and
   module mapping for GCC and Clang, `/sourceDependencies` for MSVC.
-- **More than compilations.** clang-tidy ([how](docs/usage.md#clang-tidy)), the scans for module
-  dependencies and commands whose inputs you declare can go through the cache too.
 - **Header shadowing is detected.** A header created earlier in the search order than one a unit
   included changes what the compiler reads without changing any file it read. So does a header that
   a `__has_include` test looks for, when it appears or disappears, even if nothing includes it.
@@ -269,7 +306,8 @@ The full description is in [docs/design.md](docs/design.md).
 
 ## Limits to know about
 
-- It is a prototype: the format of the cache may change. [What is stable from 1.0, and what is not](docs/usage.md#stable-interfaces).
+- The format of the cache may change between versions, which costs one build of misses. The interfaces that
+  1.0 keeps stable are [listed](docs/usage.md#stable-interfaces).
 - Early cutoff needs the compiler to produce an identical BMI. With GCC, moving a declaration of an
   interface changes it; with Clang, so does any edit that changes the length of the file, and with
   MSVC even a comment edited in place
@@ -283,12 +321,28 @@ The full description is in [docs/design.md](docs/design.md).
   ([details](docs/usage.md#gcc-checkouts-and-the-version-of-cmake)).
 - With GCC, a module that imports other modules and is listed in several targets is compiled once
   per target: its BMI records where the BMIs it imports are ([why](docs/usage.md#a-module-in-several-targets)).
+- A macro of the command line that holds an absolute path, and the unity files that CMake generates, keep the
+  units concerned from being shared between checkouts
+  ([what to set](docs/usage.md#sharing-a-cache-between-locations)).
+- Every edit of a header is a miss for the units that read it, comments included, unless
+  [`CPPMCACHE_IGNORE_COMMENTS`](docs/usage.md#headers-of-which-only-comments-changed) is set.
 - A cache directory that is read-only serves its hits and stores nothing, and one that cannot be
   used at all is ignored with a message ([details](docs/usage.md#when-the-cache-directory-cannot-be-used)).
 - Not cached: profiling builds other than coverage, MSVC's `/Zi` (`/Z7` is), GCC module mappers
   that are programs, streams or sockets ([why](docs/usage.md#gcc-module-mappers)), and linking.
 
 The complete list is in [docs/usage.md](docs/usage.md#known-limitations).
+
+## Documentation
+
+| Page                                       | What is in it                                                     |
+|--------------------------------------------|-------------------------------------------------------------------|
+| [docs/usage.md](docs/usage.md)             | the action, every setting, sharing, the statistics and the log, the limits, the stable interfaces |
+| [docs/design.md](docs/design.md)           | how a key is made, what is stored, how a header that shadows another is seen |
+| [docs/measurements.md](docs/measurements.md) | the method and every table                                      |
+| [docs/workarounds.md](docs/workarounds.md) | the compiler and library defects that the code works around       |
+| [CHANGELOG.md](CHANGELOG.md)               | what each version changes for its users                           |
+| [SECURITY.md](SECURITY.md)                 | how to report a vulnerability, and what counts as one             |
 
 ## Building from source
 

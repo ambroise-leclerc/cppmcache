@@ -654,7 +654,7 @@ clear text, with everything else the client sends; keep `http://` to a network t
 use `https://` or `grpcs://` otherwise. Give secrets through the environment of the step, or in a
 file (`CPPMCACHE_REMOTE_TOKEN_FILE`), not on a command line.
 
-To report a vulnerability, see [SECURITY.md](SECURITY.md).
+To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 ## Importing it with CPM
 
