@@ -10,7 +10,7 @@ and stop recompiling modules that have not changed.
 [![CI](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ambroise-leclerc/cppmcache?label=release)](https://github.com/ambroise-leclerc/cppmcache/releases/latest)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
-![Status: prototype](https://img.shields.io/badge/status-prototype-orange)
+[![Status: 1.0 release candidate](https://img.shields.io/badge/status-1.0%20release%20candidate-yellow)](https://github.com/ambroise-leclerc/cppmcache/releases/tag/v1.0.0-rc.1)
 
 [![Linux, GCC 16](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Linux%2C%20GCC%2016.1&label=Linux%20%C2%B7%20GCC%2016)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
 [![Linux, Clang 21](https://img.shields.io/github/check-runs/ambroise-leclerc/cppmcache/main?nameFilter=Linux%2C%20Clang%2021%20with%20libc%2B%2B&label=Linux%20%C2%B7%20Clang%2021)](https://github.com/ambroise-leclerc/cppmcache/actions/workflows/ci.yml?query=branch%3Amain)
@@ -28,6 +28,13 @@ and stop recompiling modules that have not changed.
 <sub><a href="https://github.com/ambroise-leclerc/MduX">MduX</a>, 336 units, GCC 16.1, ccache 4.12.3, Ryzen 9 3900X. Median of 3 rounds, <a href="docs/measurements.md#mdux">measured on 2026-12-15</a>.</sub>
 
 </div>
+
+> [!NOTE]
+> **1.0.0-rc.1 is out, for you to try**: `ambroise-leclerc/cppmcache@v1.0.0-rc.1` in a workflow, or its
+> [archives](https://github.com/ambroise-leclerc/cppmcache/releases/tag/v1.0.0-rc.1). It becomes 1.0.0 after four
+> weeks without a wrong object or a build that fails because of cppmcache. If you meet either, please
+> [open an issue](https://github.com/ambroise-leclerc/cppmcache/issues/new/choose). The examples below install the
+> latest release, 0.8.0; what they mark "after 0.8.0" is in the candidate.
 
 ## Why
 

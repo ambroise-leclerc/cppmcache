@@ -5,13 +5,12 @@ This page records, for each one, whether the defect is still there, where it is 
 would let the workaround go. It is reviewed at each release
 ([#28](https://github.com/ambroise-leclerc/cppmcache/issues/28)).
 
-Last review: 2026-12-22, for 0.8.0, on Linux, with the `gcc:16.1.0` and `gcc:16.2.0` images. The
-`Digest` and stdnet lines were tested again; for SpecLab, only the state of its issue was read, still
-open. The others were not checked: they stand as reviewed on 2026-11-30 with the headers of
-libc++ 21, and the `statvfs` line as added on 2026-12-16 with the work on
-[#104](https://github.com/ambroise-leclerc/cppmcache/issues/104), seen on Linux with libc++ only.
-Nothing was run on macOS: the two macOS lines rest on libc++'s availability markup and on the
-comments of the release workflow.
+Last review: 2026-12-28, for 1.0.0-rc.1, on Linux. Tested again: the `Digest` line, with GCC 16.1.0 of
+conda-forge and GCC 16.2.0 of Ubuntu, and the `statvfs` line, with libc++ 21.1.8 and a full tmpfs. For
+SpecLab, only the state of its issue was read, still open. The others were not checked: the stdnet line
+stands as tested on 2026-12-22 with the `gcc:16.1.0` image, and the rest as reviewed on 2026-11-30 with the
+headers of libc++ 21. Nothing was run on macOS: the two macOS lines rest on libc++'s availability markup
+and on the comments of the release workflow.
 
 | Workaround | Where | Still needed | Reported | It can go when |
 |---|---|---|---|---|
@@ -23,7 +22,7 @@ comments of the release workflow.
 | stdexec fetched at configure time | through stdnet | yes | no defect: not implemented yet | libstdc++ provides `std::execution` in C++23 mode |
 | GCC pinned to 16.1.0 in CI | workflows | yes | [SpecLab#17](https://github.com/ambroise-leclerc/SpecLab/issues/17); not yet to GCC | a GCC 16.2.x builds SpecLab's BMIs |
 | CMake pinned to 4.3.6, 4.5 unsupported | `CMakeLists.txt`, workflows | yes | no defect: a policy | SpecLab qualifies a newer series |
-| The free space read with `statvfs`, not `std::filesystem::space()` | `Store.cppm` | yes, for libc++ 21 | not yet: seen with a full tmpfs, not reduced | libc++ answers a number, not "unknown", for a file system with no free block |
+| The free space read with `statvfs`, not `std::filesystem::space()` | `Store.cppm` | yes, for libc++ 21 | not yet: [reproducer below](#libc-the-free-space-of-a-full-file-system) | libc++ answers a number, not "unknown", for a file system with no free block |
 | The macOS binary linked against the system libc++ | release workflow | yes | not yet: not reduced | LLVM's libc++ linked statically runs |
 
 ## What was checked
@@ -53,6 +52,17 @@ bool same(const Digest& x, const Digest& y) { return x == y; }
 ```
 
 MduX met the same crash. No report was found in GCC's Bugzilla; filing one needs an account there.
+
+### libc++: the free space of a full file system
+
+On a tmpfs that `dd` has filled, `statvfs()` gives 0 for `f_bavail`, and `std::filesystem::space()` of libc++ 21.1.8
+gives `static_cast<std::uintmax_t>(-1)` for `free` and `available`, the value that stands for "unknown", with no error:
+
+```cpp
+// unshare -rm sh -c 'mount -t tmpfs -o size=1m none full; dd if=/dev/zero of=full/x; ./space full'
+std::error_code error;
+const auto space = std::filesystem::space(argv[1], error);   // space.available == -1, no error
+```
 
 ### GCC 16.2.0 and module BMIs
 

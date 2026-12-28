@@ -4,7 +4,12 @@ The release notes of each version list its pull requests. This file adds, by han
 a [stable interface](docs/usage.md#stable-interfaces) has to know: a changed meaning, a value that no
 longer does what it did, a warning that is new. It starts at 0.6.0.
 
-## Unreleased
+## 1.0.0-rc.1
+
+The candidate for 1.0, which only gets fixes until 1.0.0. From 1.0.0, the interfaces listed in
+[docs/usage.md](docs/usage.md#stable-interfaces) change only in a major version. When upgrading from 0.8.0, two
+things can be seen: the first build compiles everything again, and an unknown `key=value` in front of the compiler
+stops the call.
 
 - The list of the [stable interfaces](docs/usage.md#stable-interfaces) is complete for 1.0: it now names
   `cppmcache run`, `-V`, `-h`, starting under the name of the compiler, `CppmcacheScan.cmake`, the save
@@ -42,7 +47,6 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - Changed: the format of the cache. Entries of 0.8.0 are not read, so the first build after the
   upgrade compiles everything again: they were stored without watching what `#embed` and `__has_embed`
   look for.
-
 - Fixed: on Windows, an object whose path has 227 characters or more was compiled at every build, because
   the temporary file of its restoration did not fit in the 260 that the system allows. Elsewhere, so was
   one whose name has more than 222 bytes.

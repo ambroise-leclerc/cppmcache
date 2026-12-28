@@ -1185,9 +1185,9 @@ The time of cppmcache itself is `total` minus `compile`.
 
 ## Stable interfaces
 
-cppmcache is a prototype until 1.0. From 1.0, what follows is what you can rely on; the rest can
-change in any release. Nothing here is promised before 1.0, but the stable part is already kept as
-if it were, and a change to it is written in [CHANGELOG.md](../CHANGELOG.md).
+From 1.0.0, what follows is what you can rely on; the rest can change in any release. The release
+candidates of 1.0.0 already have these interfaces: one of them would change only to repair a defect. A
+change to the stable part is written in [CHANGELOG.md](../CHANGELOG.md).
 
 **Stable.** An interface of this list is changed or removed only in a major version, and was
 announced as deprecated in an earlier release, in its notes and, where cppmcache can tell that it
@@ -1247,7 +1247,7 @@ is used, by a warning on the standard error.
 **Two versions on one cache.** A local directory and a remote cache may be used by two versions of
 cppmcache, one after the other or at the same time. Each uses the entries that it can read and
 leaves the others alone; when the format is the same (the case between 0.6.0 and 0.7.0) one finds
-what the other stored, and when it is not (the case between 0.7.0 and 0.8.0) each writes its own.
+what the other stored, and when it is not (the cases between 0.7.0, 0.8.0 and 1.0.0) each writes its own.
 CI checks the first case on every change with the latest release: each version writes a directory
 and a server, the other reads them, then the first reads again, with the same bytes at each step
 (`integration.versions`, from `tests/integration/Versions.cmake`). The test does not require that
