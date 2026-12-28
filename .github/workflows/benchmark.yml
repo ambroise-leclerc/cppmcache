@@ -867,7 +867,7 @@ jobs:
     uses: ./.github/workflows/actions-cache-trial.yml
     with:
       stage: push-1
-      tools: '["sccache", "directory"]'
+      tools: '["sccache", "directory", "directory-additions"]'
       webfront-ref: ${{ inputs.webfront-ref }}
 
   actions-cache-push-2:
@@ -876,7 +876,7 @@ jobs:
     uses: ./.github/workflows/actions-cache-trial.yml
     with:
       stage: push-2
-      tools: '["sccache", "directory", "directory-base-only"]'
+      tools: '["sccache", "directory", "directory-additions", "directory-base-only"]'
       webfront-ref: ${{ inputs.webfront-ref }}
 
   # Also after a failure, so that nothing stays in the cache of this repository.

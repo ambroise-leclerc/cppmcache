@@ -120,14 +120,31 @@ jobs:
       - name: Note the time
         run: echo "TRIAL_RESTORE_START=$(date +%s.%N)" >> "$GITHUB_ENV"
 
-      # The most recent directory, or the one that the default branch saved.
+      # The most recent directory, or only the one that the default branch saved.
       - name: Restore the directory of cppmcache
         if: matrix.tool != 'sccache'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cppmcache-cache
-          key: trial-${{ github.run_id }}-${{ matrix.tool == 'directory-base-only' && 'base' || inputs.stage }}
-          restore-keys: trial-${{ github.run_id }}-
+          key: trial-${{ github.run_id }}-directory-${{ matrix.tool == 'directory' && inputs.stage || 'base' }}
+          restore-keys: trial-${{ github.run_id }}-directory-
+
+      # What follows is what the setup and save actions do with save-additions.
+      - name: Note what the restored cache holds
+        if: matrix.tool == 'directory-additions'
+        run: bash setup/additions.sh list "${RUNNER_TEMP}/cppmcache-cache" > "${RUNNER_TEMP}/cppmcache-restored.list"
+
+      - name: Restore what the earlier push added
+        if: matrix.tool == 'directory-additions'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cppmcache-additions
+          key: trial-${{ github.run_id }}-additions-${{ inputs.stage }}
+          restore-keys: trial-${{ github.run_id }}-additions-
+
+      - name: Add it to the restored cache
+        if: matrix.tool == 'directory-additions'
+        run: bash setup/additions.sh merge "${RUNNER_TEMP}/cppmcache-additions" "${RUNNER_TEMP}/cppmcache-cache"
 
       - name: Note the time
         run: echo "TRIAL_RESTORE_END=$(date +%s.%N)" >> "$GITHUB_ENV"
@@ -148,7 +165,20 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cppmcache-cache
-          key: trial-${{ github.run_id }}-${{ inputs.stage }}
+          key: trial-${{ github.run_id }}-directory-${{ inputs.stage }}
+
+      - name: Collect what this push added
+        if: matrix.tool == 'directory-additions'
+        run: >-
+          bash setup/additions.sh collect "${RUNNER_TEMP}/cppmcache-cache" "${RUNNER_TEMP}/cppmcache-restored.list"
+          "${RUNNER_TEMP}/cppmcache-additions"
+
+      - name: Save it
+        if: matrix.tool == 'directory-additions'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cppmcache-additions
+          key: trial-${{ github.run_id }}-additions-${{ inputs.stage }}
 
       - name: Write down what was measured
         run: |

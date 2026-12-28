@@ -431,6 +431,15 @@ if(NOT CMAKE_HOST_WIN32)
     set_tests_properties(integration.provenance PROPERTIES LABELS "integration;action")
 endif()
 
+# What a job adds to the cache that the setup action restored. The script also runs on Windows, in the
+# job of the setup action.
+if(NOT CMAKE_HOST_WIN32)
+    add_test(NAME integration.additions
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/integration/Additions.sh ${PROJECT_SOURCE_DIR}/setup/additions.sh
+            $<TARGET_FILE:cppmcache> ${CMAKE_CXX_COMPILER} ${CMAKE_CURRENT_BINARY_DIR}/integration-additions)
+    set_tests_properties(integration.additions PROPERTIES LABELS "integration;action")
+endif()
+
 # The remote cache: several local cache directories share one server. CacheServer.py starts a
 # server of Bazel's HTTP caching protocol for the duration of the test, unless
 # CPPMCACHE_TEST_REMOTE already names one (CI does that with a real bazel-remote).

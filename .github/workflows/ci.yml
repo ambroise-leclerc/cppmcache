@@ -982,6 +982,53 @@ jobs:
           SAVES: ${{ steps.save-only.outputs.saves }}
         run: test "$SAVES" = "true"
 
+      # A run that may not save the whole cache keeps what it added, here a mark.
+      - name: Install cppmcache, saving what the job adds
+        if: steps.release.outputs.exists == 'true'
+        uses: ./
+        with:
+          version: ${{ steps.release.outputs.default }}
+          save: never
+          explicit-save: "true"
+          save-additions: "true"
+          cache-key: ci-explicit-save-${{ matrix.os }}
+
+      - name: Add a mark
+        if: steps.release.outputs.exists == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$CPPMCACHE_SAVE_ALLOWED" = "false"
+          mkdir -p "$CPPMCACHE_DIR/last/ci"
+          echo "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$CPPMCACHE_DIR/last/ci/added"
+
+      - name: Save what was added
+        if: steps.release.outputs.exists == 'true'
+        uses: ./save
+        with:
+          skip-unchanged: "false"
+
+      - name: Install cppmcache and restore what was added
+        if: steps.release.outputs.exists == 'true'
+        uses: ./
+        with:
+          version: ${{ steps.release.outputs.default }}
+          save: never
+          explicit-save: "true"
+          save-additions: "true"
+          cache-key: ci-explicit-save-${{ matrix.os }}
+
+      - name: Check that it was restored, on top of the cache and alone
+        if: >-
+          steps.release.outputs.exists == 'true' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat "$CPPMCACHE_DIR/last/ci/added")" = "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -e "$CPPMCACHE_DIR/ci-mark"
+          test ! -e "$RUNNER_TEMP/cppmcache-additions/ci-mark"
+
       - name: Delete nothing, but say what pruning would delete
         if: matrix.os == 'ubuntu-24.04'
         uses: ./prune

@@ -27,6 +27,7 @@ of the release, puts it on the `PATH` and keeps the cache directory between runs
 | `restore`        | `true`                     | restore the most recent cache; `false` starts from an empty one, see below |
 | `save`           | the default branch         | which runs save the cache: `always`, `never`, or the name of a branch |
 | `explicit-save`  | `false`                    | leave the saving to `ambroise-leclerc/cppmcache/save`, see below |
+| `save-additions` | `false`                    | a run that `save` does not allow saves what it added, see below |
 | `max-size`       | `1G`                       | sets `CPPMCACHE_MAXSIZE`; empty for cppmcache's default, `5G`  |
 | `zero-stats`     | `true`                     | reset the statistics once the cache is restored, so that `cppmcache -s` counts this job only |
 | `compiler`       | `$CXX`                     | the compiler, whose version becomes part of the key of the saved cache |
@@ -80,6 +81,25 @@ It sets `CPPMCACHE_DIR`, `CPPMCACHE_BASEDIR`, `CPPMCACHE_MAXSIZE` and
   no hit served by the remote cache (`skip-unchanged: false` saves all the same). Saving right after
   the build also makes the cache available to the runs that start while the tests
   run. The save action saves nothing for a run that `save` does not allow.
+- **A pull request that recompiles the same units at every push.** By default it restores what the
+  default branch saved, so each push compiles again what the first one changed. `save: always` spares
+  that, but every run stores the whole cache again. With `save-additions: true` (not yet in a
+  release), a run that `save` does not allow stores only what it added, and the next runs of the same
+  branch or pull request restore that on top of the cache of the default branch:
+
+  ```yaml
+  - uses: ambroise-leclerc/cppmcache@<commit>
+    with:
+      explicit-save: true
+      save-additions: true
+  - run: cmake --build build
+  - uses: ambroise-leclerc/cppmcache/save@<commit>
+    if: ${{ !cancelled() }}
+  ```
+
+  What earlier pushes added is stored again with the rest, so that the last entry is enough; the prune
+  action deletes the others. [measurements.md](measurements.md#in-the-github-actions-cache-against-sccache)
+  compares the three.
 - **A default branch that compiles everything.** Where the binaries of the default branch must hold no
   object that came from a cache, its runs can still fill the cache of the pull requests (from 0.8.0):
 

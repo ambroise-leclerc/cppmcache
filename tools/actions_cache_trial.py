@@ -33,6 +33,7 @@ SCCACHE_VERSION = "0.23.0"  # that of actions-cache-trial.yml
 TITLES = {
     "sccache": "sccache, one entry per object",
     "directory": "cppmcache, its directory, saved by every run",
+    "directory-additions": "cppmcache, its directory, saved by the default branch, and what the others add (`save-additions`)",
     "directory-base-only": "cppmcache, its directory, saved by the default branch only",
 }
 
@@ -79,7 +80,7 @@ def api(*arguments: str) -> str:
 def stored(entry: dict, results: list[dict], run: str) -> dict | None:
     """The job of this run that stored an entry of the cache, or None if it is not this run's."""
     if entry["key"].startswith(f"trial-{run}-"):
-        return next((job for job in results if entry["key"] == f"trial-{run}-{job['stage']}" and job["tool"] == "directory"), None)
+        return next((job for job in results if entry["key"] == f"trial-{run}-{job['tool'].removeprefix('directory-')}-{job['stage']}"), None)
     if of_run(entry, run):
         created = datetime.datetime.fromisoformat(entry["created_at"].replace("Z", "+00:00")).timestamp()
         # Its jobs follow one another.
