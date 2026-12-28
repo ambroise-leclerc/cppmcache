@@ -6,11 +6,14 @@
   The code page of the process is UTF-8 (Windows 10 version 1903 and later): its arguments, its
   environment, the narrow paths of std::filesystem and the command line given to CreateProcessA
   are then UTF-8, and a path outside the ANSI code page of the machine reaches the compiler intact.
+
+  Where the machine allows paths of 260 characters and more (LongPathsEnabled), they are accepted.
 -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
     </windowsSettings>
   </application>
 </assembly>

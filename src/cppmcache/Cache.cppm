@@ -243,7 +243,7 @@ bool writeText(const fs::path& path, std::string_view text) {
     if (path.has_parent_path()) {
         fs::create_directories(path.parent_path(), error);
     }
-    std::ofstream output{path, std::ios::binary | std::ios::trunc};
+    std::ofstream output{extendedPath(path), std::ios::binary | std::ios::trunc};
     output.write(text.data(), static_cast<std::streamsize>(text.size()));
     output.close();
     return !output.fail();
@@ -327,6 +327,8 @@ struct Context {
     // The macros of CPPMCACHE_IGNORE_MACROS that the command defines, where they can be left out of
     // the key, with the digest of their definitions.
     std::map<std::string, Digest> ignorable{};
+    // The output that a matching entry holds and that could not be written, which makes the call a miss.
+    std::string unrestored{};
     // Where the time of the call went, phase by phase, for the log.
     std::chrono::system_clock::time_point startedAt  = std::chrono::system_clock::now();
     std::chrono::steady_clock::time_point started    = std::chrono::steady_clock::now();
@@ -1778,12 +1780,11 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry, std::size
         store.actionPut(actionDigest, *resultBytes);
     }
     context.phase("fetch");
-    bool restored = true;
-    for (const auto& file : result->outputFiles) {
-        restored = restored && store.casRestore(file.digest, *context.outputPath(file.path), context.config.verifyBlobs);
-    }
+    const auto failed = std::ranges::find_if(result->outputFiles, [&](const auto& file) {
+        return !store.casRestore(file.digest, *context.outputPath(file.path), context.config.verifyBlobs);
+    });
     context.phase("restore");
-    if (!restored) {
+    if (failed != result->outputFiles.end()) {
         // A blob the copy showed to be damaged was removed: it is counted, and fetched from the
         // remote cache, if there is one, by a second attempt.
         bool damaged = false;
@@ -1797,12 +1798,14 @@ std::optional<int> serve(Context& context, const ManifestEntry& entry, std::size
         if (damaged && retries < result->outputFiles.size()) {
             return serve(context, entry, retries + 1);
         }
-        context.log("error", "restoration impossible");
+        context.unrestored = context.outputPath(failed->path)->generic_string();
+        context.log("error", std::format("restoration impossible: {}", context.unrestored));
         return std::nullopt;
     }
     // Without the dependency file it asked for, the build would not know what to rebuild: the
     // compiler is run instead, and will fail to write it in turn.
     if (!context.writeDepfile(entry)) {
+        context.unrestored = absoluteNormal(context.cwd, context.invocation.depfile).generic_string();
         context.log("error", "the dependency file cannot be written");
         return std::nullopt;
     }
@@ -2206,6 +2209,9 @@ Reason missReason(Context& context, const KeyRecord& current, const ManifestEntr
     if (context.config.recache) {
         return {"compiled again on request (CPPMCACHE_RECACHE)"};
     }
+    if (!context.unrestored.empty()) {
+        return {"an output could not be restored", context.unrestored};
+    }
     const auto before = decodeRecord(context.store.lastGet(recordName(context)).value_or(""));
     if (!before) {
         if (const auto directory = context.store.lastGet(elsewhereName(context, current)); directory && *directory != context.cwd.generic_string()) {
@@ -2385,8 +2391,7 @@ int compileAndStore(Context& context) {
         // A name of its own, so that no file of the user is replaced.
         fs::path aside;
         do {
-            aside  = path;
-            aside += std::format(".cppmcache-{:016x}", std::uniform_int_distribution<std::uint64_t>{}(randomEngine()));
+            aside = siblingPath(path, std::format(".cppmcache-{:016x}", std::uniform_int_distribution<std::uint64_t>{}(randomEngine())));
         } while (fs::exists(fs::symlink_status(aside, error)));
         fs::rename(path, aside, error);
         if (error) {

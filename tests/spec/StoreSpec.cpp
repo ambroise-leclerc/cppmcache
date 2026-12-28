@@ -57,6 +57,56 @@ const speclab::Register casRoundTrip{"Storage: round trip through the CAS", "uni
                                              .Execute();
                                      }};
 
+const speclab::Register longOutput{"Storage: an output whose path is close to the longest", "unit,store", [] {
+                                       return speclab::Test<Sandbox>("STORE-LONG-PATH")
+                                           .When("a blob is stored",
+                                                 [](Sandbox& sandbox) {
+                                                     sandbox.digest = sandbox.store.casPut("content");
+                                                 })
+                                           .Then("it is restored, although the temporary name beside the output is longer",
+                                                 [](Sandbox& sandbox) {
+                                                     // Windows takes 259 characters, and this executable does not opt in to
+                                                     // more; elsewhere a name takes 255 bytes.
+                                                     const std::size_t used = (sandbox.root / "x" / "").string().size();
+                                                     Checks            checks;
+                                                     for (const std::size_t length : {std::size_t{226}, std::size_t{227}, std::size_t{250}, std::size_t{259}}) {
+                                                         const std::size_t name     = std::min(length - used, std::size_t{250});
+                                                         const fs::path    restored = sandbox.root / "x" / std::string(name, 'n');
+                                                         checks.expect(sandbox.store.casRestore(sandbox.digest, restored),
+                                                                       std::format("{} characters", length));
+                                                         checks.expect(readFile(restored).value_or("") == "content", "content restored");
+                                                     }
+                                                     const auto files = std::ranges::distance(fs::directory_iterator{sandbox.root / "x"},
+                                                                                              fs::directory_iterator{});
+                                                     checks.expect(files >= 1 && files <= 4, "no temporary file is left");
+                                                     checks.raise();
+                                                 })
+                                           .Execute();
+                                   }};
+
+const speclab::Register siblings{"Storage: the names beside an output", "unit,store", [] {
+                                     return speclab::Test<int>("STORE-SIBLING")
+                                         .Then("they keep the name of the output, unless it is too long for a suffix",
+                                               [](int&) {
+                                                   Checks         checks;
+                                                   const fs::path directory{"build"};
+                                                   checks.expect(siblingPath(directory / "a.o", ".tmp.1") == directory / "a.o.tmp.1", "a short name");
+                                                   checks.expect(siblingPath(directory / std::string(250, 'n'), ".tmp.1") == directory / "cppmcache.tmp.1",
+                                                                 "a long one");
+                                                   checks.expect(extendedPath(directory / "a.o") == directory / "a.o", "a short path is left as it is");
+#ifdef _WIN32
+                                                   const std::string deep(250, 'd');
+                                                   checks.expect(extendedPath("C:/" + deep + "/a.o").string() == R"(\\?\C:\)" + deep + R"(\a.o)", "a drive");
+                                                   checks.expect(extendedPath("//server/share/" + deep).string() == R"(\\?\UNC\server\share\)" + deep,
+                                                                 "a share");
+                                                   checks.expect(extendedPath("C:/b/../" + deep + "/a.o").string() == R"(\\?\C:\)" + deep + R"(\a.o)",
+                                                                 "that form is not normalised by the system");
+#endif
+                                                   checks.raise();
+                                               })
+                                         .Execute();
+                                 }};
+
 const speclab::Register actionCache{"Storage: ActionCache and manifests", "unit,store", [] {
                                         return speclab::Test<Sandbox>("STORE-002")
                                             .Then("a written value reads back, an unknown key returns nothing",

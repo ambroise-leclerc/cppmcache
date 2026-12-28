@@ -110,6 +110,39 @@ PathState pathState(const std::string& path) {
     return state;
 }
 
+// The path as Windows takes it at any length. Without that form, a name of 260 characters or more is
+// refused unless both the machine and the program opt in to long ones. A shorter one, and any on another
+// system, is returned as it is.
+fs::path extendedPath(const fs::path& path) {
+#ifdef _WIN32
+    std::error_code error;
+    const fs::path  absolute = fs::absolute(path, error).lexically_normal().make_preferred();
+    // The room that a directory must leave for a short name.
+    if (error || (absolute.native().size() < MAX_PATH - 12 && path.native().size() < MAX_PATH - 12)) {
+        return path;
+    }
+    const std::wstring_view text{absolute.native()};
+    if (text.starts_with(LR"(\\?\)") || text.starts_with(LR"(\\.\)")) {
+        return path;
+    }
+    return text.starts_with(LR"(\\)") ? fs::path{LR"(\\?\UNC\)"}.concat(text.substr(2)) : fs::path{LR"(\\?\)"}.concat(text);
+#else
+    return path;
+#endif
+}
+
+// A name beside `file`, on the same volume, for a file that will replace it or be put back in its place:
+// its own name with `suffix`, or a short one where that would be longer than a file system takes.
+fs::path siblingPath(const fs::path& file, std::string_view suffix) {
+    constexpr std::size_t longestName = 200;  // of the 255 that most file systems allow
+    fs::path              name        = file.filename();
+    if (name.native().size() > longestName) {
+        name = "cppmcache";
+    }
+    name += suffix;
+    return extendedPath(file.parent_path() / name);
+}
+
 // pathState() for a series of questions about many names in few directories, which the places where a
 // header could shadow another are. On Windows, where each question is dear and dearer with a virus
 // scanner, a directory asked about often is listed once, and the names it does not hold are absent
