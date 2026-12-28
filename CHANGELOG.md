@@ -19,6 +19,8 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
 - A miss of a source already compiled from another directory is counted as
   `compiled from another directory`, not as `no earlier entry for this object`, and `-s` names
   `CPPMCACHE_BASEDIR` when it is not set.
+- With `CPPMCACHE_BASEDIR`, a macro whose value holds a path of the project no longer keeps the units that do
+  not use it from being shared between checkouts. The units that use it are compiled in each.
 - New: `-std=c++14` and the other modes that replace trigraphs no longer keep a unit out of the cache
   unless a file it reads holds one.
 - Fixed: a first build with `-I<build directory>` no longer leaves out of the cache the units compiled
