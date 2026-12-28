@@ -7,6 +7,7 @@
 import std;
 import cppmcache.cache;
 import cppmcache.http;
+import cppmcache.macros;
 import cppmcache.process;
 import cppmcache.run;
 import cppmcache.store;
@@ -31,7 +32,7 @@ constexpr std::array<std::pair<const char*, const char*>, 10> counters{
 };
 
 // What a user can do about the most common reasons, shown under them by -s.
-constexpr std::array<std::pair<std::string_view, std::string_view>, 4> remedies{
+constexpr std::array<std::pair<std::string_view, std::string_view>, 5> remedies{
     {
      {"unsupported option /Zi",
          "/Zi writes to a PDB shared by the compilations of a target. /Z7 is cached:"
@@ -41,6 +42,9 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 4> remedies{
          " -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded with CMake"},
      {"unsupported option -E", "preprocessing, such as a dependency scan that RULE_LAUNCH_COMPILE prefixes: nothing to cache"},
      {"unsupported option /E", "preprocessing, such as a dependency scan that RULE_LAUNCH_COMPILE prefixes: nothing to cache"},
+     {"the working directory changed",
+         "their outputs record the directory. If only debug information does, with GCC or Clang and CPPMCACHE_BASEDIR set,"
+         " -ffile-prefix-map=<the base directory>=. removes it (docs/usage.md, \"Sharing a cache between locations\")"},
      }
 };
 
@@ -110,6 +114,16 @@ std::string mebibytes(std::uintmax_t bytes) {
     return std::format("{:.1f} MiB", static_cast<double>(bytes) / (1024.0 * 1024.0));
 }
 
+// Whether a reason says that the value of a macro changed which CPPMCACHE_IGNORE_MACROS could name.
+bool blamesMacro(std::string_view reason, const cppmcache::Config& config) {
+    constexpr std::string_view changed = ": value changed";
+    if (!reason.ends_with(changed) || !(reason.starts_with("option -D") || reason.starts_with("option /D"))) {
+        return false;
+    }
+    const std::string_view name = reason.substr(9, reason.size() - 9 - changed.size());
+    return cppmcache::ignorableName(name) && !std::ranges::contains(config.ignoreMacros, name);
+}
+
 void showStats(const cppmcache::Store& store, const cppmcache::Config& config) {
     const std::uintmax_t maxSize = config.maxSize;
     const auto           hits    = store.counter("hit");
@@ -164,6 +178,12 @@ void showStats(const cppmcache::Store& store, const cppmcache::Config& config) {
                 return reason.first == "compiled from another directory";
             })) {
             std::println("CPPMCACHE_BASEDIR is not set: builds in different directories share nothing (docs/usage.md, \"Sharing a cache between locations\")");
+        }
+        if (std::string_view{outcome} == "miss" && std::ranges::any_of(reasons, [&](const auto& reason) {
+                return blamesMacro(reason.first, config);
+            })) {
+            std::println("A macro whose value changes from one build to the next can be left out of the units that do not use it: CPPMCACHE_IGNORE_MACROS "
+                         "(docs/usage.md, \"Macros that change with every commit\")");
         }
     }
 }

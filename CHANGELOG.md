@@ -40,6 +40,9 @@ longer does what it did, a warning that is new. It starts at 0.6.0.
   one whose name has more than 222 bytes.
 - An output that a hit could not write gives its own reason, `an output could not be restored`, with its
   path. It was reported as `the entry was evicted`.
+- The reason of a miss is worked out against what the same build directory last stored, not against another
+  checkout that shares the cache. The log and `cppmcache -s` name `-ffile-prefix-map` when a working directory
+  that only debug information records made the miss, and `CPPMCACHE_IGNORE_MACROS` for a macro that holds a path.
 
 ## 0.8.0
 
