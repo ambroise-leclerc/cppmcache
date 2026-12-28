@@ -4,9 +4,9 @@ The release notes of each version list its pull requests. This file adds, by han
 a [stable interface](docs/usage.md#stable-interfaces) has to know: a changed meaning, a value that no
 longer does what it did, a warning that is new. It starts at 0.6.0.
 
-## 1.0.0-rc.1
+## 1.0.0
 
-The candidate for 1.0, which only gets fixes until 1.0.0. From 1.0.0, the interfaces listed in
+The first stable release, after the candidate 1.0.0-rc.1. From now on, the interfaces listed in
 [docs/usage.md](docs/usage.md#stable-interfaces) change only in a major version. When upgrading from 0.8.0, two
 things can be seen: the first build compiles everything again, and an unknown `key=value` in front of the compiler
 stops the call.
