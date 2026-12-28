@@ -42,7 +42,7 @@ else()
 endif()
 
 execute_process(COMMAND "${CPPMCACHE}" --version OUTPUT_VARIABLE banner)
-if(NOT banner MATCHES "cppmcache version ([0-9.]+)")
+if(NOT banner MATCHES "cppmcache version ([^ \r\n]+)")
     message(FATAL_ERROR "no version in '${banner}'")
 endif()
 set(version "${CMAKE_MATCH_1}")
