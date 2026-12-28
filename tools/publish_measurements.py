@@ -20,7 +20,8 @@ docs/measurements.md with the full tables. From reports measured elsewhere:
         --measurements docs/measurements.md gcc.json clang.json
 
 replaces the block "local", which must have been added to the file, with the full tables, and says
-on which machine they were measured. With --chart docs/images/rebuild, the first report is also drawn
+on which machine they were measured. --combine takes the reports for rounds of one comparison, made by
+several jobs. With --chart docs/images/rebuild, the first report is also drawn
 as docs/images/rebuild-light.svg and docs/images/rebuild-dark.svg, the chart of the README.
 """
 
@@ -122,6 +123,8 @@ def full_tables(reports: list[dict], note: str) -> str:
             versions.append(f"cppmcache {report['cppmcache_version']}")
         if report.get("ccache_version"):
             versions.append(f"ccache {report['ccache_version']}")
+        if report.get("sccache_version"):
+            versions.append(f"sccache {report['sccache_version']}")
         text = markdown(report)
         if versions:
             text = text.replace("\n", f"\n\n{', '.join(versions)}.\n", 1)
@@ -179,6 +182,7 @@ def main() -> int:
     parser.add_argument("--run", help="identifier of a CI run whose artefacts hold the reports")
     parser.add_argument("--repository", default="ambroise-leclerc/cppmcache")
     parser.add_argument("--where", help="where the reports given as files were measured")
+    parser.add_argument("--combine", action="store_true", help="the report files are rounds of one comparison")
     parser.add_argument("--block", default="ci", help="block of docs/measurements.md to replace (default: ci)")
     parser.add_argument("--readme", type=Path, help="README whose block 'gain' is replaced (CI runs only)")
     parser.add_argument("--measurements", type=Path, help="file whose block --block is replaced")
@@ -197,6 +201,11 @@ def main() -> int:
     else:
         reports = [json.loads(path.read_text(encoding="utf-8")) for path in args.reports]
         note = args.where
+    if args.combine:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from compare_caches import combine  # noqa: PLC0415 - the sibling script is only needed here
+
+        reports = [combine(reports)]
     if not reports:
         sys.exit("no report found")
 
